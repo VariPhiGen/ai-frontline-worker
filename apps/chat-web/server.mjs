@@ -9,6 +9,7 @@ import Fastify from "fastify";
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, extname } from "node:path";
+import { registerControl } from "./control.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 3000);
@@ -18,6 +19,8 @@ const RAKAZO_API_KEY = process.env.RAKAZO_API_KEY ?? "";
 const EVENT_LOG_URL = (process.env.EVENT_LOG_URL ?? "http://localhost:8080").replace(/\/$/, "");
 const EVENT_LOG_TOKEN = process.env.EVENT_LOG_TOKEN ?? "";
 const CHAT_TIMEOUT_MS = Number(process.env.CHAT_TIMEOUT_MS ?? 120000);
+const MOCKS_URL = (process.env.MOCKS_URL ?? "http://localhost:8090").replace(/\/$/, "");
+const EVENT_LOG_PUBLIC_URL = process.env.EVENT_LOG_PUBLIC_URL ?? "http://localhost:8080";
 
 const site = existsSync(SITE_CONFIG) ? JSON.parse(readFileSync(SITE_CONFIG, "utf8")) : { workers: [] };
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, bodyLimit: 1024 * 1024 });
@@ -42,6 +45,11 @@ app.get("/api/config", async () => ({
   workers: site.workers ?? [], pages: site.pages ?? {}, rakazo: !!RAKAZO_API_URL
 }));
 app.get("/healthz", async () => ({ ok: true, rakazo: !!RAKAZO_API_URL }));
+
+registerControl(app, {
+  site, EVENT_LOG_URL, EVENT_LOG_TOKEN, EVENT_LOG_PUBLIC_URL, MOCKS_URL, RAKAZO_API_URL,
+  BRAIN_WEBHOOK_URL: process.env.BRAIN_WEBHOOK_URL ?? "", CHAT_PUBLIC_URL: process.env.CHAT_PUBLIC_URL ?? "http://localhost:3000"
+});
 
 // ── Chat ──────────────────────────────────────────────────
 app.post("/api/chat", async (req, reply) => {

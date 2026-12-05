@@ -39,14 +39,14 @@ docker compose up -d --build       # db, event-log, chat-web (+ mocks by default
 
 | Open | URL |
 |---|---|
-| Chat app | http://localhost:3000 |
+| Chat app + **Control panel** (status, simulate the plant, demo jobs, modules on/off, connections) | http://localhost:3000 |
 | API docs | http://localhost:8080/docs |
 | OpenAPI | http://localhost:8080/openapi.json |
 | MCP | `POST http://localhost:8080/mcp` (streamable HTTP, Bearer key) |
 | A page | http://localhost:8080/pages/control_room?key=&lt;read key&gt; |
-| Mock rehearsal panel | http://localhost:8090 |
+| Mock modules (used by the Control panel; Rakazo imports their OpenAPI from here) | http://localhost:8090 |
 
-Play a whole job without Rakazo (fills every page):
+Play a whole job without Rakazo: **Control panel → Run a demo job**, or from a terminal:
 
 ```bash
 EVENT_LOG_KEY=<write key> node scripts/demo-run.mjs conveyor        # timeout branch

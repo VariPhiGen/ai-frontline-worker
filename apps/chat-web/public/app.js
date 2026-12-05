@@ -51,6 +51,8 @@
     $("msgs").textContent = "";
     (history[current.id] || []).forEach(renderMsg);
     $("side").classList.remove("open");
+    $("control").hidden = true; $("chat").hidden = false; $("nav-control").classList.remove("on");
+    if (window.AFWControl) window.AFWControl.stop();
     scroll();
   }
 
@@ -81,8 +83,18 @@
     var url = "/details/" + page + q;
     $("dtitle").textContent = (TITLES[page] || page) + (eventId ? " · " + eventId : "");
     $("dframe").src = url; $("dopen").href = url; $("details").hidden = false;
+    document.querySelector(".body").classList.add("with-details");
+    // Pages are snapshots of the event log: reload them while open (not during a replay).
+    clearInterval(details.timer);
+    details.timer = setInterval(function () {
+      try {
+        var doc = $("dframe").contentDocument;
+        if (doc && doc.querySelector(".dot.replay")) return;
+        $("dframe").contentWindow.location.reload();
+      } catch (e) { /* ignore */ }
+    }, page === "control_room" ? 3000 : 10000);
   }
-  $("dclose").onclick = function () { $("details").hidden = true; $("dframe").src = "about:blank"; };
+  $("dclose").onclick = function () { clearInterval(details.timer); $("details").hidden = true; $("dframe").src = "about:blank"; document.querySelector(".body").classList.remove("with-details"); };
   Array.prototype.forEach.call(document.querySelectorAll("[data-page]"), function (b) { b.onclick = function () { details(b.dataset.page); }; });
   $("menu").onclick = function () { $("side").classList.toggle("open"); };
   // Buttons inside dashboard pages ask the worker through the chat.
@@ -107,6 +119,13 @@
       .catch(function (e) { var m = { role: "assistant", content: "Could not reach the server: " + e.message, error: true }; list.push(m); renderMsg(m); })
       .finally(function () { typing.remove(); busy = false; $("form").querySelector("button").disabled = false; store("afw-history", trim(history)); scroll(); });
   }
+  window.AFWUI = { h: h, details: details, send: send, cfg: function () { return cfg; } };
+  $("nav-control").onclick = function () {
+    $("chat").hidden = true; $("control").hidden = false;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.remove("on"); });
+    $("nav-control").classList.add("on"); $("side").classList.remove("open");
+    window.AFWControl.start();
+  };
   function trim(hh) { var o = {}; for (var k in hh) o[k] = hh[k].slice(-60); return o; }
   function scroll() { var t = $("thread"); t.scrollTop = t.scrollHeight; }
   function grow() { var i = $("input"); i.style.height = "auto"; i.style.height = Math.min(200, i.scrollHeight) + "px"; }

@@ -11,6 +11,7 @@
   <aside class="side" id="side">
     <div class="logo"><span class="mark"><i></i></span><span id="product">AI Frontline Worker</span></div>
     <nav>
+      <button class="item ctl" id="nav-control"><span class="av">⚙</span>Control panel</button>
       <div class="sec">Workers</div>
       <div id="workers"></div>
       <div class="sec">Dashboards</div>
@@ -31,7 +32,8 @@
       <span class="status" id="status"></span>
     </header>
     <div class="body">
-      <section class="chat">
+      <section class="control" id="control" hidden></section>
+      <section class="chat" id="chat">
         <div class="thread" id="thread">
           <div class="head"><h1 id="wname">Manager</h1><span class="mono muted" id="wcode"></span></div>
           <p class="muted" id="wabout"></p>
@@ -56,5 +58,6 @@
   </div>
 </div>
 <script src="/static/app.js"></script>
+<script src="/static/control.js"></script>
 </body>
 </html>

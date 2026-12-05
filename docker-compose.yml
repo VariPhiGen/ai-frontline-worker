@@ -80,6 +80,9 @@ services:
       EVENT_LOG_URL: http://event-log:8080
       EVENT_LOG_PUBLIC_URL: ${EVENT_LOG_PUBLIC_URL:-http://localhost:8080}
       EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
+      MOCKS_URL: http://mocks:8090
+      BRAIN_WEBHOOK_URL: ${BRAIN_WEBHOOK_URL:-}
+      CHAT_PUBLIC_URL: http://localhost:${CHAT_WEB_PORT:-3000}
     volumes:
       - ./config:/config:ro
     ports:

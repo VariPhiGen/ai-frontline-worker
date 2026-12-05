@@ -36,6 +36,7 @@ for (const [prefix, mod] of Object.entries(MODULES)) {
 app.post("/admin/down/:module", async (req) => { down.add(req.params.module); note("admin", "down", req.params.module); return { down: [...down] }; });
 app.post("/admin/up/:module", async (req) => { down.delete(req.params.module); note("admin", "up", req.params.module); return { down: [...down] }; });
 app.get("/admin/log", async () => log);
+app.get("/admin/status", async () => ({ down: [...down], alert_target: !!ALERT_TARGET_URL }));
 
 async function post(url, payload, secret, headers = {}) {
   if (!url) return { sent: false, error: "no target URL configured" };
