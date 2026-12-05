@@ -11,6 +11,9 @@ import { startHealthLoop } from "./health.js";
 import { buildMcp } from "./mcp.js";
 import { openApi } from "./openapi.js";
 import { loadKeys, findKey, allows, presentedKey, type Scope } from "./auth.js";
+import { WorkerStore } from "./workers.js";
+import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 
 export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolean } = {}) {
   const site = loadSite();
@@ -18,11 +21,19 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
   await migrate(db);
   const svc = new Service(db, site);
   const seeded = await svc.seedWorkflows(env.workflowsDir);
+  const workers = new WorkerStore(db, site);
+  await workers.seed();
   const rules = new RulesEngine(site.telemetry_rules);
   const keys = loadKeys();
   const openMode = keys.length === 0;
 
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, bodyLimit: 2 * 1024 * 1024 });
+  // Accept an empty JSON body (e.g. DELETE sent with content-type: application/json).
+  app.removeContentTypeParser("application/json");
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => {
+    if (body === "" || body == null) return done(null, undefined);
+    try { done(null, JSON.parse(body as string)); } catch (e: any) { e.statusCode = 400; done(e, undefined); }
+  });
   if (openMode) app.log.warn("No API keys set (EVENT_LOG_TOKEN / API_KEYS): the API is open. Set keys before connecting to a real site.");
   if (seeded) app.log.info(`seeded ${seeded} workflow versions`);
 
@@ -48,7 +59,7 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
 
   // ── MCP (streamable HTTP, stateless) ─────────────────────
   app.post("/mcp", W, async (req, reply) => {
-    const server = buildMcp(svc);
+    const server = buildMcp(svc, workers);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.hijack();
     reply.raw.on("close", () => { transport.close(); server.close(); });
@@ -139,6 +150,15 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
     return (await db.query(q, args)).rows;
   });
 
+  // ── Workers (directory; their minds run in Rakazo) ───────
+  app.get("/api/workers", R, async () => workers.list());
+  app.get("/api/workers/:id", R, async (req: any) => workers.get(req.params.id));
+  app.post("/api/workers", W, async (req: any) => workers.create(req.body ?? {}));
+  app.patch("/api/workers/:id", W, async (req: any) => workers.update(req.params.id, req.body ?? {}));
+  app.delete("/api/workers/:id", W, async (req: any) => workers.remove(req.params.id));
+  app.get("/api/workers/:id/instructions", R, async (req: any, reply) =>
+    reply.type("text/markdown; charset=utf-8").send(await workers.instructions(req.params.id, instructionsFor((await workers.get(req.params.id)).kind))));
+
   // ── Modules ──────────────────────────────────────────────
   app.get("/api/modules", R, async () => svc.modulesStatus());
 
@@ -146,6 +166,15 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
   if (opts.startLoops !== false) loop = startHealthLoop(db, site, env.moduleCheckIntervalS);
   app.addHook("onClose", async () => { if (loop) clearInterval(loop); await db.end(); });
   return { app, svc, db };
+}
+
+/** The worker-type template and the shared rules from rakazo/workers (mounted at RAKAZO_DIR). */
+function instructionsFor(kind: string): string {
+  const dir = process.env.RAKAZO_DIR ?? "../../rakazo";
+  const file: Record<string, string> = { manager: "manager.md", brain: "brain.md", follow_up: "follow-up-agent.md", inspector: "second-look-inspector.md", watch: "watch-worker.md" };
+  const read = (f: string) => { const p = join(dir, "workers", f); return existsSync(p) ? readFileSync(p, "utf8") : ""; };
+  const typeText = file[kind] ? read(file[kind]).replace(/^# .*\n/, "## How you work\n") : "";
+  return [typeText, read("_shared-rules.md")].filter(Boolean).join("\n\n");
 }
 
 async function forward(url: string, secret: string | undefined, payload: unknown) {

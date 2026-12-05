@@ -32,19 +32,32 @@
     $("siteid").textContent = (c.site && c.site.id) || "";
     $("status").textContent = c.rakazo ? "● Workers connected" : "Workers not connected yet";
     $("status").style.color = c.rakazo ? "var(--green)" : "var(--muted)";
-    c.workers.forEach(function (w) {
-      $("workers").append(h("button", { class: "item", "data-worker": w.id, onclick: function () { pick(w.id); } }, h("span", { class: "av" }, w.initials || w.name[0]), w.name));
-    });
+    renderWorkers();
     history = store("afw-history") || {};
     pick(store("afw-worker") || (c.workers[0] && c.workers[0].id));
   });
 
+  function renderWorkers() {
+    $("workers").textContent = "";
+    cfg.workers.forEach(function (w) {
+      $("workers").append(h("button", { class: "item" + (w.status === "paused" ? " paused" : ""), "data-worker": w.id, title: w.status === "paused" ? "Paused" : "", onclick: function () { pick(w.id); } }, h("span", { class: "av" }, w.initials || w.name[0]), w.name));
+    });
+    $("workers").append(h("button", { class: "item add", onclick: function () { window.AFWWorkers.openForm(null); } }, h("span", { class: "av plus" }, "+"), "New worker"));
+  }
+  function reloadWorkers(focusId) {
+    fetch("/api/config").then(function (r) { return r.json(); }).then(function (c) {
+      cfg.workers = c.workers; renderWorkers();
+      var stillThere = current && cfg.workers.some(function (w) { return w.id === current.id; });
+      if (!$("control").hidden) { Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.remove("on"); }); return; }
+      pick(focusId || (stillThere ? current.id : cfg.workers[0] && cfg.workers[0].id));
+    });
+  }
   function pick(id) {
     current = cfg.workers.filter(function (w) { return w.id === id; })[0] || cfg.workers[0];
     if (!current) return;
     store("afw-worker", current.id);
     Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.toggle("on", b.dataset.worker === current.id); });
-    $("wname").textContent = current.name; $("wcode").textContent = current.code || ""; $("wabout").textContent = current.about || "";
+    $("wname").textContent = current.name; $("wcode").textContent = (current.code || "") + (current.status === "paused" ? " · paused" : ""); $("wabout").textContent = current.about || "";
     $("input").placeholder = "Message " + current.name + "…";
     $("chips").textContent = "";
     (SUGGEST[current.id] || ["Show open jobs", "What did you do today?"]).forEach(function (s) { $("chips").append(h("button", { type: "button", onclick: function () { send(s); } }, s)); });
@@ -119,7 +132,8 @@
       .catch(function (e) { var m = { role: "assistant", content: "Could not reach the server: " + e.message, error: true }; list.push(m); renderMsg(m); })
       .finally(function () { typing.remove(); busy = false; $("form").querySelector("button").disabled = false; store("afw-history", trim(history)); scroll(); });
   }
-  window.AFWUI = { h: h, details: details, send: send, cfg: function () { return cfg; } };
+  window.AFWUI = { h: h, details: details, send: send, cfg: function () { return cfg; }, reloadWorkers: reloadWorkers };
+  $("wedit").onclick = function () { if (current) window.AFWWorkers.openForm(current); };
   $("nav-control").onclick = function () {
     $("chat").hidden = true; $("control").hidden = false;
     Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.remove("on"); });

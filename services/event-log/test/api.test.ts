@@ -20,7 +20,7 @@ describe.skipIf(!DB)("event-log API (Postgres)", () => {
   beforeAll(async () => {
     const pg = (await import("pg")).default;
     const c = new pg.Client({ connectionString: DB }); await c.connect();
-    await c.query(`DROP TABLE IF EXISTS follow_up_log, follow_ups, events, runs, workflow_specs, telemetry_readings, telemetry_conditions, module_checks CASCADE`);
+    await c.query(`DROP TABLE IF EXISTS workers, follow_up_log, follow_ups, events, runs, workflow_specs, telemetry_readings, telemetry_conditions, module_checks CASCADE`);
     await c.end();
     const { buildApp } = await import("../src/index.js");
     ({ app } = await buildApp({ databaseUrl: DB, startLoops: false }));
@@ -119,13 +119,32 @@ describe.skipIf(!DB)("event-log API (Postgres)", () => {
     expect(r.body.transitions.map((t: any) => t.phase)).toEqual(["open"]);
   });
 
+  it("manages workers: seed, add, edit, safety locks, delete", async () => {
+    const seeded = (await call("GET", "/api/workers")).body;
+    expect(seeded.map((w: any) => w.id)).toEqual(expect.arrayContaining(["manager", "brain", "conveyor", "lone", "followup"]));
+    const bad = await call("POST", "/api/workers", { name: "Belt Boss", may_control: ["conveyor.conveyor_2.stop"] });
+    expect(bad.status).toBe(422);
+    const w = (await call("POST", "/api/workers", { name: "Permit Clerk", about: "Checks permits", zones: "substation", languages: ["hi", "en"], may_control: ["pa.substation"] })).body;
+    expect(w.id).toBe("permit-clerk");
+    expect(w.code).toMatch(/^AFW-\d{3}$/);
+    expect(w.may_not_control).toEqual(expect.arrayContaining(["conveyor.*", "crane.*"]));
+    const up = (await call("PATCH", "/api/workers/permit-clerk", { languages: ["gu"], may_not_control: [] })).body;
+    expect(up.languages).toEqual(["gu"]);
+    expect(up.may_not_control).toEqual(expect.arrayContaining(["conveyor.*"]));
+    expect((await call("DELETE", "/api/workers/brain")).status).toBe(409);
+    const ins = await fetch(base + "/api/workers/permit-clerk/instructions", { headers: { authorization: `Bearer ${KEY}` } });
+    expect(await ins.text()).toMatch(/Permit Clerk[\s\S]*May not control[\s\S]*conveyor/);
+    expect((await call("DELETE", "/api/workers/permit-clerk")).body).toEqual({ deleted: "permit-clerk" });
+    expect((await call("GET", "/api/workers/permit-clerk")).status).toBe(404);
+  });
+
   it("serves OpenAPI and MCP tools", async () => {
     const spec = await (await fetch(base + "/openapi.json")).json();
     expect(spec.paths["/api/runs/{event_id}/steps"].post.operationId).toBe("reportStep");
     const client = new Client({ name: "test", version: "1" });
     await client.connect(new StreamableHTTPClientTransport(new URL(base + "/mcp"), { requestInit: { headers: { authorization: `Bearer ${KEY}` } } }));
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    expect(tools).toEqual(expect.arrayContaining(["run_start", "step_report", "workflow_save", "page_render", "followup_due"]));
+    expect(tools).toEqual(expect.arrayContaining(["run_start", "step_report", "workflow_save", "page_render", "followup_due", "worker_create", "worker_delete"]));
     const res: any = await client.callTool({ name: "stats_today", arguments: {} });
     expect(JSON.parse(res.content[0].text).jobs_today).toBeGreaterThan(0);
     await client.close();

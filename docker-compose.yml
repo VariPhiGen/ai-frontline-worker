@@ -43,6 +43,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-afw}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-afw}
       SITE_CONFIG: ${SITE_CONFIG:-/config/site.json}
       WORKFLOWS_DIR: /workflows
+      RAKAZO_DIR: /rakazo
       EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
       API_KEYS: ${API_KEYS:-}
       EVENT_LOG_PUBLIC_URL: ${EVENT_LOG_PUBLIC_URL:-http://localhost:8080}
@@ -56,6 +57,7 @@ services:
     volumes:
       - ./config:/config:ro
       - ./workflows:/workflows:ro
+      - ./rakazo:/rakazo:ro
     ports:
       - "${EVENT_LOG_PORT:-8080}:8080"
     extra_hosts:

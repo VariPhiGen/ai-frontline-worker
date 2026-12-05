@@ -22,10 +22,11 @@ export function registerControl(app, o) {
 
   // ── Status of everything ──────────────────────────────────
   app.get("/api/control/status", async () => {
-    const [elUp, mockStatus, modules, workflows, stats, fu] = await Promise.all([
+    const [elUp, mockStatus, modules, workflows, stats, fu, workers] = await Promise.all([
       safe(() => el("/healthz"), null), safe(() => mocks("/admin/status"), null),
       safe(() => el("/api/modules"), []), safe(() => el("/api/workflows"), []),
-      safe(() => el("/api/stats/today"), null), safe(() => el("/api/followups?status=open"), [])
+      safe(() => el("/api/stats/today"), null), safe(() => el("/api/followups?status=open"), []),
+      safe(() => el("/api/workers"), [])
     ]);
     const pub = EVENT_LOG_PUBLIC_URL.replace(/\/$/, "");
     return {
@@ -36,7 +37,7 @@ export function registerControl(app, o) {
         mocks: { ok: !!mockStatus, detail: mockStatus ? "Mock plant running" : "Mock plant not running (fine with real modules)" }
       },
       mocks_down: mockStatus?.down ?? [],
-      modules, workflows, stats, open_followups: Array.isArray(fu) ? fu.length : 0,
+      modules, workflows, stats, workers, open_followups: Array.isArray(fu) ? fu.length : 0,
       connections: {
         mcp: `${pub}/mcp`, openapi: `${pub}/openapi.json`, docs: `${pub}/docs`, chat: CHAT_PUBLIC_URL,
         module_openapi: (site.modules ?? []).map((m) => m.id)
@@ -105,6 +106,14 @@ export function registerControl(app, o) {
       if (res.closed) break;
     }
   }
+
+  // ── Workers: add, edit, delete (stored in the event log) ──
+  const pass = async (reply, fn) => { try { return await fn(); } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); } };
+  app.get("/api/workers", async (_q, reply) => pass(reply, () => el("/api/workers")));
+  app.post("/api/workers", async (req, reply) => pass(reply, () => el("/api/workers", "POST", req.body ?? {})));
+  app.patch("/api/workers/:id", async (req, reply) => pass(reply, () => el(`/api/workers/${encodeURIComponent(req.params.id)}`, "PATCH", req.body ?? {})));
+  app.delete("/api/workers/:id", async (req, reply) => pass(reply, () => el(`/api/workers/${encodeURIComponent(req.params.id)}`, "DELETE")));
+  app.get("/api/workers/:id/instructions", async (req, reply) => pass(reply, async () => reply.type("text/plain; charset=utf-8").send(await el(`/api/workers/${encodeURIComponent(req.params.id)}/instructions`))));
 
   // ── Activity: what the mock plant was asked to do + recent jobs ──
   app.get("/api/control/activity", async () => ({

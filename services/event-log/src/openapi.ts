@@ -16,7 +16,7 @@ export function openApi(serverUrl: string) {
     },
     servers: [{ url: serverUrl }],
     security: [{ bearer: [] }, { apiKey: [] }],
-    tags: [{ name: "workflows" }, { name: "runs" }, { name: "follow-ups" }, { name: "pages" }, { name: "telemetry" }, { name: "modules" }],
+    tags: [{ name: "workflows" }, { name: "runs" }, { name: "follow-ups" }, { name: "pages" }, { name: "telemetry" }, { name: "modules" }, { name: "workers" }],
     paths: {
       "/api/workflows": {
         get: { tags: ["workflows"], operationId: "listWorkflows", summary: "List workflows (latest version of each)", responses: ok({ type: "array", items: obj }) },
@@ -62,6 +62,16 @@ export function openApi(serverUrl: string) {
         post: { tags: ["telemetry"], operationId: "ingestTelemetry", summary: "Post readings (one or a batch). Rules run here; only open and clear wake the brain.", requestBody: json({ oneOf: [ref("Reading"), { type: "array", items: ref("Reading") }] }), responses: ok(obj) }
       },
       "/api/telemetry/{asset}": { get: { tags: ["telemetry"], operationId: "recentTelemetry", parameters: [p("asset", "path"), p("metric", "query"), p("limit", "query", { type: "integer" })], responses: ok({ type: "array", items: obj }) } },
+      "/api/workers": {
+        get: { tags: ["workers"], operationId: "listWorkers", summary: "All workers with their cards", responses: ok({ type: "array", items: ref("Worker") }) },
+        post: { tags: ["workers"], operationId: "createWorker", summary: "Create a worker (conveyor, crane and power isolation can never be given)", requestBody: json(ref("Worker")), responses: ok(ref("Worker")) }
+      },
+      "/api/workers/{id}": {
+        get: { tags: ["workers"], operationId: "getWorker", parameters: [p("id", "path")], responses: ok(ref("Worker")) },
+        patch: { tags: ["workers"], operationId: "updateWorker", summary: "Change a worker's card", parameters: [p("id", "path")], requestBody: json(ref("Worker")), responses: ok(ref("Worker")) },
+        delete: { tags: ["workers"], operationId: "deleteWorker", summary: "Delete a worker (not Manager or Brain)", parameters: [p("id", "path")], responses: ok(obj) }
+      },
+      "/api/workers/{id}/instructions": { get: { tags: ["workers"], operationId: "workerInstructions", summary: "Instructions to paste into the worker's Rakazo bot", parameters: [p("id", "path")], responses: { "200": { description: "Markdown", content: { "text/markdown": { schema: { type: "string" } } } } } } },
       "/api/modules": { get: { tags: ["modules"], operationId: "modulesStatus", summary: "Connection, last good call, last error per module", responses: ok({ type: "array", items: obj }) } }
     },
     components: {
@@ -102,6 +112,16 @@ export function openApi(serverUrl: string) {
         FollowUpNew: {
           type: "object", required: ["person", "reason"],
           properties: { event_id: { type: "string" }, ref: { type: "string" }, person: { type: "string" }, role: { type: "string" }, reason: { type: "string" }, channels: { type: "array", items: { type: "string" } }, language: { type: "string" }, max_tries: { type: "integer" }, cadence_s: { type: "integer" }, until: { type: "string" }, tell_after_max: { type: "string" } }
+        },
+        Worker: {
+          type: "object",
+          properties: {
+            id: { type: "string" }, code: { type: "string", description: "AFW-NNN, assigned for you" }, name: { type: "string" }, about: { type: "string" },
+            kind: { enum: ["manager", "brain", "watch", "follow_up", "inspector", "other"] }, bot: { type: "string", description: "Bot name in Rakazo" },
+            zones: { type: "array", items: { type: "string" } }, languages: { type: "array", items: { type: "string" } },
+            may_control: { type: "array", items: { type: "string" } }, may_not_control: { type: "array", items: { type: "string" } },
+            reports_to: { type: "string" }, learns_from: { type: "string" }, status: { enum: ["active", "paused"] }
+          }
         },
         Reading: { type: "object", required: ["asset", "metric", "value"], properties: { asset: { type: "string" }, metric: { type: "string" }, value: { oneOf: [{ type: "number" }, { type: "string" }] }, ts: { type: "string", format: "date-time" } } }
       }

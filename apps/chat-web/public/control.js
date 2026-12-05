@@ -71,6 +71,17 @@
           h("div", { class: "btns" },
             act("Conveyor stops", function () { telemetry("stop", "Belt stop"); }),
             act("Motor overheats (2 min)", function () { telemetry("overheat", "Motor heating"); })))),
+      h("div", { class: "panel" },
+        h("div", { class: "row-h" }, h("h2", null, "Workers"), h("button", { class: "btn primary", onclick: function () { window.AFWWorkers.openForm(null); } }, "+ Add worker")),
+        h("div", { class: "sub" }, "Their cards live here; their minds run in Rakazo. Paste each worker's instructions into its Rakazo bot."),
+        h("div", { class: "rows" }, (st.workers || []).map(function (w) {
+          return h("div", { class: "rowi" }, h("span", { class: "av" }, w.initials),
+            h("div", { class: "grow" }, h("b", null, w.name + " "), h("small", { class: "mono" }, w.code + (w.status === "paused" ? " · paused" : "") + (w.core ? " · core" : "")), h("br"),
+              h("small", null, (w.about || "") + ((w.may_control || []).length ? " · may control " + w.may_control.join(", ") : ""))),
+            h("button", { class: "copy", onclick: function () { window.AFWWorkers.instructions(w); } }, "Instructions"),
+            h("button", { class: "copy", onclick: function () { window.AFWWorkers.openForm(w); } }, "Edit"),
+            w.core ? null : h("button", { class: "copy", style: "color:#B42318", onclick: function () { window.AFWWorkers.remove(w); } }, "Delete"));
+        }))),
       h("div", { class: "grid2" },
         h("div", { class: "panel" },
           h("h2", null, "Modules"), h("div", { class: "sub" }, s.mocks.ok ? "Switch a mock module off to see the Modules page turn red." : "Health as last checked by the event log."),
@@ -112,6 +123,7 @@
     }).catch(function (e) { root.textContent = "Could not load status: " + e.message; });
   }
   window.AFWControl = {
+    refresh: function () { last = null; refresh(); },
     start: function () { last = null; refresh(); clearInterval(timer); timer = setInterval(refresh, 4000); },
     stop: function () { clearInterval(timer); timer = null; }
   };

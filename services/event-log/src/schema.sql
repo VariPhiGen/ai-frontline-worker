@@ -108,3 +108,23 @@ CREATE TABLE IF NOT EXISTS module_checks (
   checked_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS module_checks_module ON module_checks(module, checked_at DESC);
+
+CREATE TABLE IF NOT EXISTS workers (
+  id            text PRIMARY KEY,
+  code          text        NOT NULL UNIQUE,
+  name          text        NOT NULL,
+  initials      text        NOT NULL,
+  bot           text        NOT NULL,
+  about         text        NOT NULL DEFAULT '',
+  kind          text        NOT NULL DEFAULT 'watch',
+  zones         jsonb       NOT NULL DEFAULT '[]'::jsonb,
+  languages     jsonb       NOT NULL DEFAULT '[]'::jsonb,
+  may_control   jsonb       NOT NULL DEFAULT '[]'::jsonb,
+  may_not_control jsonb     NOT NULL DEFAULT '[]'::jsonb,
+  reports_to    text,
+  learns_from   text,
+  status        text        NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused')),
+  core          boolean     NOT NULL DEFAULT false,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);

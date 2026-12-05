@@ -1,8 +1,11 @@
 {
   "product_name": "AI Frontline Worker",
   "company": "VariPhi",
-  "site": { "id": "site_demo_01", "name": "Demo plant", "timezone": "Asia/Kolkata" },
-
+  "site": {
+    "id": "site_demo_01",
+    "name": "Demo plant",
+    "timezone": "Asia/Kolkata"
+  },
   "theme": {
     "accent": "#D9481F",
     "accent_text": "#C23A12",
@@ -17,46 +20,236 @@
     "font": "Inter, system-ui, sans-serif",
     "mono": "'JetBrains Mono', ui-monospace, monospace"
   },
-
   "lanes": [
-    { "id": "vms", "name": "VMS" },
-    { "id": "home_assistant", "name": "Home Assistant" },
-    { "id": "sumi", "name": "Sumi" },
-    { "id": "people", "name": "People" },
-    { "id": "erp", "name": "ERP" },
-    { "id": "training", "name": "Model training" }
+    {
+      "id": "vms",
+      "name": "VMS"
+    },
+    {
+      "id": "home_assistant",
+      "name": "Home Assistant"
+    },
+    {
+      "id": "sumi",
+      "name": "Sumi"
+    },
+    {
+      "id": "people",
+      "name": "People"
+    },
+    {
+      "id": "erp",
+      "name": "ERP"
+    },
+    {
+      "id": "training",
+      "name": "Model training"
+    }
   ],
-
   "modules": [
-    { "id": "vms", "name": "VMS", "connection": "Webhook out · REST in", "base_url_env": "VMS_URL", "health_path": "/health", "role": "Alerts, snapshots · siren, PA, gate" },
-    { "id": "home_assistant", "name": "Home Assistant", "connection": "REST · long-lived token", "base_url_env": "HOME_ASSISTANT_URL", "health_path": "/api/", "role": "Hooters, beacons, lights, relays" },
-    { "id": "telemetry", "name": "Asset telemetry", "connection": "REST · via event-log rules", "base_url_env": "TELEMETRY_URL", "health_path": "/health", "role": "Machine state, speed, temperature" },
-    { "id": "erp", "name": "ERP", "connection": "REST", "base_url_env": "ERP_URL", "health_path": "/health", "role": "Permits, work orders, roster" },
-    { "id": "training", "name": "Model training", "connection": "REST", "base_url_env": "TRAINING_URL", "health_path": "/health", "role": "Model scores · clips for review" },
-    { "id": "people", "name": "People", "connection": "REST", "base_url_env": "PEOPLE_URL", "health_path": "/health", "role": "Who is on shift · assign jobs" },
-    { "id": "sumi", "name": "Sumi", "connection": "REST + callback", "base_url_env": "SUMI_URL", "health_path": "/health", "role": "Calls and WhatsApp in local language" }
+    {
+      "id": "vms",
+      "name": "VMS",
+      "connection": "Webhook out · REST in",
+      "base_url_env": "VMS_URL",
+      "health_path": "/health",
+      "role": "Alerts, snapshots · siren, PA, gate"
+    },
+    {
+      "id": "home_assistant",
+      "name": "Home Assistant",
+      "connection": "REST · long-lived token",
+      "base_url_env": "HOME_ASSISTANT_URL",
+      "health_path": "/api/",
+      "role": "Hooters, beacons, lights, relays"
+    },
+    {
+      "id": "telemetry",
+      "name": "Asset telemetry",
+      "connection": "REST · via event-log rules",
+      "base_url_env": "TELEMETRY_URL",
+      "health_path": "/health",
+      "role": "Machine state, speed, temperature"
+    },
+    {
+      "id": "erp",
+      "name": "ERP",
+      "connection": "REST",
+      "base_url_env": "ERP_URL",
+      "health_path": "/health",
+      "role": "Permits, work orders, roster"
+    },
+    {
+      "id": "training",
+      "name": "Model training",
+      "connection": "REST",
+      "base_url_env": "TRAINING_URL",
+      "health_path": "/health",
+      "role": "Model scores · clips for review"
+    },
+    {
+      "id": "people",
+      "name": "People",
+      "connection": "REST",
+      "base_url_env": "PEOPLE_URL",
+      "health_path": "/health",
+      "role": "Who is on shift · assign jobs"
+    },
+    {
+      "id": "sumi",
+      "name": "Sumi",
+      "connection": "REST + callback",
+      "base_url_env": "SUMI_URL",
+      "health_path": "/health",
+      "role": "Calls and WhatsApp in local language"
+    }
   ],
-
   "safety": {
-    "blocked_devices": ["conveyor.*", "crane.*", "power.isolation.*"],
+    "blocked_devices": [
+      "conveyor.*",
+      "crane.*",
+      "power.isolation.*"
+    ],
     "blocked_reason": "A person must do this"
   },
-
   "telemetry_rules": [
-    { "id": "conv2-temp-high", "asset": "conveyor_2", "metric": "motor_temp_c", "kind": "threshold", "op": ">", "value": 80, "for_s": 120, "cooldown_s": 600, "severity": "high", "workflow_id": "motor-overheat" },
-    { "id": "conv2-stopped", "asset": "conveyor_2", "metric": "state", "kind": "state_change", "from": "running", "to": "stopped", "cooldown_s": 300, "severity": "medium" },
-    { "id": "conv2-temp-rise", "asset": "conveyor_2", "metric": "motor_temp_c", "kind": "rate", "per_min": 5, "cooldown_s": 600, "severity": "medium" }
+    {
+      "id": "conv2-temp-high",
+      "asset": "conveyor_2",
+      "metric": "motor_temp_c",
+      "kind": "threshold",
+      "op": ">",
+      "value": 80,
+      "for_s": 120,
+      "cooldown_s": 600,
+      "severity": "high",
+      "workflow_id": "motor-overheat"
+    },
+    {
+      "id": "conv2-stopped",
+      "asset": "conveyor_2",
+      "metric": "state",
+      "kind": "state_change",
+      "from": "running",
+      "to": "stopped",
+      "cooldown_s": 300,
+      "severity": "medium"
+    },
+    {
+      "id": "conv2-temp-rise",
+      "asset": "conveyor_2",
+      "metric": "motor_temp_c",
+      "kind": "rate",
+      "per_min": 5,
+      "cooldown_s": 600,
+      "severity": "medium"
+    }
   ],
-
   "workers": [
-    { "id": "manager", "name": "Manager", "code": "AFW-000", "initials": "M", "bot": "manager", "about": "Creates and changes workers by chat" },
-    { "id": "brain", "name": "Brain", "code": "AFW-001", "initials": "B", "bot": "brain", "about": "Runs the workflow for each alert" },
-    { "id": "conveyor", "name": "Conveyor Worker", "code": "AFW-002", "initials": "CW", "bot": "conveyor-worker", "about": "Conveyor zones · Hindi" },
-    { "id": "lone", "name": "Lone Worker", "code": "AFW-003", "initials": "LW", "bot": "lone-worker", "about": "Yard no-motion checks" },
-    { "id": "followup", "name": "Follow-up Agent", "code": "AFW-005", "initials": "FA", "bot": "follow-up-agent", "about": "Chases people until the work order closes" }
+    {
+      "id": "manager",
+      "name": "Manager",
+      "code": "AFW-000",
+      "initials": "M",
+      "bot": "manager",
+      "about": "Creates and changes workers by chat",
+      "kind": "manager",
+      "languages": [
+        "English",
+        "Hindi"
+      ],
+      "may_control": [],
+      "learns_from": "Approved changes"
+    },
+    {
+      "id": "brain",
+      "name": "Brain",
+      "code": "AFW-001",
+      "initials": "B",
+      "bot": "brain",
+      "about": "Runs the workflow for each alert",
+      "kind": "brain",
+      "zones": [
+        "All zones"
+      ],
+      "languages": [
+        "English",
+        "Hindi"
+      ],
+      "may_control": [
+        "siren.*",
+        "beacon.*",
+        "pa.*",
+        "snapshot"
+      ],
+      "learns_from": "Event log, model training"
+    },
+    {
+      "id": "conveyor",
+      "name": "Conveyor Worker",
+      "code": "AFW-002",
+      "initials": "CW",
+      "bot": "conveyor-worker",
+      "about": "Conveyor zones · Hindi",
+      "kind": "watch",
+      "zones": [
+        "conveyor-2",
+        "Cam 14"
+      ],
+      "languages": [
+        "Hindi"
+      ],
+      "may_control": [
+        "siren.conveyor_2",
+        "pa.zone_2"
+      ],
+      "learns_from": "Person-in-zone model"
+    },
+    {
+      "id": "lone",
+      "name": "Lone Worker",
+      "code": "AFW-003",
+      "initials": "LW",
+      "bot": "lone-worker",
+      "about": "Yard no-motion checks",
+      "kind": "watch",
+      "zones": [
+        "yard",
+        "Cam 6"
+      ],
+      "languages": [
+        "Hindi",
+        "Gujarati"
+      ],
+      "may_control": [
+        "beacon.yard"
+      ],
+      "learns_from": "No-motion model"
+    },
+    {
+      "id": "followup",
+      "name": "Follow-up Agent",
+      "code": "AFW-005",
+      "initials": "FA",
+      "bot": "follow-up-agent",
+      "about": "Chases people until the work order closes",
+      "kind": "follow_up",
+      "zones": [
+        "All zones"
+      ],
+      "languages": [
+        "Hindi",
+        "English"
+      ],
+      "may_control": [],
+      "learns_from": "Follow-up results"
+    }
   ],
-
   "pages": {
-    "control_room": "", "history": "", "insights": "", "modules": "", "followups": ""
+    "control_room": "",
+    "history": "",
+    "insights": "",
+    "modules": "",
+    "followups": ""
   }
 }

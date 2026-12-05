@@ -21,7 +21,7 @@ export interface SiteConfig {
   modules: ModuleDef[];
   safety: { blocked_devices: string[]; blocked_reason: string };
   telemetry_rules: TelemetryRule[];
-  workers: { id: string; name: string; code: string; initials: string; bot: string; about: string }[];
+  workers: { id: string; name: string; code: string; initials: string; bot: string; about: string; kind?: string; zones?: string[]; languages?: string[]; may_control?: string[]; learns_from?: string }[];
   pages: Record<string, string>;
 }
 

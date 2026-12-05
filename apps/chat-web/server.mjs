@@ -40,9 +40,14 @@ app.get("/static/:file", async (req, reply) => {
   return reply.type(TYPES[extname(f)] ?? "application/octet-stream").send(readFileSync(f));
 });
 
+/** Workers come from the event log (editable); config/site.json is only the fallback. */
+async function loadWorkers() {
+  try { return (await (await el("/api/workers")).json()).map((w) => ({ id: w.id, name: w.name, code: w.code, initials: w.initials, bot: w.bot, about: w.about, status: w.status, kind: w.kind, core: w.core })); }
+  catch { return site.workers ?? []; }
+}
 app.get("/api/config", async () => ({
   product: site.product_name, company: site.company, site: site.site, theme: site.theme,
-  workers: site.workers ?? [], pages: site.pages ?? {}, rakazo: !!RAKAZO_API_URL
+  workers: await loadWorkers(), pages: site.pages ?? {}, rakazo: !!RAKAZO_API_URL
 }));
 app.get("/healthz", async () => ({ ok: true, rakazo: !!RAKAZO_API_URL }));
 
@@ -54,7 +59,7 @@ registerControl(app, {
 // ── Chat ──────────────────────────────────────────────────
 app.post("/api/chat", async (req, reply) => {
   const { worker, messages } = req.body ?? {};
-  const w = (site.workers ?? []).find((x) => x.id === worker);
+  const w = (await loadWorkers()).find((x) => x.id === worker);
   if (!w) return reply.code(400).send({ error: "unknown worker" });
   if (!Array.isArray(messages) || !messages.length) return reply.code(400).send({ error: "messages required" });
   let text;

@@ -9,7 +9,7 @@ const fail = (e: any) => ({ isError: true, content: [{ type: "text" as const, te
 const wrap = <A,>(fn: (a: A) => Promise<unknown>) => async (a: A) => { try { return out(await fn(a)); } catch (e) { return fail(e); } };
 
 /** MCP tools for Rakazo workers. Mount at /mcp (streamable HTTP). */
-export function buildMcp(svc: Service): McpServer {
+export function buildMcp(svc: Service, workers?: import("./workers.js").WorkerStore): McpServer {
   const s = new McpServer({ name: "afw-event-log", version: "0.1.0" }, {
     instructions: "Event log for the AI Frontline Worker. To handle an alert: run_start → do each step in `next` with the module tools → step_report → repeat until closed. Never decide branches yourself: report what happened and follow `next`. After each step, re-save the Control room with page_render (or page_data for just the data block)."
   });
@@ -69,6 +69,22 @@ export function buildMcp(svc: Service): McpServer {
   }, wrap(async (a: any) => svc.updateFollowUp(a.followup_id, a)));
   s.registerTool("followup_list", { description: "All follow-ups with their tries.", inputSchema: { status: z.string().optional() } }, wrap(async (a: any) => svc.listFollowUps(a.status)));
 
+  if (workers) {
+    const wshape = {
+      name: z.string().optional(), about: z.string().optional(), kind: z.enum(["manager", "brain", "watch", "follow_up", "inspector", "other"]).optional(),
+      zones: z.array(z.string()).optional(), languages: z.array(z.string()).optional(),
+      may_control: z.array(z.string()).optional().describe("Devices it may switch, e.g. siren.conveyor_2. Conveyor, crane and power isolation are always refused."),
+      may_not_control: z.array(z.string()).optional(), reports_to: z.string().optional(), learns_from: z.string().optional(),
+      bot: z.string().optional().describe("Bot name in Rakazo"), status: z.enum(["active", "paused"]).optional()
+    };
+    s.registerTool("worker_list", { description: "All workers with their cards." }, wrap(async () => workers.list()));
+    s.registerTool("worker_create", { description: "Create a worker AFTER a person approved its card in chat.", inputSchema: { ...wshape, name: z.string(), id: z.string().optional() } },
+      wrap(async (a: any) => workers.create(a)));
+    s.registerTool("worker_update", { description: "Change a worker's card after a person approved the change.", inputSchema: { id: z.string(), ...wshape } },
+      wrap(async (a: any) => workers.update(a.id, a)));
+    s.registerTool("worker_delete", { description: "Delete a worker after a person confirmed. Core workers (Manager, Brain) cannot be deleted.", inputSchema: { id: z.string() } },
+      wrap(async (a: any) => workers.remove(a.id)));
+  }
   s.registerTool("modules_status", { description: "Connection health of every module." }, wrap(async () => svc.modulesStatus()));
   return s;
 }
