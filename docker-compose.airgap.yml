@@ -1,0 +1,6 @@
+# Test override: puts every service on a network with NO route to the internet.
+# Used by scripts/onprem-check.sh --airgap to prove the stack runs fully on-premise.
+# (Ports are not published on an internal network; checks run from inside it.)
+networks:
+  default:
+    internal: true

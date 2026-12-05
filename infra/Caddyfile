@@ -1,10 +1,14 @@
 # HTTPS in front of the event log (443) and the chat app (8443). Profile "https".
-# PUBLIC_DOMAIN=afw.example.com → Let's Encrypt; PUBLIC_DOMAIN=localhost → a local certificate.
+# CADDY_TLS=internal (default): Caddy's own local CA, no internet needed (on-prem).
+# CADDY_TLS=you@company.com: Let's Encrypt for a public domain (needs internet).
+# CADDY_TLS=/certs/cert.pem /certs/key.pem: your company certificate (put files in infra/certs/).
 {$PUBLIC_DOMAIN:localhost} {
+	tls {$CADDY_TLS:internal}
 	encode gzip
 	reverse_proxy event-log:8080
 }
 {$PUBLIC_DOMAIN:localhost}:8443 {
+	tls {$CADDY_TLS:internal}
 	encode gzip
 	reverse_proxy chat-web:3000
 }

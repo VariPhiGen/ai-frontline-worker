@@ -11,6 +11,8 @@ cd rakazo
 RAKAZO_REF=main ./install.sh          # set RAKAZO_REF to a release tag to pin it
 ```
 
+For a site with no internet use `ONPREM=1 ./install.sh` and read [../ONPREM.md](../ONPREM.md).
+
 `install.sh` downloads Rakazo's own installer (`infra/compose/install-images.sh`) into `rakazo/runtime/`, which creates a `.env` with random secrets and starts Rakazo at `http://127.0.0.1:5173`. Rerunning keeps the existing `.env`.
 
 Then add to `rakazo/runtime/.env` and restart Rakazo:

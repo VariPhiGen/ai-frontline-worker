@@ -26,7 +26,7 @@ VariPhi's AI Frontline Worker: chat-first AI workers that watch the plant, warn 
 | `tools/openapi/` | OpenAPI JSON connectors for every module and the event log (import into Rakazo) |
 | `rakazo/` | How to run and configure Rakazo: worker instructions, approvals, routines, `install.sh` |
 | `config/site.json` | Site, branding colours, lanes, modules, blocked devices, telemetry rules, workers |
-| `scripts/` | `setup.sh` (creates `.env` with keys), `demo-run.mjs` (scripted job, also the stall fallback) |
+| `scripts/` | `setup.sh` (creates `.env` with keys), `demo-run.mjs` (scripted job, also the stall fallback), `onprem-check.sh`, `offline-bundle.sh`, `offline-load.sh` |
 
 ## Run it
 
@@ -57,11 +57,20 @@ EVENT_LOG_KEY=<write key> node scripts/demo-run.mjs permit
 
 Then connect Rakazo: **[rakazo/SETUP.md](rakazo/SETUP.md)**.
 
+### Fully on-premise
+
+Runs with no internet once the images are on the server: see **[ONPREM.md](ONPREM.md)**.
+
+```bash
+./scripts/onprem-check.sh            # checks the running stack from inside its network
+./scripts/onprem-check.sh --airgap   # restarts it with no route to the internet and checks again
+```
+
 ## Configure
 
 Everything is set in two places, no code changes:
 
-- **`.env`** – ports, passwords, API keys, Rakazo URLs, module URLs, which optional services run (`COMPOSE_PROFILES=mocks,https`). See `.env.example`.
+- **`.env`** – ports, passwords, API keys, Rakazo URLs, module URLs, which optional services run (`COMPOSE_PROFILES=mocks,https,llm`), TLS mode. See `.env.example`.
 - **`config/site.json`** – product name, site, colours and fonts, module lanes, modules to health-check, blocked device patterns, telemetry rules, the workers listed in the chat, and links to Rakazo pages for Get details.
 
 Switch from mocks to real modules: set `VMS_URL`, `HOME_ASSISTANT_URL`, `ERP_URL`, … in `.env`, remove `mocks` from `COMPOSE_PROFILES`, and change `servers[0].url` in the module files under `tools/openapi/` before importing them into Rakazo.

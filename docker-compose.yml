@@ -112,14 +112,33 @@ services:
     depends_on: [event-log, chat-web]
     environment:
       PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-localhost}
+      CADDY_TLS: ${CADDY_TLS:-internal}
     volumes:
       - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infra/certs:/certs:ro
       - caddy-data:/data
     ports:
       - "443:443"
       - "80:80"
       - "8443:8443"
 
+  # Local model server for Rakazo (profile "llm"). Pull models once while online:
+  #   docker compose --profile llm exec llm ollama pull qwen3:8b
+  llm:
+    image: ollama/ollama:latest
+    profiles: ["llm"]
+    restart: unless-stopped
+    volumes:
+      - llm-models:/root/.ollama
+    ports:
+      - "${LLM_PORT:-11434}:11434"
+    # For an NVIDIA GPU, uncomment:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
 volumes:
   db-data:
   caddy-data:
+  llm-models:

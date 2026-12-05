@@ -4,3 +4,6 @@ dist/
 *.log
 rakazo/runtime/
 .DS_Store
+infra/certs/*
+!infra/certs/.gitkeep
+offline/
