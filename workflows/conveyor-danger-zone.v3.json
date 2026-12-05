@@ -1,0 +1,33 @@
+{
+  "workflow_id": "conveyor-danger-zone",
+  "version": 3,
+  "name": "Conveyor danger zone",
+  "trigger": { "module": "vms", "alert": "person_in_zone", "zone": "conveyor-2" },
+  "steps": [
+    { "id": "alert", "type": "trigger", "module": "vms", "name": "Alert" },
+    { "id": "verify", "type": "ai_check", "module": "vms", "name": "AI check", "min_confidence": 0.85 },
+    { "id": "siren", "type": "act", "module": "home_assistant", "name": "Siren", "device": "siren.conveyor_2", "duration_s": 60 },
+    { "id": "announce", "type": "act", "module": "vms", "name": "PA announce", "device": "pa.zone_2", "text": "Please step out of the conveyor zone", "language": "hi" },
+    { "id": "ack", "type": "wait_human", "module": "people", "name": "Wait for ack", "timeout_s": 30 },
+    { "id": "escalate", "type": "talk", "module": "sumi", "name": "Escalate", "to": "supervisor", "channel": "call" },
+    { "id": "stop", "type": "act", "module": "home_assistant", "name": "Stop belt", "device": "conveyor.conveyor_2.stop" },
+    { "id": "assign", "type": "assign", "module": "people", "name": "Assign job", "to": "supervisor" },
+    { "id": "record", "type": "record", "module": "erp", "name": "Work order", "action": "work_order" },
+    { "id": "learn", "type": "learn", "module": "training", "name": "Send clip" },
+    { "id": "close", "type": "close", "module": "erp", "name": "Close", "proof": "snapshot" }
+  ],
+  "edges": [
+    { "from": "alert", "to": "verify", "on": "done" },
+    { "from": "verify", "to": "siren", "on": "pass" },
+    { "from": "verify", "to": "learn", "on": "low_confidence" },
+    { "from": "siren", "to": "announce", "on": "done" },
+    { "from": "announce", "to": "ack", "on": "done" },
+    { "from": "ack", "to": "record", "on": "acknowledged" },
+    { "from": "ack", "to": "escalate", "on": "timeout" },
+    { "from": "escalate", "to": "stop", "on": "done" },
+    { "from": "escalate", "to": "assign", "on": "done" },
+    { "from": "assign", "to": "record", "on": "done" },
+    { "from": "record", "to": "close", "on": "done" },
+    { "from": "learn", "to": "close", "on": "done" }
+  ]
+}

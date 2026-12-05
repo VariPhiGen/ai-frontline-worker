@@ -1,0 +1,10 @@
+# HTTPS in front of the event log (443) and the chat app (8443). Profile "https".
+# PUBLIC_DOMAIN=afw.example.com → Let's Encrypt; PUBLIC_DOMAIN=localhost → a local certificate.
+{$PUBLIC_DOMAIN:localhost} {
+	encode gzip
+	reverse_proxy event-log:8080
+}
+{$PUBLIC_DOMAIN:localhost}:8443 {
+	encode gzip
+	reverse_proxy chat-web:3000
+}

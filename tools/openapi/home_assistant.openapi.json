@@ -1,0 +1,137 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Home Assistant",
+    "version": "0.1.0",
+    "description": "Hooters, beacons, lights, relays and fans through the Home Assistant REST API (long-lived token)."
+  },
+  "servers": [
+    {
+      "url": "http://mocks:8090/ha",
+      "description": "Mock module (change to the real module URL)"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/api/states": {
+      "get": {
+        "operationId": "haStates",
+        "summary": "All device states",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/states/{entity_id}": {
+      "get": {
+        "operationId": "haState",
+        "summary": "One device state",
+        "parameters": [
+          {
+            "name": "entity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/services/{domain}/{service}": {
+      "post": {
+        "operationId": "haCallService",
+        "summary": "Switch a device, e.g. domain=switch service=turn_on entity_id=beacon.conveyor_2",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "entity_id"
+                ],
+                "properties": {
+                  "entity_id": {
+                    "type": "string",
+                    "description": "Device id"
+                  },
+                  "duration_s": {
+                    "type": "integer",
+                    "description": "Mock only: turn off again after this many seconds"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

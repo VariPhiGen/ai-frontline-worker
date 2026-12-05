@@ -1,0 +1,162 @@
+{
+  "workflow_id": "lone-worker",
+  "version": 2,
+  "name": "Lone worker not moving",
+  "trigger": {
+    "module": "vms",
+    "alert": "no_motion",
+    "zone": "yard"
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "No motion",
+      "for_s": 300
+    },
+    {
+      "id": "verify",
+      "type": "ai_check",
+      "module": "vms",
+      "name": "AI check",
+      "min_confidence": 0.8
+    },
+    {
+      "id": "checkin",
+      "type": "talk",
+      "module": "sumi",
+      "name": "Check-in call",
+      "to": "worker",
+      "channel": "call",
+      "language": "worker"
+    },
+    {
+      "id": "answered",
+      "type": "decide",
+      "module": "sumi",
+      "name": "Answered?",
+      "question": "Did the worker answer the check-in call?",
+      "options": [
+        "yes",
+        "no"
+      ]
+    },
+    {
+      "id": "log",
+      "type": "record",
+      "module": "erp",
+      "name": "Log",
+      "action": "log"
+    },
+    {
+      "id": "colleague",
+      "type": "assign",
+      "module": "people",
+      "name": "Send colleague",
+      "to": "nearest_colleague"
+    },
+    {
+      "id": "beacon",
+      "type": "act",
+      "module": "home_assistant",
+      "name": "Beacon on",
+      "device": "beacon.yard",
+      "duration_s": 60
+    },
+    {
+      "id": "incident",
+      "type": "record",
+      "module": "erp",
+      "name": "Incident",
+      "action": "incident"
+    },
+    {
+      "id": "confirm",
+      "type": "wait_human",
+      "module": "people",
+      "name": "Colleague confirms",
+      "timeout_s": 600
+    },
+    {
+      "id": "learn",
+      "type": "learn",
+      "module": "training",
+      "name": "Send clip"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "snapshot"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "verify",
+      "on": "done"
+    },
+    {
+      "from": "verify",
+      "to": "checkin",
+      "on": "pass"
+    },
+    {
+      "from": "verify",
+      "to": "learn",
+      "on": "low_confidence"
+    },
+    {
+      "from": "checkin",
+      "to": "answered",
+      "on": "done"
+    },
+    {
+      "from": "answered",
+      "to": "log",
+      "on": "yes"
+    },
+    {
+      "from": "answered",
+      "to": "colleague",
+      "on": "no"
+    },
+    {
+      "from": "colleague",
+      "to": "beacon",
+      "on": "done"
+    },
+    {
+      "from": "beacon",
+      "to": "incident",
+      "on": "done"
+    },
+    {
+      "from": "incident",
+      "to": "confirm",
+      "on": "done"
+    },
+    {
+      "from": "confirm",
+      "to": "close",
+      "on": "acknowledged"
+    },
+    {
+      "from": "confirm",
+      "to": "close",
+      "on": "timeout"
+    },
+    {
+      "from": "log",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "learn",
+      "to": "close",
+      "on": "done"
+    }
+  ]
+}

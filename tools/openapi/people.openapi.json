@@ -1,0 +1,195 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "People",
+    "version": "0.1.0",
+    "description": "Who is on shift in which zone, their supervisor, and job cards on the frontline worker app."
+  },
+  "servers": [
+    {
+      "url": "http://mocks:8090/people",
+      "description": "Mock module (change to the real module URL)"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/shift": {
+      "get": {
+        "operationId": "peopleOnShift",
+        "summary": "People on shift, by zone, with role, language and phone",
+        "parameters": [
+          {
+            "name": "zone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Zone id"
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "e.g. supervisor, area_in_charge, maintenance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/assign": {
+      "post": {
+        "operationId": "peopleAssign",
+        "summary": "Push a job card to a person's frontline app",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "to",
+                  "task"
+                ],
+                "properties": {
+                  "event_id": {
+                    "type": "string",
+                    "description": "Event ID"
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "Person id or role"
+                  },
+                  "task": {
+                    "type": "string",
+                    "description": "What to do"
+                  },
+                  "zone": {
+                    "type": "string",
+                    "description": "Zone"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jobs": {
+      "get": {
+        "operationId": "peopleJobs",
+        "summary": "Job cards and whether they were acknowledged",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Event ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jobs/{id}/ack": {
+      "post": {
+        "operationId": "peopleAcknowledge",
+        "summary": "Mark a job card acknowledged (normally done by the worker app)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {
+                  "by": {
+                    "type": "string",
+                    "description": "Person"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "afw-mock-modules",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Mock VMS, Home Assistant, telemetry, ERP, People, Sumi and model training for rehearsals",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "export-openapi": "node src/export-openapi.mjs"
+  },
+  "dependencies": {
+    "fastify": "^5.12.8"
+  }
+}

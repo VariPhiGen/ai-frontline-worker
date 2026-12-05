@@ -1,0 +1,227 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Sumi",
+    "version": "0.1.0",
+    "description": "Calls, WhatsApp and email to people in their own language. Results come back to the callback URL."
+  },
+  "servers": [
+    {
+      "url": "http://mocks:8090/sumi",
+      "description": "Mock module (change to the real module URL)"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/call": {
+      "post": {
+        "operationId": "sumiCall",
+        "summary": "Phone a person and talk in their language; result is posted to the callback",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "to",
+                  "message"
+                ],
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "description": "Person name"
+                  },
+                  "phone": {
+                    "type": "string",
+                    "description": "Phone number"
+                  },
+                  "language": {
+                    "type": "string",
+                    "description": "hi, gu, ta, en …"
+                  },
+                  "message": {
+                    "type": "string",
+                    "description": "What the call is about"
+                  },
+                  "followup_id": {
+                    "type": "string",
+                    "description": "FU-… to log the result against"
+                  },
+                  "event_id": {
+                    "type": "string",
+                    "description": "Event ID"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/whatsapp": {
+      "post": {
+        "operationId": "sumiWhatsApp",
+        "summary": "Send a WhatsApp message; replies are posted to the callback",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "to",
+                  "message"
+                ],
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "description": "Person name"
+                  },
+                  "phone": {
+                    "type": "string",
+                    "description": "Phone number"
+                  },
+                  "language": {
+                    "type": "string",
+                    "description": "Language"
+                  },
+                  "message": {
+                    "type": "string",
+                    "description": "Text"
+                  },
+                  "followup_id": {
+                    "type": "string",
+                    "description": "FU-…"
+                  },
+                  "event_id": {
+                    "type": "string",
+                    "description": "Event ID"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email": {
+      "post": {
+        "operationId": "sumiEmail",
+        "summary": "Send an email",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "to",
+                  "message"
+                ],
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "description": "Person or address"
+                  },
+                  "subject": {
+                    "type": "string",
+                    "description": "Subject"
+                  },
+                  "message": {
+                    "type": "string",
+                    "description": "Body"
+                  },
+                  "followup_id": {
+                    "type": "string",
+                    "description": "FU-…"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/conversations/{id}": {
+      "get": {
+        "operationId": "sumiConversation",
+        "summary": "State and transcript summary of a call or chat",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

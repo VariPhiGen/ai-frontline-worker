@@ -1,0 +1,125 @@
+# AI Frontline Worker – all services.
+# Configure with .env (see .env.example) and config/site.json.
+#   docker compose up -d --build
+# Rakazo itself runs from its own compose file; point RAKAZO_* / BRAIN_WEBHOOK_* at it.
+
+x-module-env: &module-env
+  VMS_URL: ${VMS_URL:-http://mocks:8090/vms}
+  HOME_ASSISTANT_URL: ${HOME_ASSISTANT_URL:-http://mocks:8090/ha}
+  HOME_ASSISTANT_TOKEN: ${HOME_ASSISTANT_TOKEN:-}
+  TELEMETRY_URL: ${TELEMETRY_URL:-http://mocks:8090/telemetry}
+  ERP_URL: ${ERP_URL:-http://mocks:8090/erp}
+  PEOPLE_URL: ${PEOPLE_URL:-http://mocks:8090/people}
+  SUMI_URL: ${SUMI_URL:-http://mocks:8090/sumi}
+  TRAINING_URL: ${TRAINING_URL:-http://mocks:8090/training}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-afw}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: ${POSTGRES_DB:-afw}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  event-log:
+    build: ./services/event-log
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *module-env
+      PORT: 8080
+      DATABASE_URL: postgres://${POSTGRES_USER:-afw}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-afw}
+      SITE_CONFIG: ${SITE_CONFIG:-/config/site.json}
+      WORKFLOWS_DIR: /workflows
+      EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
+      API_KEYS: ${API_KEYS:-}
+      EVENT_LOG_PUBLIC_URL: ${EVENT_LOG_PUBLIC_URL:-http://localhost:8080}
+      FOLLOWUP_WEBHOOK_URL: ${FOLLOWUP_WEBHOOK_URL:-}
+      FOLLOWUP_WEBHOOK_SECRET: ${FOLLOWUP_WEBHOOK_SECRET:-}
+      MODULE_CHECK_INTERVAL_S: ${MODULE_CHECK_INTERVAL_S:-60}
+      BRAIN_WEBHOOK_URL: ${BRAIN_WEBHOOK_URL:-}
+      BRAIN_WEBHOOK_SECRET: ${BRAIN_WEBHOOK_SECRET:-}
+      WEBHOOK_SIGNATURE_HEADER: ${WEBHOOK_SIGNATURE_HEADER:-X-Signature-256}
+      WEBHOOK_SIGNATURE_PREFIX: ${WEBHOOK_SIGNATURE_PREFIX:-sha256=}
+    volumes:
+      - ./config:/config:ro
+      - ./workflows:/workflows:ro
+    ports:
+      - "${EVENT_LOG_PORT:-8080}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  chat-web:
+    build: ./apps/chat-web
+    restart: unless-stopped
+    depends_on:
+      event-log:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      SITE_CONFIG: ${SITE_CONFIG:-/config/site.json}
+      RAKAZO_API_URL: ${RAKAZO_API_URL:-}
+      RAKAZO_API_KEY: ${RAKAZO_API_KEY:-}
+      EVENT_LOG_URL: http://event-log:8080
+      EVENT_LOG_PUBLIC_URL: ${EVENT_LOG_PUBLIC_URL:-http://localhost:8080}
+      EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
+    volumes:
+      - ./config:/config:ro
+    ports:
+      - "${CHAT_WEB_PORT:-3000}:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  mocks:
+    build: ./services/mock-modules
+    profiles: ["mocks"]
+    restart: unless-stopped
+    environment:
+      PORT: 8090
+      ALERT_TARGET_URL: ${MOCK_ALERT_TARGET:-}
+      ALERT_SECRET: ${BRAIN_WEBHOOK_SECRET:-}
+      WEBHOOK_SIGNATURE_HEADER: ${WEBHOOK_SIGNATURE_HEADER:-X-Signature-256}
+      WEBHOOK_SIGNATURE_PREFIX: ${WEBHOOK_SIGNATURE_PREFIX:-sha256=}
+      SUMI_CALLBACK_URL: ${MOCK_SUMI_CALLBACK_URL:-}
+      EVENT_LOG_URL: http://event-log:8080
+      EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
+    ports:
+      - "${MOCKS_PORT:-8090}:8090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  https:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on: [event-log, chat-web]
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-localhost}
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    ports:
+      - "443:443"
+      - "80:80"
+      - "8443:8443"
+
+volumes:
+  db-data:
+  caddy-data:

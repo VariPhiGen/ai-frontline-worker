@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Frontline Worker</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="side" id="side">
+    <div class="logo"><span class="mark"><i></i></span><span id="product">AI Frontline Worker</span></div>
+    <nav>
+      <div class="sec">Workers</div>
+      <div id="workers"></div>
+      <div class="sec">Dashboards</div>
+      <button class="item" data-page="control_room">Control room</button>
+      <button class="item" data-page="followups">Follow-ups</button>
+      <button class="item" data-page="history">History</button>
+      <button class="item" data-page="insights">Insights</button>
+      <button class="item" data-page="modules">Modules</button>
+      <p class="hint">Also opened from “Get details” on any card</p>
+    </nav>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <button class="menu" id="menu" aria-label="Show workers">☰</button>
+      <span class="co" id="company">VariPhi</span><span class="sl">/</span>
+      <span class="chip" id="site">Demo plant</span>
+      <span class="mono muted" id="siteid"></span>
+      <span class="status" id="status"></span>
+    </header>
+    <div class="body">
+      <section class="chat">
+        <div class="thread" id="thread">
+          <div class="head"><h1 id="wname">Manager</h1><span class="mono muted" id="wcode"></span></div>
+          <p class="muted" id="wabout"></p>
+          <div id="msgs" aria-live="polite"></div>
+        </div>
+        <div class="composer">
+          <div class="chips" id="chips"></div>
+          <form id="form" class="box">
+            <label for="input" class="sr">Message the worker</label>
+            <textarea id="input" rows="1" placeholder="Message the worker…"></textarea>
+            <button type="submit" aria-label="Send" class="send">↑</button>
+          </form>
+        </div>
+      </section>
+      <section class="details" id="details" hidden>
+        <div class="dh"><b id="dtitle">Details</b><span class="grow"></span>
+          <a id="dopen" target="_blank" rel="noopener">Open full screen ↗</a>
+          <button id="dclose" class="btn">Close</button></div>
+        <iframe id="dframe" title="Details"></iframe>
+      </section>
+    </div>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

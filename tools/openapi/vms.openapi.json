@@ -1,0 +1,251 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "VMS",
+    "version": "0.1.0",
+    "description": "Cameras, alerts, snapshots and the devices the VMS controls: PA speakers, sirens, gates."
+  },
+  "servers": [
+    {
+      "url": "http://mocks:8090/vms",
+      "description": "Mock module (change to the real module URL)"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/cameras": {
+      "get": {
+        "operationId": "vmsListCameras",
+        "summary": "List cameras with zone and status",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/alerts": {
+      "get": {
+        "operationId": "vmsRecentAlerts",
+        "summary": "Recent alerts",
+        "parameters": [
+          {
+            "name": "zone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by zone"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/snapshot": {
+      "post": {
+        "operationId": "vmsSnapshot",
+        "summary": "Take a still from a camera (proof photo)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "camera"
+                ],
+                "properties": {
+                  "camera": {
+                    "type": "string",
+                    "description": "Camera id"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pa/announce": {
+      "post": {
+        "operationId": "vmsAnnounce",
+        "summary": "Play an announcement on a PA zone in a language",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "device",
+                  "text"
+                ],
+                "properties": {
+                  "device": {
+                    "type": "string",
+                    "description": "e.g. pa.zone_2"
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "What to say"
+                  },
+                  "language": {
+                    "type": "string",
+                    "description": "hi, gu, ta, en …"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/siren": {
+      "post": {
+        "operationId": "vmsSiren",
+        "summary": "Sound a camera-linked siren",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "device"
+                ],
+                "properties": {
+                  "device": {
+                    "type": "string",
+                    "description": "e.g. siren.cam_14"
+                  },
+                  "duration_s": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/gate": {
+      "post": {
+        "operationId": "vmsGate",
+        "summary": "Open or close a gate or barrier on the VMS",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "device",
+                  "action"
+                ],
+                "properties": {
+                  "device": {
+                    "type": "string",
+                    "description": "e.g. gate.3"
+                  },
+                  "action": {
+                    "type": "string",
+                    "description": "open or close",
+                    "enum": [
+                      "open",
+                      "close"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "workflow_id": "motor-overheat",
+  "version": 1,
+  "name": "Motor overheating",
+  "trigger": {
+    "module": "telemetry",
+    "rule": "conv2-temp-high"
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "Telemetry rule"
+    },
+    {
+      "id": "beacon",
+      "type": "act",
+      "module": "home_assistant",
+      "name": "Beacon on",
+      "device": "beacon.conveyor_2",
+      "duration_s": 120
+    },
+    {
+      "id": "tell",
+      "type": "talk",
+      "module": "sumi",
+      "name": "Tell fitter",
+      "to": "maintenance_on_shift",
+      "channel": "whatsapp"
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Work order",
+      "action": "work_order"
+    },
+    {
+      "id": "followup",
+      "type": "follow_up",
+      "module": "sumi",
+      "name": "Follow-up",
+      "channels": [
+        "whatsapp",
+        "call"
+      ],
+      "max_tries": 3,
+      "cadence_s": 600,
+      "until": "work_order_closed"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "reading"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "beacon",
+      "on": "done"
+    },
+    {
+      "from": "beacon",
+      "to": "tell",
+      "on": "done"
+    },
+    {
+      "from": "tell",
+      "to": "record",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "followup",
+      "on": "done"
+    },
+    {
+      "from": "followup",
+      "to": "close",
+      "on": "done"
+    }
+  ]
+}

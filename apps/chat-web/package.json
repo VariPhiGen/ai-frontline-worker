@@ -1,0 +1,13 @@
+{
+  "name": "afw-chat-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chat-first front end for the AI Frontline Worker (proxies to Rakazo, cards with Get details)",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "fastify": "^5.12.8"
+  }
+}

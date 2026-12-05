@@ -1,0 +1,94 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Model training",
+    "version": "0.1.0",
+    "description": "Model list and scores; send clips for review or retraining."
+  },
+  "servers": [
+    {
+      "url": "http://mocks:8090/training",
+      "description": "Mock module (change to the real module URL)"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/models": {
+      "get": {
+        "operationId": "trainingModels",
+        "summary": "Models with their latest score",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/clips": {
+      "post": {
+        "operationId": "trainingSendClip",
+        "summary": "Send a clip or still for review",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "event_id": {
+                    "type": "string",
+                    "description": "Event ID"
+                  },
+                  "camera": {
+                    "type": "string",
+                    "description": "Camera"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Why, e.g. low confidence 0.62"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

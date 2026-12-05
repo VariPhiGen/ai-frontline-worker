@@ -1,0 +1,103 @@
+{
+  "workflow_id": "permit-zone",
+  "version": 1,
+  "name": "Permit and restricted zone",
+  "trigger": {
+    "module": "vms",
+    "alert": "person_in_restricted_zone",
+    "zone": "substation"
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "Restricted zone"
+    },
+    {
+      "id": "permit",
+      "type": "decide",
+      "module": "erp",
+      "name": "Permit valid?",
+      "question": "Does the person have a valid permit for this zone now?",
+      "options": [
+        "valid",
+        "expired_or_none"
+      ]
+    },
+    {
+      "id": "log",
+      "type": "record",
+      "module": "erp",
+      "name": "Log entry",
+      "action": "log"
+    },
+    {
+      "id": "warn",
+      "type": "act",
+      "module": "vms",
+      "name": "PA warning",
+      "device": "pa.substation",
+      "text": "This area needs a valid permit. Please leave the area.",
+      "language": "hi"
+    },
+    {
+      "id": "incharge",
+      "type": "assign",
+      "module": "people",
+      "name": "Job to in-charge",
+      "to": "area_in_charge"
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Work order",
+      "action": "work_order"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "snapshot"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "permit",
+      "on": "done"
+    },
+    {
+      "from": "permit",
+      "to": "log",
+      "on": "valid"
+    },
+    {
+      "from": "permit",
+      "to": "warn",
+      "on": "expired_or_none"
+    },
+    {
+      "from": "warn",
+      "to": "incharge",
+      "on": "done"
+    },
+    {
+      "from": "incharge",
+      "to": "record",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "log",
+      "to": "close",
+      "on": "done"
+    }
+  ]
+}
