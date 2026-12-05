@@ -143,4 +143,4 @@ app.get("/details/:page", async (req, reply) => {
   }
 });
 
-app.listen({ host: "0.0.0.0", port: PORT });
+app.listen({ host: process.env.HOST ?? "0.0.0.0", port: PORT });

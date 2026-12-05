@@ -172,7 +172,8 @@ function docsPage() {
 // Start when run directly
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { app } = await buildApp();
-  await app.listen({ host: "0.0.0.0", port: env.port });
+  // IPv4; the health check calls 127.0.0.1 (Docker Desktop resolves "localhost" to ::1 first).
+  await app.listen({ host: process.env.HOST ?? "0.0.0.0", port: env.port });
   const stop = async () => { await app.close(); process.exit(0); };
   process.on("SIGTERM", stop); process.on("SIGINT", stop);
 }

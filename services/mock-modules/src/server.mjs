@@ -199,4 +199,4 @@ app.get("/", async (_req, reply) => reply.type("text/html").send(`<!doctype html
 async function load(){const l=await (await fetch('/admin/log')).json();document.getElementById('log').innerHTML=l.map(x=>'<div>'+new Date(x.at).toLocaleTimeString()+' · <b>'+x.module+'</b> '+x.action+' · '+String(x.detail).replace(/</g,'&lt;')+'</div>').join('')}
 load();setInterval(load,2000)</script></body></html>`));
 
-app.listen({ host: "0.0.0.0", port: PORT });
+app.listen({ host: process.env.HOST ?? "0.0.0.0", port: PORT });
