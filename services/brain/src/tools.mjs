@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { env, loadConnectors, fillEnv } from "./config.mjs";
 import { isLocalUrl } from "./settings.mjs";
 import { runCode, makeReport, listFiles, fileResponse, writeFile, fileCard } from "./sandbox.mjs";
-import { el, mod, moduleBase, fetchBytes, httpCall, moduleHeaders } from "./clients.mjs";
+import { el, mod, moduleBase, moduleConnected, fetchBytes, httpCall, moduleHeaders } from "./clients.mjs";
 import { authHeaders, parseArgs, parseEnv } from "./catalog.mjs";
 
 const S = (properties = {}, required = []) => ({ type: "object", properties, required });
@@ -517,7 +517,19 @@ export class Connectors {
     } else {
       const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
       if (!/^https?:\/\//.test(c.url ?? "")) throw new Error("MCP server URL is missing");
-      await client.connect(new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: authHeaders(c) } }));
+      const opts = { requestInit: { headers: authHeaders(c) } };
+      // Older servers (ThingsBoard, Grafana in SSE mode…) speak SSE: a URL ending in /sse, or a fallback.
+      const sse = async () => {
+        const { SSEClientTransport } = await import("@modelcontextprotocol/sdk/client/sse.js");
+        const cl = new Client({ name: "afw-worker-engine", version: "0.4.0" });
+        await cl.connect(new SSEClientTransport(new URL(c.url), { ...opts, eventSourceInit: { fetch: (u, i) => fetch(u, { ...i, headers: { ...(i?.headers ?? {}), ...authHeaders(c) } }) } }));
+        return cl;
+      };
+      if (/\/sse\/?$/.test(new URL(c.url).pathname)) {
+        const cl = await sse(); this.clients.set(c.id, cl); return cl;
+      }
+      try { await client.connect(new StreamableHTTPClientTransport(new URL(c.url), opts)); }
+      catch (e) { const cl = await sse().catch(() => { throw e; }); this.clients.set(c.id, cl); return cl; }
     }
     this.clients.set(c.id, client);
     return client;
@@ -567,7 +579,10 @@ export class Tools {
     const picked = (worker.tools?.length ? worker.tools : (KIND_TOOLS[worker.kind] ?? KIND_TOOLS.watch)).map((t) => RENAMED[t] ?? t);
     const want = new Set([...ALWAYS, ...picked]);
     if (want.has("connectors")) for (const c of this.connectors.list) want.add(`connector:${c.id}`);
-    return this.all.filter((t) => want.has(t.group) || want.has(t.name));
+    // A module that is not connected gives no tools, so workers never call a system that is not there.
+    const off = new Set((this.ctx.site.modules ?? []).filter((m) => !moduleConnected(this.ctx.site, m.id)).map((m) => m.id));
+    if (off.has("vms")) off.add("vision");
+    return this.all.filter((t) => (want.has(t.group) || want.has(t.name)) && !off.has(t.group));
   }
 
   groups() {

@@ -2,17 +2,19 @@
 # Configure with .env (see .env.example) and config/site.json.
 #   docker compose up -d --build
 # Services: db · event-log (jobs, workflows, dashboards) · brain (worker engine) · sandbox (Python, reports) · chat-web (the app)
-# Optional profiles: mocks (sample enterprise) · https (Caddy) · llm (local model server)
+# Optional profiles: mocks (sample enterprise, see scripts/demo.sh) · https (Caddy) · llm (local model server)
 
+# Enterprise modules: nothing is connected until you set its address here, in .env, or in
+# Settings → Integrations. For the sample enterprise, run ./scripts/demo.sh on.
 x-module-env: &module-env
-  VMS_URL: ${VMS_URL:-http://mocks:8090/vms}
-  HOME_ASSISTANT_URL: ${HOME_ASSISTANT_URL:-http://mocks:8090/ha}
+  VMS_URL: ${VMS_URL:-}
+  HOME_ASSISTANT_URL: ${HOME_ASSISTANT_URL:-}
   HOME_ASSISTANT_TOKEN: ${HOME_ASSISTANT_TOKEN:-}
-  TELEMETRY_URL: ${TELEMETRY_URL:-http://mocks:8090/telemetry}
-  ERP_URL: ${ERP_URL:-http://mocks:8090/erp}
-  PEOPLE_URL: ${PEOPLE_URL:-http://mocks:8090/people}
-  SUMI_URL: ${SUMI_URL:-http://mocks:8090/sumi}
-  TRAINING_URL: ${TRAINING_URL:-http://mocks:8090/training}
+  TELEMETRY_URL: ${TELEMETRY_URL:-}
+  ERP_URL: ${ERP_URL:-}
+  PEOPLE_URL: ${PEOPLE_URL:-}
+  SUMI_URL: ${SUMI_URL:-}
+  TRAINING_URL: ${TRAINING_URL:-}
 
 services:
   db:

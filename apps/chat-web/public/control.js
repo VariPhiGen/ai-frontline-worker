@@ -99,7 +99,7 @@
           h("div", { class: "rows" }, (st.modules || []).map(function (m) {
             var off = down.indexOf(m.id) >= 0;
             return h("div", { class: "rowi" }, dot(m.ok),
-              h("div", { class: "grow" }, h("b", null, m.name), h("br"), h("small", null, m.ok === false ? "Down · " + ((m.last_error && m.last_error.error) || "") : m.ok ? "Connected" + (m.ms != null ? " · " + m.ms + " ms" : "") : "Not checked yet")),
+              h("div", { class: "grow" }, h("b", null, m.name), h("br"), h("small", null, m.configured === false ? "Not connected · add it in Settings → Integrations" : m.ok === false ? "Down · " + ((m.last_error && m.last_error.error) || "") : m.ok ? "Connected" + (m.ms != null ? " · " + m.ms + " ms" : "") : "Not checked yet")),
               s.mocks.ok && admin ? h("button", { class: "switch" + (off ? "" : " on"), "aria-label": (off ? "Switch on " : "Switch off ") + m.name, onclick: function () { moduleSwitch(m.id, off); } }) : null);
           })))),
       h("div", { class: "grid2" },

@@ -356,6 +356,10 @@ export class Service {
   async modulesStatus() {
     const out = [];
     for (const m of this.site.modules) {
+      if (!process.env[m.base_url_env]) {
+        out.push({ id: m.id, name: m.name, connection: m.connection, role: m.role, configured: false, ok: null, checked_at: null, last_ok_at: null, ms: null, last_error: null });
+        continue;
+      }
       const last = await this.db.query(`SELECT * FROM module_checks WHERE module=$1 ORDER BY checked_at DESC LIMIT 1`, [m.id]);
       const lastOk = await this.db.query(`SELECT checked_at, ms FROM module_checks WHERE module=$1 AND ok ORDER BY checked_at DESC LIMIT 1`, [m.id]);
       const lastErr = await this.db.query(`SELECT checked_at, error FROM module_checks WHERE module=$1 AND NOT ok ORDER BY checked_at DESC LIMIT 1`, [m.id]);

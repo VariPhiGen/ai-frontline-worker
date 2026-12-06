@@ -1,0 +1,17 @@
+# Sample enterprise for demos and testing: points every module at the mock-modules service.
+# Switch on with ./scripts/demo.sh on (adds COMPOSE_FILE and COMPOSE_PROFILES to .env); off with ./scripts/demo.sh off.
+# Anything you set yourself in .env or Settings → Integrations still wins over these.
+x-demo-env: &demo-env
+  VMS_URL: ${VMS_URL:-http://mocks:8090/vms}
+  HOME_ASSISTANT_URL: ${HOME_ASSISTANT_URL:-http://mocks:8090/ha}
+  TELEMETRY_URL: ${TELEMETRY_URL:-http://mocks:8090/telemetry}
+  ERP_URL: ${ERP_URL:-http://mocks:8090/erp}
+  PEOPLE_URL: ${PEOPLE_URL:-http://mocks:8090/people}
+  SUMI_URL: ${SUMI_URL:-http://mocks:8090/sumi}
+  TRAINING_URL: ${TRAINING_URL:-http://mocks:8090/training}
+
+services:
+  event-log:
+    environment: *demo-env
+  brain:
+    environment: *demo-env

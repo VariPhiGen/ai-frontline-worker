@@ -52,7 +52,8 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - Each action set to Automatic, Ask a person, or Never, enterprise-wide and per worker. Requests from WhatsApp or Telegram that change something always wait for a person.
 
 **Integrations**
-- Ready-made catalog with logos: Home Assistant, SAP, Oracle, Dynamics 365, OPC UA, Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
+- Ready-made catalog of 31 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, ThingsBoard, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
+- Nothing is connected by default: each module and integration is added when you need it.
 
 **Show it**
 - **Live view**: a full-screen picture of the workers and systems, moving as things happen. Show all workers or one; put it on a TV with a read-only link.
@@ -84,22 +85,23 @@ You need Docker (Docker Desktop on a Mac) and git.
 git clone https://github.com/VariPhiGen/ai-frontline-worker.git
 cd ai-frontline-worker
 ./scripts/setup.sh                 # creates .env with random keys and an admin password (safe to re-run)
-docker compose --profile mocks up -d --build
+docker compose up -d --build
+./scripts/demo.sh on               # optional: a sample enterprise (cameras, sirens, ERP, people) to try it out
 ```
 
 Open http://localhost:3000 and sign in as `admin` with the password that `setup.sh` printed (`grep ADMIN_PASSWORD .env` shows it again). Then:
 
 1. **Settings → Model**. On-prem with a local model: run `./scripts/pull-model.sh` (starts Ollama and pulls `qwen3:8b`), then choose **Local model (Ollama on this server)**, pick the model, **Test**, **Save**. With Claude: paste an API key from console.anthropic.com, pick a model (**Load models** lists them), **Test**, **Save**. OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, vLLM or LM Studio work too. Each worker can use its own model (Edit worker → Model).
-2. **Control panel → Simulate an alert → Person in conveyor zone**. The Brain runs the workflow through the sample enterprise; open **Live view** to watch it.
+2. With the sample enterprise on: **Control panel → Simulate an alert → Person in conveyor zone**. The Brain runs the workflow; open **Live view** to watch it.
 3. Chat with a worker: "enterprise status", "who is on shift?", "look at camera 14", *"Make a PDF report of today's jobs with a chart by status"*, or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
 
-The `mocks` profile starts a sample enterprise (VMS, Home Assistant, ERP, People, Sumi, model training) for demos. Leave it out when real systems are connected. Without a model the app runs in **offline mode**: workflows still run and simple questions are answered, but workers can't reason or design workflows.
+A new install has no systems connected and three workers: the Manager, the Brain and one example worker (Conveyor Worker); ask the Manager in chat for more. `./scripts/demo.sh on` adds a sample enterprise (VMS, Home Assistant, telemetry, ERP, People, Sumi, model training) for demos; `./scripts/demo.sh off` removes it. Modules you connect yourself are always used instead. Without a model the app runs in **offline mode**: workflows still run and simple questions are answered, but workers can't reason or design workflows.
 
 To update later: `git pull && docker compose up -d --build`.
 
 ## Connect your systems
 
-- **Enterprise modules:** set `VMS_URL`, `HOME_ASSISTANT_URL` (+ `HOME_ASSISTANT_TOKEN`), `ERP_URL`, `PEOPLE_URL`, `SUMI_URL` and `TRAINING_URL` in `.env`. The module APIs are described in `tools/openapi/`.
+- **Enterprise modules:** nothing is connected until you set it. Put `VMS_URL`, `HOME_ASSISTANT_URL` (+ `HOME_ASSISTANT_TOKEN`), `TELEMETRY_URL`, `ERP_URL`, `PEOPLE_URL`, `SUMI_URL` or `TRAINING_URL` in `.env`, or the address in Settings → Integrations. A module that is not connected shows as *Not connected* on the Modules page, and workers get none of its tools. The module APIs are described in `tools/openapi/`.
 - **Settings → Integrations** has a catalog of ready-made connections, each with a form and a **Test** button:
   - Home Assistant (its built-in MCP server)
   - SAP S/4HANA (OData/OpenAPI, or an MCP gateway: SAP Integration Suite, AWS for SAP)
@@ -108,7 +110,12 @@ To update later: `git pull && docker compose up -d --build`.
   - OPC UA for PLC/SCADA (community MCP servers, read-only)
   - CRM: Zoho CRM (built-in MCP servers), other Zoho apps (Zoho MCP), HubSpot, Salesforce hosted MCP
   - Logistics: Samsara and Geotab fleet (MCP, read-only), Shiprocket (MCP), DHL, UPS and FedEx (OpenAPI)
-  - any MCP server (link or command)
+  - IoT and monitoring: ThingsBoard (official MCP server, read-only), Grafana (official MCP server: dashboards, Prometheus/Loki queries, alerts)
+  - Databases: PostgreSQL, MySQL, SQL Server, Oracle and more through MCP Toolbox for Databases (read-only)
+  - More ERP: Odoo, TallyPrime (community MCP servers)
+  - Work management: Jira and Confluence (Atlassian's hosted MCP server), ServiceNow (MCP Server Console)
+  - Messaging and office: Slack (hosted MCP), Microsoft Teams (Work IQ, preview), Google Workspace (Gmail, Drive, Calendar MCP servers)
+  - any MCP server (link or command; servers that only speak SSE work too)
   - any REST API with an OpenAPI file
   
   Each card shows the vendor's logo (bundled, so it works offline). Keys are stored encrypted. Changes in outside systems always need approval; read-only integrations only get the tools that look.

@@ -1,6 +1,6 @@
 // Ready-made integrations for Settings → Integrations. Each becomes tools the workers can use.
 // "official" = published by the vendor; "community" = open-source; "generic" = works with anything of that kind.
-// Facts checked Dec 2026; vendors change URLs and sign-in, so every card has a Test button.
+// Facts checked 7 Dec 2026; vendors change URLs and sign-in, so every card has a Test button.
 
 const url = (key, label, placeholder, extra = {}) => ({ key, label, placeholder, ...extra });
 
@@ -122,6 +122,86 @@ export const CATALOG = [
     summary: "Rates, ship and track through the FedEx developer APIs.",
     fields: [url("spec_url", "OpenAPI file URL", "From the FedEx Developer Portal"), url("base_url", "API address", ""), url("token", "Access token", "OAuth access token", { secret: true })],
     defaults: { auth: "bearer" }, notes: "Create a project on the FedEx Developer Portal and use its token.", docs: "https://developer.fedex.com/"
+  },
+  {
+    id: "thingsboard", logo: null, name: "ThingsBoard (IoT)", vendor: "ThingsBoard", category: "Industrial", status: "official", type: "mcp",
+    summary: "Devices, telemetry, alarms and dashboards from ThingsBoard: machine readings, sensor history, active alarms.",
+    fields: [url("url", "MCP server URL", "http://thingsboard-mcp:8000/sse"), url("token", "Token", "Optional, if you put the MCP server behind a proxy with a token", { secret: true })],
+    defaults: { auth: "bearer", read_only: true },
+    notes: "Run ThingsBoard's MCP server next to this platform: docker run -p 8000:8000 -e THINGSBOARD_URL=… -e THINGSBOARD_API_KEY=… -e SPRING_AI_MCP_SERVER_STDIO=false -e SPRING_WEB_APPLICATION_TYPE=servlet thingsboard/mcp, then use http://<host>:8000/sse. Use an API key with read access only.",
+    docs: "https://thingsboard.io/docs/user-guide/mcp-server/"
+  },
+  {
+    id: "grafana", logo: "/static/logo-grafana.svg", name: "Grafana (dashboards, alerts)", vendor: "Grafana Labs", category: "Monitoring", status: "official", type: "mcp",
+    summary: "Search dashboards, query Prometheus, Loki and other data sources, read alert rules and on-call schedules.",
+    fields: [url("url", "MCP server URL", "http://grafana-mcp:8000/mcp"), url("token", "Token", "Optional, if the MCP server is behind a proxy with a token", { secret: true })],
+    defaults: { auth: "bearer", read_only: true },
+    notes: "Run Grafana's MCP server next to this platform: docker run -p 8000:8000 -e GRAFANA_URL=… -e GRAFANA_SERVICE_ACCOUNT_TOKEN=… mcp/grafana -t streamable-http, then use http://<host>:8000/mcp. Give the service account Viewer rights.",
+    docs: "https://github.com/grafana/mcp-grafana"
+  },
+  {
+    id: "databases", logo: "/static/logo-postgresql.svg", name: "Databases (PostgreSQL, MySQL, SQL Server…)", vendor: "Google (open source)", category: "Database", status: "official", type: "mcp_stdio",
+    summary: "Ask questions of a plant or business database: list tables, read the schema, run SQL. Works with PostgreSQL, MySQL, SQL Server, Oracle and more.",
+    fields: [url("command", "Command", "npx"), url("args", "Arguments", "-y @toolbox-sdk/server --prebuilt=postgres --stdio"), url("env", "Settings", "POSTGRES_HOST=…\nPOSTGRES_PORT=5432\nPOSTGRES_DATABASE=…\nPOSTGRES_USER=…\nPOSTGRES_PASSWORD=…")],
+    defaults: { read_only: true },
+    notes: "MCP Toolbox for Databases. Change --prebuilt to mysql, mssql or oracle for other databases. Use a database user that can only read the tables the workers need. npx downloads it once, so the first start needs internet (or a local npm mirror).",
+    docs: "https://github.com/googleapis/mcp-toolbox"
+  },
+  {
+    id: "odoo", logo: "/static/logo-odoo.svg", name: "Odoo ERP", vendor: "Community", category: "ERP", status: "community", type: "mcp",
+    summary: "Contacts, sales, purchase, inventory, maintenance and projects in Odoo.",
+    fields: [url("url", "MCP server URL", "https://your-odoo.example.com/mcp  or  http://odoo-mcp:8000/mcp/"), url("token", "Token", "Odoo API key, if your server asks for one", { secret: true })],
+    defaults: { auth: "bearer" },
+    notes: "Either install the MCP Server app in Odoo (Odoo then answers at /mcp), or run the open-source mcp-server-odoo in HTTP mode next to this platform. Give it a user with only the rights the workers need.",
+    docs: "https://github.com/ivnvxd/mcp-server-odoo"
+  },
+  {
+    id: "tally", logo: null, name: "TallyPrime (accounts)", vendor: "Community", category: "ERP", status: "community", type: "mcp",
+    summary: "Ledgers, outstanding receivables and payables, stock items and vouchers from TallyPrime.",
+    fields: [url("url", "MCP server URL", "http://tally-pc:3000/mcp"), url("token", "Token", "Optional", { secret: true })],
+    defaults: { auth: "bearer", read_only: true },
+    notes: "Turn on TallyPrime's XML port (F1 → Settings → Connectivity: act as Server, port 9000) and run the open-source Tally MCP server in web-server mode on the Tally PC. Keep it read-only: workers should not post vouchers.",
+    docs: "https://github.com/dhananjay1405/tally-mcp-server"
+  },
+  {
+    id: "atlassian", logo: "/static/logo-atlassian.svg", name: "Jira and Confluence", vendor: "Atlassian", category: "Work management", status: "official", type: "mcp",
+    summary: "Create and update Jira issues for incidents and maintenance, and read SOPs and manuals from Confluence.",
+    fields: [url("url", "MCP server URL", "https://mcp.atlassian.com/v1/mcp"), url("token", "API token", "Atlassian API token (your admin must allow API-token sign-in)", { secret: true })],
+    defaults: { auth: "bearer" },
+    notes: "Atlassian's hosted Rovo MCP server for Atlassian Cloud. Workers can only see and change what the token's user can.",
+    docs: "https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/"
+  },
+  {
+    id: "servicenow", logo: null, name: "ServiceNow", vendor: "ServiceNow", category: "Work management", status: "official", type: "mcp",
+    summary: "Raise and follow incidents, requests and approvals in ServiceNow.",
+    fields: [url("url", "MCP server URL", "The MCP server URL from your instance's MCP Server Console"), url("token", "Token", "OAuth token for an integration user", { secret: true })],
+    defaults: { auth: "bearer" },
+    notes: "Your ServiceNow admin publishes an MCP server in the instance (MCP Server Console) and gives you its URL. It may need a paid plugin.",
+    docs: "https://www.servicenow.com/community/product-launch-blogs/bring-the-power-of-the-now-platform-to-any-employee-experience/ba-p/3397470"
+  },
+  {
+    id: "slack", logo: null, name: "Slack", vendor: "Slack", category: "Messaging", status: "official", type: "mcp",
+    summary: "Post alerts and shift summaries to channels, search messages and threads.",
+    fields: [url("url", "MCP server URL", "https://mcp.slack.com/mcp"), url("token", "Token", "OAuth token of a Slack app your workspace admin approved for MCP", { secret: true })],
+    defaults: { auth: "bearer" },
+    notes: "Slack's hosted MCP server. Your Slack admin has to approve the app. Messages sent by workers still follow the approval rules.",
+    docs: "https://docs.slack.dev/ai/slack-mcp-server/"
+  },
+  {
+    id: "teams", logo: "/static/logo-microsoft.png", name: "Microsoft Teams", vendor: "Microsoft", category: "Messaging", status: "official", type: "mcp",
+    summary: "Post to Teams channels and chats, read messages and members.",
+    fields: [url("url", "MCP server URL", "https://agent365.svc.cloud.microsoft/agents/tenants/{tenantId}/servers/mcp_TeamsServer"), url("token", "Token", "Microsoft Entra token with McpServers.Teams.All", { secret: true })],
+    defaults: { auth: "bearer" },
+    notes: "Microsoft's Work IQ Teams server (Agent 365, preview). Your Microsoft 365 admin has to allow it for the tenant.",
+    docs: "https://learn.microsoft.com/microsoft-agent-365/mcp-server-reference/teams"
+  },
+  {
+    id: "google-workspace", logo: "/static/logo-google.svg", name: "Google Workspace (Gmail, Drive, Calendar…)", vendor: "Google", category: "Office", status: "official", type: "mcp",
+    summary: "Read and draft emails, find files in Drive, check calendars. Each product has its own server: add one card per product.",
+    fields: [url("url", "MCP server URL", "https://drivemcp.googleapis.com/mcp/v1 (Drive); see the docs for Gmail and Calendar"), url("token", "Token", "OAuth access token from your Google Cloud project", { secret: true })],
+    defaults: { auth: "bearer" },
+    notes: "Turn on the product's API and its MCP API in a Google Cloud project, and create an OAuth client with only the scopes the workers need.",
+    docs: "https://developers.google.com/workspace/guides/configure-mcp-servers"
   },
   {
     id: "vms-inbox", logo: "/static/logo-milestone.png", name: "Any VMS or camera AI (alert webhook)", vendor: "Milestone, Genetec, Hikvision, Axis, Frigate…", category: "Cameras", status: "generic", type: "inbox",

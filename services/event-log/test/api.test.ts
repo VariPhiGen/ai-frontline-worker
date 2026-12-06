@@ -121,7 +121,7 @@ describe.skipIf(!DB)("event-log API (Postgres)", () => {
 
   it("manages workers: seed, add, edit, safety locks, delete", async () => {
     const seeded = (await call("GET", "/api/workers")).body;
-    expect(seeded.map((w: any) => w.id)).toEqual(expect.arrayContaining(["manager", "brain", "conveyor", "lone", "followup"]));
+    expect(seeded.map((w: any) => w.id)).toEqual(expect.arrayContaining(["manager", "brain", "conveyor"]));
     const bad = await call("POST", "/api/workers", { name: "Belt Boss", may_control: ["conveyor.conveyor_2.stop"] });
     expect(bad.status).toBe(422);
     const w = (await call("POST", "/api/workers", { name: "Permit Clerk", about: "Checks permits", zones: "substation", languages: ["hi", "en"], may_control: ["pa.substation"] })).body;

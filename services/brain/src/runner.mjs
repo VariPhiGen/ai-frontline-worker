@@ -359,7 +359,8 @@ export class Runner {
     this.ctx.live?.push({ kind: "message", worker: "followup", from: "sumi", channel: b.channel, text: `${b.channel} ${b.outcome}${b.summary ? ": " + b.summary : ""}`.slice(0, 160) });
     await activity(this.ctx.db, "followup", "followup", `${b.followup_id ?? b.conversation_id}: ${b.channel} ${b.outcome}${b.summary ? ` — ${b.summary}` : ""}`, b);
     if (!b.followup_id) return;
-    const w = await this.ctx.agent.worker("followup").catch(() => null);
+    // The Follow-up Agent if there is one, otherwise the Brain reads the reply.
+    const w = (await this.ctx.agent.worker("followup").catch(() => null)) ?? (await this.ctx.agent.worker("brain").catch(() => null));
     if (!w) return;
     const model = await this.ctx.settings.modelFor(w);
     if (model.provider === "offline") return;

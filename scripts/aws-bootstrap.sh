@@ -49,7 +49,7 @@ set_env CHAT_PUBLIC_URL "https://$DOMAIN"
 set_env BRAIN_PUBLIC_URL "https://$DOMAIN"
 set_env EVENT_LOG_PUBLIC_URL "https://$DOMAIN:8443"
 set_env APP_LOGIN on
-if [ "${DEMO:-0}" = "1" ]; then set_env COMPOSE_PROFILES "https,mocks"; else set_env COMPOSE_PROFILES "https"; fi
+if [ "${DEMO:-0}" = "1" ]; then set_env COMPOSE_PROFILES "https,mocks"; set_env COMPOSE_FILE "docker-compose.yml:docker-compose.demo.yml"; else set_env COMPOSE_PROFILES "https"; fi
 
 echo "== 5/6 Build and start =="
 $DOCKER compose up -d --build

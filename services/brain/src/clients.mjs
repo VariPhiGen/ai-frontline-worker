@@ -40,6 +40,11 @@ export function moduleBase(site, moduleId) {
   return url.replace(/\/$/, "");
 }
 
+/** Whether a module has an address (Settings → Integrations or its *_URL variable). */
+export function moduleConnected(site, moduleId) {
+  try { moduleBase(site, moduleId); return true; } catch { return false; }
+}
+
 function moduleHeaders(moduleId) {
   const token = overrides[moduleId]?.token || process.env[`${moduleId.toUpperCase()}_TOKEN`];
   return token ? { authorization: `Bearer ${token}` } : {};

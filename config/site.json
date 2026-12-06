@@ -217,45 +217,6 @@
         "pa.zone_2"
       ],
       "learns_from": "Person-in-zone model"
-    },
-    {
-      "id": "lone",
-      "name": "Lone Worker",
-      "code": "AFW-003",
-      "initials": "LW",
-      "bot": "lone-worker",
-      "about": "Yard no-motion checks",
-      "kind": "watch",
-      "zones": [
-        "yard",
-        "Cam 6"
-      ],
-      "languages": [
-        "Hindi",
-        "Gujarati"
-      ],
-      "may_control": [
-        "beacon.yard"
-      ],
-      "learns_from": "No-motion model"
-    },
-    {
-      "id": "followup",
-      "name": "Follow-up Agent",
-      "code": "AFW-005",
-      "initials": "FA",
-      "bot": "follow-up-agent",
-      "about": "Chases people until the work order closes",
-      "kind": "follow_up",
-      "zones": [
-        "All zones"
-      ],
-      "languages": [
-        "Hindi",
-        "English"
-      ],
-      "may_control": [],
-      "learns_from": "Follow-up results"
     }
   ],
   "pages": {
