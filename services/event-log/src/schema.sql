@@ -128,3 +128,9 @@ CREATE TABLE IF NOT EXISTS workers (
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
+
+-- Bot settings for the worker engine (added in v0.3)
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS model text;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS instructions text NOT NULL DEFAULT '';
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS tools jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS channels jsonb NOT NULL DEFAULT '[]'::jsonb;

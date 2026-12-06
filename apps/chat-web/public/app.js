@@ -1,11 +1,11 @@
-/* Chat-first UI: one chat per worker; cards carry "Get details" to the dashboards. */
+/* Chat-first UI: one conversation per worker, live replies, tool trail, approval and job cards, "Get details". */
 (function () {
-  var cfg = null, current = null, busy = false;
+  var cfg = null, current = null, busy = false, attached = null, approvalsCache = {};
   var $ = function (id) { return document.getElementById(id); };
   var SUGGEST = {
-    manager: ["Show open jobs", "Make a Follow-up Agent that chases escalated jobs", "Let Lone Worker speak Tamil"],
-    brain: ["Today's numbers", "Replay the last job", "After the siren, also WhatsApp the shift in-charge"],
-    followup: ["Show all follow-ups", "Pause follow-ups for zone 1", "Email the plant head a 6 pm summary"]
+    manager: ["Show all workers", "Make a Gate Worker for the main gate that speaks Hindi", "Which workflows do we have?"],
+    brain: ["Plant status", "Who is on shift?", "Every weekday at 9:00, send me a shift briefing", "Look at camera 14"],
+    followup: ["Show all follow-ups", "Chase Imran to close work order WO-1 by 5 pm", "Who has not answered today?"]
   };
   var TITLES = { control_room: "Control room", followups: "Follow-ups", history: "History", insights: "Insights", modules: "Modules" };
 
@@ -13,15 +13,41 @@
     var e = document.createElement(tag);
     for (var k in attrs || {}) {
       var v = attrs[k]; if (v == null || v === false) continue;
-      if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), v); else if (k === "text") e.textContent = v; else e.setAttribute(k, v);
+      if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), v); else if (k === "text") e.textContent = v; else if (k === "html") e.innerHTML = v; else e.setAttribute(k, v);
     }
-    for (var i = 2; i < arguments.length; i++) { var c = arguments[i]; if (c == null || c === false) continue; (Array.isArray(c) ? c : [c]).forEach(function (x) { if (x != null && x !== false) e.append(x.nodeType ? x : String(x)); }); }
+    var add = function (x) { if (x == null || x === false) return; if (Array.isArray(x)) return x.forEach(add); e.append(x.nodeType ? x : String(x)); };
+    for (var i = 2; i < arguments.length; i++) add(arguments[i]);
     return e;
   }
-  function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || "null"); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
-  var history = {};
+  function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || "null"); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
+  function api(method, path, body) {
+    return fetch(path, { method: method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) {
+        if (r.status === 401) { location.href = "/login"; throw new Error("signed out"); }
+        return r.text().then(function (t) { var j; try { j = JSON.parse(t); } catch (e) { j = t; } if (!r.ok) throw new Error((j && j.error) || r.status); return j; });
+      });
+  }
+  function toast(msg, bad) {
+    var t = h("div", { class: "toast" + (bad ? " bad" : "") }, msg);
+    document.body.append(t); setTimeout(function () { t.remove(); }, 3600);
+  }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  /** Small, safe markdown: escape first, then bold, code, headings, bullets, links to dashboards. */
+  function md(s) {
+    var out = [], list = false;
+    esc(s).split("\n").forEach(function (line) {
+      var l = line.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/_(Running without a model[^_]*)_/g, "<i>$1</i>");
+      if (/^\s*[-*•]\s+/.test(l)) { if (!list) { out.push("<ul>"); list = true; } out.push("<li>" + l.replace(/^\s*[-*•]\s+/, "") + "</li>"); return; }
+      if (list) { out.push("</ul>"); list = false; }
+      if (/^#{1,3}\s/.test(l)) out.push("<b class='mdh'>" + l.replace(/^#+\s/, "") + "</b>");
+      else if (/^```/.test(l)) return;
+      else out.push(l === "" ? "<br>" : "<p>" + l + "</p>");
+    });
+    if (list) out.push("</ul>");
+    return out.join("");
+  }
 
-  fetch("/api/config").then(function (r) { return r.json(); }).then(function (c) {
+  api("GET", "/api/config").then(function (c) {
     cfg = c;
     var t = c.theme || {}, map = { accent: "--accent", accent_text: "--accent-text", accent_soft: "--accent-soft", blue: "--blue", green: "--green", page: "--page", sidebar: "--sidebar", border: "--border", text: "--text", muted: "--muted", font: "--font", mono: "--mono" };
     for (var k in t) if (map[k]) document.documentElement.style.setProperty(map[k], t[k]);
@@ -29,53 +55,98 @@
     document.title = c.product || document.title;
     $("company").textContent = c.company || "";
     $("site").textContent = (c.site && c.site.name) || "";
-    $("siteid").textContent = (c.site && c.site.id) || "";
-    $("status").textContent = c.rakazo ? "● Workers connected" : "Workers not connected yet";
-    $("status").style.color = c.rakazo ? "var(--green)" : "var(--muted)";
+    $("me-name").textContent = c.user.name || c.user.username; $("me-role").textContent = c.user.role === "admin" ? "Admin" : "Operator";
+    $("me-av").textContent = (c.user.name || c.user.username || "?")[0].toUpperCase();
+    $("logout").hidden = !c.login;
+    document.body.classList.toggle("is-admin", c.user.role === "admin");
+    engineStatus(c.engine);
     renderWorkers();
-    history = store("afw-history") || {};
-    pick(store("afw-worker") || (c.workers[0] && c.workers[0].id));
-  });
+    pick(store("afw-worker") || (c.workers[1] && c.workers[1].id) || (c.workers[0] && c.workers[0].id));
+  }).catch(function (e) { document.body.textContent = "Could not load: " + e.message; });
+
+  function engineStatus(e) {
+    var s = $("status");
+    if (!e || !e.ok) { s.textContent = "● Worker engine not reachable"; s.style.color = "#B42318"; return; }
+    var m = e.model || {};
+    s.textContent = m.provider === "offline" ? "● Offline mode · add a model in Settings" : "● " + (m.model || "model") + (m.ready ? "" : " · key missing");
+    s.style.color = m.provider === "offline" || !m.ready ? "var(--muted)" : "var(--green)";
+    var n = (e.pending_approvals || 0) + (e.open_proposals || 0);
+    $("badge").hidden = !n; $("badge").textContent = n;
+  }
+  setInterval(function () { api("GET", "/api/brain/status").then(function (s) { engineStatus({ ok: true, model: s.model, pending_approvals: s.pending_approvals, open_proposals: s.open_proposals }); }).catch(function () {}); }, 15000);
 
   function renderWorkers() {
     $("workers").textContent = "";
     cfg.workers.forEach(function (w) {
-      $("workers").append(h("button", { class: "item" + (w.status === "paused" ? " paused" : ""), "data-worker": w.id, title: w.status === "paused" ? "Paused" : "", onclick: function () { pick(w.id); } }, h("span", { class: "av" }, w.initials || w.name[0]), w.name));
+      $("workers").append(h("button", { class: "item" + (w.status === "paused" ? " paused" : ""), "data-worker": w.id, title: w.status === "paused" ? "Paused" : w.about || "", onclick: function () { pick(w.id); } }, h("span", { class: "av" }, w.initials || w.name[0]), w.name));
     });
-    $("workers").append(h("button", { class: "item add", onclick: function () { window.AFWWorkers.openForm(null); } }, h("span", { class: "av plus" }, "+"), "New worker"));
+    if (cfg.user.role === "admin") $("workers").append(h("button", { class: "item add", onclick: function () { window.AFWWorkers.openForm(null); } }, h("span", { class: "av plus" }, "+"), "New worker"));
   }
   function reloadWorkers(focusId) {
-    fetch("/api/config").then(function (r) { return r.json(); }).then(function (c) {
+    api("GET", "/api/config").then(function (c) {
       cfg.workers = c.workers; renderWorkers();
-      var stillThere = current && cfg.workers.some(function (w) { return w.id === current.id; });
-      if (!$("control").hidden) { Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.remove("on"); }); return; }
-      pick(focusId || (stillThere ? current.id : cfg.workers[0] && cfg.workers[0].id));
+      if (!$("chat").hidden) pick(focusId || (current && cfg.workers.some(function (w) { return w.id === current.id; }) ? current.id : cfg.workers[0] && cfg.workers[0].id));
     });
   }
+
+  function show(view) {
+    ["control", "team", "settings", "chat"].forEach(function (v) { $(v).hidden = v !== view; });
+    ["nav-control", "nav-team", "nav-settings"].forEach(function (id) { $(id).classList.toggle("on", id === "nav-" + view); });
+    if (view !== "chat") Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.remove("on"); });
+    $("side").classList.remove("open");
+    if (window.AFWControl) { if (view === "control") window.AFWControl.start(); else window.AFWControl.stop(); }
+    if (window.AFWControl) { if (view === "team") window.AFWControl.startTeam(); else window.AFWControl.stopTeam(); }
+    if (view === "settings" && window.AFWSettings) window.AFWSettings.open();
+  }
+
   function pick(id) {
     current = cfg.workers.filter(function (w) { return w.id === id; })[0] || cfg.workers[0];
     if (!current) return;
     store("afw-worker", current.id);
+    show("chat");
     Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.toggle("on", b.dataset.worker === current.id); });
-    $("wname").textContent = current.name; $("wcode").textContent = (current.code || "") + (current.status === "paused" ? " · paused" : ""); $("wabout").textContent = current.about || "";
+    $("wname").textContent = current.name; $("wcode").textContent = (current.code || "") + (current.status === "paused" ? " · paused" : "") + (current.model ? " · " + current.model : "");
+    $("wabout").textContent = current.about || "";
+    $("wedit").hidden = cfg.user.role !== "admin";
     $("input").placeholder = "Message " + current.name + "…";
     $("chips").textContent = "";
-    (SUGGEST[current.id] || ["Show open jobs", "What did you do today?"]).forEach(function (s) { $("chips").append(h("button", { type: "button", onclick: function () { send(s); } }, s)); });
+    (SUGGEST[current.id] || ["What can you do?", "Plant status", "What do you remember?"]).forEach(function (s) { $("chips").append(h("button", { type: "button", onclick: function () { send(s); } }, s)); });
     $("msgs").textContent = "";
-    (history[current.id] || []).forEach(renderMsg);
-    $("side").classList.remove("open");
-    $("control").hidden = true; $("chat").hidden = false; $("nav-control").classList.remove("on");
-    if (window.AFWControl) window.AFWControl.stop();
+    var tid = store("afw-thread-" + current.id);
+    if (tid) loadThread(tid, current.id);
+    else $("msgs").append(h("div", { class: "msg bot" }, "Hello. I'm " + current.name + ". " + (current.about || "")));
     scroll();
   }
 
-  function renderMsg(m) {
-    if (m.role === "user") return $("msgs").append(h("div", { class: "msg user" }, m.content));
-    var text = String(m.content || "").replace(/```afw-card[\s\S]*?```/g, "").trim();
-    if (text) $("msgs").append(h("div", { class: "msg " + (m.error ? "err" : "bot") }, text));
-    (m.cards || []).forEach(function (c) { $("msgs").append(card(c)); });
+  function loadThread(tid, forWorker) {
+    api("GET", "/api/threads/" + encodeURIComponent(tid)).then(function (t) {
+      if (!current || current.id !== forWorker) return;
+      $("msgs").textContent = "";
+      var aprIds = [];
+      t.messages.forEach(function (m) {
+        if (m.role === "user") {
+          var txt = m.content.filter(function (b) { return b.type === "text"; }).map(function (b) { return b.text; }).join("\n");
+          var imgs = m.content.filter(function (b) { return b.type === "image"; }).length;
+          if (txt || imgs) $("msgs").append(h("div", { class: "msg user" }, (imgs ? "📷 " : "") + txt));
+          return;
+        }
+        var trail = m.content.filter(function (b) { return b.type === "tool_use"; });
+        var text = m.content.filter(function (b) { return b.type === "text"; }).map(function (b) { return b.text; }).join("");
+        if (text) {
+          $("msgs").append(h("div", { class: "msg bot", html: md(text) }));
+          (text.match(/APR-\d{4}/g) || []).forEach(function (id) { if (aprIds.indexOf(id) < 0) aprIds.push(id); });
+        }
+        if (trail.length) $("msgs").append(h("div", { class: "trail" }, trail.map(function (u) { return h("span", { class: "tchip done" }, u.name.replace(/__/g, " · ").replace(/_/g, " ")); })));
+      });
+      if (aprIds.length) api("GET", "/api/approvals").then(function (list) {
+        list.filter(function (a) { return aprIds.indexOf(a.id) >= 0 && a.status === "pending"; }).forEach(function (a) { $("msgs").append(approvalCard(a)); });
+        scroll();
+      });
+      scroll();
+    }).catch(function () { store("afw-thread-" + forWorker, null); });
   }
 
+  // ── Cards ──
   function card(c) {
     var live = c.kind === "job" && /live/i.test(c.label || "");
     var body = h("div", { class: "cb" },
@@ -84,12 +155,33 @@
       c.lines && c.lines.length ? h("div", { class: "lines" }, c.lines.map(function (l) { return [h("span", null, l[0]), h("span", null, l[1])]; })) : null,
       c.note ? h("div", { class: "cs" }, c.note) : null);
     var foot = h("div", { class: "cf" },
-      (c.actions || []).map(function (a) { return h("button", { class: "btn" + (a.style === "primary" ? " primary" : ""), onclick: function () { send(a.prompt); } }, a.label); }),
+      c.ack ? h("button", { class: "btn primary", onclick: function (e) { api("POST", "/api/runs/" + encodeURIComponent(c.ack) + "/ack", {}).then(function () { e.target.textContent = "Acknowledged ✓"; e.target.disabled = true; }).catch(function (x) { toast(x.message, true); }); } }, "Acknowledge") : null,
       c.details ? h("button", { class: "btn soft right", onclick: function () { details(c.details.page, c.details.event_id); } }, "Get details →") : null);
     return h("div", { class: "card" + (live ? " live" : "") },
       h("div", { class: "ch" }, h("span", null, (live ? "● " : "") + (c.label || c.kind || "")), h("span", { class: "mono" }, c.ref || "")),
       body, foot.childNodes.length ? foot : null);
   }
+  function detailsCard(c) {
+    return h("div", { class: "card" }, h("div", { class: "cb row" }, h("div", { class: "grow" }, h("div", { class: "ct sm" }, c.title)), h("button", { class: "btn soft", onclick: function () { details(c.page, c.event_id); } }, "Get details →")));
+  }
+  function approvalCard(a) {
+    var foot = h("div", { class: "cf" });
+    var input = a.input || {};
+    var summary = Object.keys(input).slice(0, 6).map(function (k) { return [h("span", null, k), h("span", { class: "mono" }, typeof input[k] === "object" ? JSON.stringify(input[k]).slice(0, 80) : String(input[k]).slice(0, 120))]; });
+    if (a.status === "pending" && cfg.user.role === "admin") {
+      var decide = function (d) { return function () {
+        Array.prototype.forEach.call(foot.querySelectorAll("button"), function (b) { b.disabled = true; });
+        api("POST", "/api/approvals/" + a.id, { decision: d }).then(function (r) { foot.textContent = ""; foot.append(h("span", { class: r.status === "approved" ? "okt" : "muted" }, r.note)); engineRefresh(); })
+          .catch(function (x) { toast(x.message, true); Array.prototype.forEach.call(foot.querySelectorAll("button"), function (b) { b.disabled = false; }); });
+      }; };
+      foot.append(h("button", { class: "btn primary", onclick: decide("approve") }, "Approve"), h("button", { class: "btn", onclick: decide("decline") }, "Decline"));
+    } else foot.append(h("span", { class: "muted" }, a.status === "pending" ? "Waiting for an admin to approve" : a.status));
+    return h("div", { class: "card appr" },
+      h("div", { class: "ch" }, h("span", null, "Needs approval"), h("span", { class: "mono" }, a.id)),
+      h("div", { class: "cb" }, h("div", { class: "ct sm" }, (a.worker || a.worker_id) + " wants to: " + (a.title || a.tool)), h("div", { class: "cs" }, a.reason || ""), summary.length ? h("div", { class: "lines" }, summary) : null),
+      foot);
+  }
+  function engineRefresh() { api("GET", "/api/brain/status").then(function (s) { engineStatus({ ok: true, model: s.model, pending_approvals: s.pending_approvals, open_proposals: s.open_proposals }); }).catch(function () {}); }
 
   function details(page, eventId) {
     var q = eventId ? "?event_id=" + encodeURIComponent(eventId) : "";
@@ -97,50 +189,103 @@
     $("dtitle").textContent = (TITLES[page] || page) + (eventId ? " · " + eventId : "");
     $("dframe").src = url; $("dopen").href = url; $("details").hidden = false;
     document.querySelector(".body").classList.add("with-details");
-    // Pages are snapshots of the event log: reload them while open (not during a replay).
     clearInterval(details.timer);
     details.timer = setInterval(function () {
-      try {
-        var doc = $("dframe").contentDocument;
-        if (doc && doc.querySelector(".dot.replay")) return;
-        $("dframe").contentWindow.location.reload();
-      } catch (e) { /* ignore */ }
+      try { var doc = $("dframe").contentDocument; if (doc && doc.querySelector(".dot.replay")) return; $("dframe").contentWindow.location.reload(); } catch (e) { /* ignore */ }
     }, page === "control_room" ? 3000 : 10000);
   }
   $("dclose").onclick = function () { clearInterval(details.timer); $("details").hidden = true; $("dframe").src = "about:blank"; document.querySelector(".body").classList.remove("with-details"); };
   Array.prototype.forEach.call(document.querySelectorAll("[data-page]"), function (b) { b.onclick = function () { details(b.dataset.page); }; });
   $("menu").onclick = function () { $("side").classList.toggle("open"); };
-  // Buttons inside dashboard pages ask the worker through the chat.
-  window.addEventListener("message", function (e) { if (e.data && e.data.type === "afw-ask" && typeof e.data.text === "string") send(e.data.text); });
+  window.addEventListener("message", function (e) {
+    if (!e.data || e.data.type !== "afw-ask" || typeof e.data.text !== "string") return;
+    var m = e.data.text.match(/^Acknowledge (EV-\d{8}-\d{4})/);
+    if (m) return api("POST", "/api/runs/" + m[1] + "/ack", {}).then(function () { toast("Acknowledged " + m[1]); }).catch(function (x) { toast(x.message, true); });
+    if ($("chat").hidden && current) pick(current.id);
+    send(e.data.text);
+  });
+
+  // ── Sending, with live replies ──
+  $("file").onchange = function () {
+    var f = this.files[0]; if (!f) return;
+    if (f.size > 4 * 1024 * 1024) { toast("Photo is over 4 MB", true); return; }
+    var r = new FileReader();
+    r.onload = function () { attached = { media_type: f.type, data: String(r.result).split(",")[1], name: f.name }; $("attached").hidden = false; $("attached").textContent = "📷 " + f.name + "  ✕"; };
+    r.readAsDataURL(f);
+  };
+  $("attached").onclick = function () { attached = null; $("attached").hidden = true; $("file").value = ""; };
 
   function send(text) {
     text = String(text || "").trim();
-    if (!text || busy || !current) return;
-    var list = history[current.id] = history[current.id] || [];
-    var msg = { role: "user", content: text }; list.push(msg); renderMsg(msg);
-    $("input").value = ""; grow();
-    busy = true; $("form").querySelector("button").disabled = true;
-    var typing = h("div", { class: "typing" }, current.name + " is working…"); $("msgs").append(typing); scroll();
+    if ((!text && !attached) || busy || !current) return;
     var forWorker = current.id;
-    fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ worker: forWorker, messages: list.map(function (m) { return { role: m.role, content: m.content }; }) }) })
-      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-      .then(function (res) {
-        var m = res.ok ? { role: "assistant", content: res.j.text, cards: res.j.cards } : { role: "assistant", content: res.j.error || "Something went wrong", error: true };
-        (history[forWorker] = history[forWorker] || []).push(m);
-        if (current.id === forWorker) renderMsg(m);
+    $("msgs").append(h("div", { class: "msg user" }, (attached ? "📷 " : "") + text));
+    $("input").value = ""; grow();
+    busy = true; $("form").querySelector(".send").disabled = true;
+    var trail = h("div", { class: "trail" }), bubble = h("div", { class: "msg bot" }), typing = h("div", { class: "typing" }, current.name + " is working…");
+    $("msgs").append(trail, bubble, typing); scroll();
+    var acc = "", chips = {};
+    var body = { text: text || "What is in this photo?", thread_id: store("afw-thread-" + forWorker) || undefined };
+    if (attached) body.images = [{ media_type: attached.media_type, data: attached.data }];
+    attached = null; $("attached").hidden = true; $("file").value = "";
+    fetch("/api/chat/" + encodeURIComponent(forWorker), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) {
+        if (r.status === 401) { location.href = "/login"; return; }
+        if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || r.status); });
+        var reader = r.body.getReader(), dec = new TextDecoder(), buf = "";
+        function pump() {
+          return reader.read().then(function (x) {
+            if (x.done) return;
+            buf += dec.decode(x.value, { stream: true });
+            var i;
+            while ((i = buf.indexOf("\n\n")) >= 0) {
+              var raw = buf.slice(0, i); buf = buf.slice(i + 2);
+              var line = raw.split("\n").filter(function (l) { return l.indexOf("data:") === 0; }).map(function (l) { return l.slice(5).trim(); }).join("");
+              if (line) { try { onEvent(JSON.parse(line)); } catch (e) { /* partial */ } }
+            }
+            return pump();
+          });
+        }
+        return pump();
       })
-      .catch(function (e) { var m = { role: "assistant", content: "Could not reach the server: " + e.message, error: true }; list.push(m); renderMsg(m); })
-      .finally(function () { typing.remove(); busy = false; $("form").querySelector("button").disabled = false; store("afw-history", trim(history)); scroll(); });
+      .catch(function (e) { bubble.className = "msg err"; bubble.textContent = "Could not reach the worker: " + e.message; })
+      .finally(function () { typing.remove(); busy = false; $("form").querySelector(".send").disabled = false; if (!trail.childNodes.length) trail.remove(); scroll(); });
+
+    function onEvent(ev) {
+      if (ev.type === "text") {
+        if (ev.depth) return;
+        acc += ev.delta; bubble.innerHTML = md(acc); scroll();
+      } else if (ev.type === "tool") {
+        var key = ev.id + (ev.depth || 0);
+        var label = (ev.depth ? "↳ " + ev.worker + ": " : "") + (ev.title || ev.name);
+        if (!chips[key]) { chips[key] = h("span", { class: "tchip" }, label); trail.append(chips[key]); }
+        chips[key].className = "tchip " + ev.status;
+        if (ev.status === "failed") chips[key].title = ev.error || "";
+        if (ev.depth === 0 || !ev.depth) { if (acc && ev.status === "running") { acc += "\n\n"; } }
+        scroll();
+      } else if (ev.type === "approval") {
+        approvalsCache[ev.approval.id] = ev.approval;
+        $("msgs").insertBefore(approvalCard(ev.approval), typing); engineRefresh();
+      } else if (ev.type === "card") {
+        if (ev.card.type === "details") $("msgs").insertBefore(detailsCard(ev.card), typing);
+      } else if (ev.type === "error") {
+        bubble.className = "msg err"; bubble.textContent = ev.message;
+      } else if (ev.type === "done") {
+        if (ev.thread_id) store("afw-thread-" + forWorker, ev.thread_id);
+        if (!acc && ev.text) bubble.innerHTML = md(ev.text);
+        if (!bubble.textContent.trim()) bubble.remove();
+        api("POST", "/api/cards", { text: ev.text || acc }).then(function (cards) { cards.forEach(function (c) { $("msgs").append(card(c)); }); scroll(); }).catch(function () {});
+      }
+    }
   }
-  window.AFWUI = { h: h, details: details, send: send, cfg: function () { return cfg; }, reloadWorkers: reloadWorkers };
+
+  window.AFWUI = { h: h, md: md, api: api, toast: toast, details: details, send: send, cfg: function () { return cfg; }, reloadWorkers: reloadWorkers, show: show, pick: pick, approvalCard: approvalCard, engineRefresh: engineRefresh };
   $("wedit").onclick = function () { if (current) window.AFWWorkers.openForm(current); };
-  $("nav-control").onclick = function () {
-    $("chat").hidden = true; $("control").hidden = false;
-    Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.remove("on"); });
-    $("nav-control").classList.add("on"); $("side").classList.remove("open");
-    window.AFWControl.start();
-  };
-  function trim(hh) { var o = {}; for (var k in hh) o[k] = hh[k].slice(-60); return o; }
+  $("wnew").onclick = function () { if (!current) return; store("afw-thread-" + current.id, null); pick(current.id); };
+  $("nav-control").onclick = function () { show("control"); };
+  $("nav-team").onclick = function () { show("team"); };
+  $("nav-settings").onclick = function () { show("settings"); };
+  $("logout").onclick = function () { api("POST", "/api/auth/logout", {}).then(function () { location.href = "/login"; }); };
   function scroll() { var t = $("thread"); t.scrollTop = t.scrollHeight; }
   function grow() { var i = $("input"); i.style.height = "auto"; i.style.height = Math.min(200, i.scrollHeight) + "px"; }
   $("input").addEventListener("input", grow);

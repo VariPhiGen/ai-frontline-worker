@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · AI Frontline Worker</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="login-page">
+<main class="login">
+  <div class="logo-l"><span class="mark"><i></i></span><b>AI Frontline Worker</b></div>
+  <form id="f" class="wform">
+    <h2 id="title">Sign in</h2>
+    <p class="muted" id="lead">Use the account your plant admin gave you.</p>
+    <label class="fld" id="name-f" hidden><span>Your name</span><input name="name" autocomplete="name"></label>
+    <label class="fld"><span>Username</span><input name="username" autocomplete="username" required></label>
+    <label class="fld"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="err" id="err" role="alert"></p>
+    <div class="factions"><button class="btn primary" type="submit" id="go">Sign in</button></div>
+  </form>
+</main>
+<script src="/static/login.js"></script>
+</body>
+</html>

@@ -1,0 +1,412 @@
+// Every tool a worker can use: built-ins, plant modules (from their OpenAPI files),
+// and outside connectors (any OpenAPI service or MCP server listed in config/connectors.json).
+import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { env, loadConnectors, fillEnv } from "./config.mjs";
+import { el, mod, moduleBase, fetchBytes, httpCall, moduleHeaders } from "./clients.mjs";
+
+const S = (properties = {}, required = []) => ({ type: "object", properties, required });
+const str = (description) => ({ type: "string", description });
+const MAX_RESULT = 12000;
+
+/** Tool groups each kind of worker gets when its "tools" list is empty. */
+export const KIND_TOOLS = {
+  brain: ["plant", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors"],
+  manager: ["plant", "memory", "team", "workflows", "workers", "routines"],
+  follow_up: ["plant", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
+  watch: ["plant", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups"],
+  inspector: ["plant", "memory", "team", "vision", "vms", "training"]
+};
+export const ALWAYS = ["plant", "memory", "team", "routines"];
+
+export const GROUPS = {
+  plant: "Plant status, jobs and dashboards",
+  memory: "Remember and recall",
+  team: "Ask another worker",
+  workflows: "Workflows: list, start, propose changes",
+  workers: "Create and change workers",
+  followups: "Follow-ups: chase people until done",
+  routines: "Routines: scheduled jobs",
+  channels: "Send WhatsApp, Telegram, calls, email",
+  vision: "Look at camera stills",
+  telemetry: "Machine readings",
+  connectors: "Outside systems (OpenAPI / MCP)"
+};
+
+// ── Built-in tools ────────────────────────────────────────
+function builtins(ctx) {
+  const { db } = ctx;
+  return [
+    // Plant
+    {
+      name: "plant_status", group: "plant", title: "Plant status",
+      description: "Today's alerts and jobs (open, closed, times), the latest jobs, and which modules are up. Use first for any 'how are things' question.",
+      input_schema: S(),
+      run: async () => {
+        const [today, runs, modules] = await Promise.all([el("/api/stats/today").catch(() => null), el("/api/runs?limit=8").catch(() => []), el("/api/modules").catch(() => [])]);
+        return {
+          today,
+          recent_jobs: runs.map((r) => ({ event_id: r.event_id, name: r.name ?? r.workflow_id, zone: r.zone, status: r.status, owner: r.owner, opened_at: r.opened_at, time_to_warn_s: r.time_to_warn_s, result: r.result })),
+          modules: (modules.modules ?? modules).map?.((m) => ({ id: m.id, name: m.name, ok: m.ok ?? m.status === "up", detail: m.detail })) ?? modules
+        };
+      }
+    },
+    {
+      name: "jobs_list", group: "plant", title: "Jobs",
+      description: "Jobs (one per alert) with status. Filter by date YYYY-MM-DD, zone or workflow_id.",
+      input_schema: S({ date: str("YYYY-MM-DD"), zone: str("zone id"), workflow_id: str("workflow id"), limit: { type: "integer" } }),
+      run: async (i) => el(`/api/runs?${new URLSearchParams(Object.entries(i).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))}`)
+    },
+    {
+      name: "job_get", group: "plant", title: "Job detail",
+      description: "One job: every step, who did it, when, results and proof.",
+      input_schema: S({ event_id: str("e.g. EV-20261214-0001") }, ["event_id"]),
+      run: async (i) => el(`/api/runs/${encodeURIComponent(i.event_id)}`)
+    },
+    {
+      name: "page_link", group: "plant", title: "Open dashboard",
+      description: "Puts a 'Get details' button in the chat that opens a dashboard: control_room (one job live, needs event_id), history, insights, modules, followups.",
+      input_schema: S({ page: { type: "string", enum: ["control_room", "history", "insights", "modules", "followups"] }, event_id: str("for control_room") }, ["page"]),
+      safe_for_outside: true,
+      run: async (i) => {
+        const titles = { control_room: `Job ${i.event_id ?? ""} live`, history: "History", insights: "Insights", modules: "Modules", followups: "Follow-ups" };
+        const q = i.event_id ? `?event_id=${encodeURIComponent(i.event_id)}` : "";
+        return { page: i.page, event_id: i.event_id ?? null, title: titles[i.page], url: `${env.chatPublicUrl}/details/${i.page}${q}`, __card: { type: "details", page: i.page, event_id: i.event_id ?? null, title: titles[i.page] } };
+      }
+    },
+    {
+      name: "telemetry_get", group: "telemetry", title: "Machine readings",
+      description: "Latest readings for an asset (e.g. conveyor_2), optionally one metric (motor_temp_c, state, speed).",
+      input_schema: S({ asset: str("asset id"), metric: str("metric"), limit: { type: "integer" } }, ["asset"]),
+      run: async (i) => el(`/api/telemetry/${encodeURIComponent(i.asset)}?${new URLSearchParams({ ...(i.metric ? { metric: i.metric } : {}), limit: String(i.limit ?? 20) })}`)
+    },
+
+    // Memory
+    {
+      name: "memory_save", group: "memory", title: "Remember",
+      description: "Saves something to remember for later: a fact about an asset, a person's preference, a lesson from an incident, an SOP. shared=true makes it plant knowledge every worker can recall.",
+      input_schema: S({ text: str("what to remember, one clear sentence"), kind: { type: "string", enum: ["note", "fact", "lesson", "sop", "person", "asset"] }, shared: { type: "boolean" } }, ["text"]),
+      safe_for_outside: true,
+      run: async (i, c) => {
+        const r = await db.query(`INSERT INTO brain_memories (worker_id, kind, text, source, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id, kind, text`,
+          [i.shared ? "*" : c.worker.id, i.kind ?? "note", String(i.text).slice(0, 2000), c.channel, c.author]);
+        return r.rows[0];
+      }
+    },
+    {
+      name: "memory_search", group: "memory", title: "Recall",
+      description: "Searches what this worker and the plant knowledge base remember.",
+      input_schema: S({ query: str("words to look for") }, ["query"]),
+      safe_for_outside: true,
+      run: async (i, c) => searchMemory(db, c.worker.id, i.query, 10)
+    },
+
+    // Team
+    {
+      name: "handoff", group: "team", title: "Ask another worker",
+      description: "Asks another worker to do something or answer a question, and returns its reply. Use for their specialty (e.g. ask the follow-up agent to chase someone, or a zone worker about its cameras).",
+      input_schema: S({ worker_id: str("id of the other worker"), message: str("what you need, with all the context they need") }, ["worker_id", "message"]),
+      run: async (i, c) => {
+        if ((c.depth ?? 0) >= 2) return { error: "Too many hand-offs in a row. Answer with what you have." };
+        if (i.worker_id === c.worker.id) return { error: "That is you." };
+        const out = await ctx.agent.run({ workerId: i.worker_id, text: `[From ${c.worker.name}] ${i.message}`, author: `worker:${c.worker.id}`, channel: "team", threadId: `team-${c.worker.id}-${i.worker_id}`, depth: (c.depth ?? 0) + 1, emit: c.emit });
+        return { worker: i.worker_id, reply: out.text };
+      }
+    },
+
+    // Workflows
+    {
+      name: "workflow_list", group: "workflows", title: "Workflows",
+      description: "All workflows (alert type → steps).",
+      input_schema: S(),
+      run: async () => (await el("/api/workflows")).map((w) => ({ workflow_id: w.workflow_id, name: w.name, version: w.version, trigger: w.trigger }))
+    },
+    {
+      name: "workflow_get", group: "workflows", title: "Workflow",
+      description: "One workflow's steps and edges.",
+      input_schema: S({ workflow_id: str("id") }, ["workflow_id"]),
+      run: async (i) => el(`/api/workflows/${encodeURIComponent(i.workflow_id)}`)
+    },
+    {
+      name: "workflow_start", group: "workflows", title: "Start workflow", write: true,
+      description: "Starts a workflow as if an alert came in. Real sirens, PA and messages will fire.",
+      input_schema: S({ workflow_id: str("id"), zone: str("zone"), camera: str("camera id"), note: str("why") }, ["workflow_id"]),
+      run: async (i, c) => ctx.runner.start({ workflow_id: i.workflow_id, trigger: { module: "chat", zone: i.zone, camera: i.camera, note: i.note, by: c.author } })
+    },
+    {
+      name: "workflow_propose_change", group: "workflows", title: "Propose workflow change",
+      description: "Proposes an improvement to a workflow after an incident. A person reviews it; nothing changes until they approve.",
+      input_schema: S({ workflow_id: str("id"), title: str("short title"), detail: str("what to change and why, with evidence from the job"), event_id: str("job it came from"), spec: { type: "object", description: "optional full new workflow spec" } }, ["workflow_id", "title", "detail"]),
+      run: async (i, c) => ctx.proposals.create({ worker_id: c.worker.id, ...i })
+    },
+    {
+      name: "workflow_save", group: "workflows", title: "Save workflow", write: true,
+      description: "Saves a new workflow version. Needs approval.",
+      input_schema: S({ spec: { type: "object" } }, ["spec"]),
+      run: async (i) => el("/api/workflows", "POST", i.spec)
+    },
+
+    // Workers (manager)
+    { name: "worker_list", group: "workers", title: "Workers", description: "All workers.", input_schema: S(), run: async () => el("/api/workers") },
+    {
+      name: "worker_create", group: "workers", title: "Create worker", write: true,
+      description: "Creates a worker. Needs approval. Fields: name, about, kind (watch|follow_up|inspector|brain), zones, languages, may_control (device patterns), model, instructions, tools, channels.",
+      input_schema: S({ name: str("name"), about: str("one line"), kind: str("watch|follow_up|inspector"), zones: { type: "array", items: { type: "string" } }, languages: { type: "array", items: { type: "string" } }, may_control: { type: "array", items: { type: "string" } }, instructions: str("extra instructions"), model: str("optional model") }, ["name", "kind"]),
+      run: async (i) => el("/api/workers", "POST", i)
+    },
+    {
+      name: "worker_update", group: "workers", title: "Change worker", write: true,
+      description: "Changes a worker. Needs approval.",
+      input_schema: S({ worker_id: str("id"), changes: { type: "object" } }, ["worker_id", "changes"]),
+      run: async (i) => el(`/api/workers/${encodeURIComponent(i.worker_id)}`, "PATCH", i.changes)
+    },
+
+    // Follow-ups
+    {
+      name: "followup_list", group: "followups", title: "Follow-ups",
+      description: "Follow-ups being chased (person, reason, tries, status).",
+      input_schema: S({ status: { type: "string", enum: ["open", "waiting", "resolved", "escalated"] } }),
+      run: async (i) => (await el(`/api/followups${i.status ? `?status=${i.status}` : ""}`)).map((f) => ({ followup_id: f.followup_id, person: f.person, role: f.role, reason: f.reason, status: f.status, tries: f.tries, max_tries: f.max_tries, channels: f.channels, event_id: f.event_id, last: f.log?.at(-1)?.summary ?? f.log?.at(-1)?.outcome }))
+    },
+    {
+      name: "followup_create", group: "followups", title: "Start follow-up", write: true,
+      description: "Starts chasing a person until something is done: tries each channel in turn (whatsapp, call, email) every cadence_s, then tells tell_after_max.",
+      input_schema: S({ person: str("name"), role: str("role"), reason: str("what they must do"), event_id: str("job"), channels: { type: "array", items: { type: "string" } }, language: str("hi, en, gu…"), max_tries: { type: "integer" }, cadence_s: { type: "integer" }, until: str("e.g. work_order_closed"), tell_after_max: str("role to tell if no answer") }, ["person", "reason"]),
+      run: async (i) => el("/api/followups", "POST", i)
+    },
+    {
+      name: "followup_close", group: "followups", title: "Close follow-up", write: true,
+      description: "Marks a follow-up resolved or escalated.",
+      input_schema: S({ followup_id: str("id"), status: { type: "string", enum: ["resolved", "escalated"] }, note: str("why") }, ["followup_id", "status"]),
+      run: async (i) => {
+        if (i.note) await el(`/api/followups/${i.followup_id}/log`, "POST", { channel: "note", outcome: i.status, summary: i.note, resolved: i.status === "resolved" });
+        return el(`/api/followups/${i.followup_id}`, "PATCH", { status: i.status });
+      }
+    },
+
+    // Routines
+    {
+      name: "routine_create", group: "routines", title: "Create routine",
+      description: "Schedules a job for this worker. schedule: 'every 30m', 'every 2h', 'daily 08:45', 'weekdays 09:00', 'mon 10:00'. deliver: where the result goes: ['app'] and/or 'telegram:<chat id>', 'whatsapp:<number>'.",
+      input_schema: S({ name: str("name"), schedule: str("when"), prompt: str("what to do each time"), deliver: { type: "array", items: { type: "string" } } }, ["name", "schedule", "prompt"]),
+      run: async (i, c) => ctx.routines.create({ worker_id: c.worker.id, created_by: c.author, ...i })
+    },
+    { name: "routine_list", group: "routines", title: "Routines", description: "This worker's routines.", input_schema: S(), run: async (_i, c) => ctx.routines.list(c.worker.id) },
+    {
+      name: "routine_delete", group: "routines", title: "Delete routine",
+      description: "Deletes one of this worker's routines.",
+      input_schema: S({ routine_id: str("id") }, ["routine_id"]),
+      run: async (i, c) => ctx.routines.remove(i.routine_id, c.worker.id)
+    },
+
+    // Channels
+    {
+      name: "send_message", group: "channels", title: "Send message", write: true,
+      description: "Sends a message now. channel: whatsapp | telegram | call | email. 'to' is a person's name from the roster, a phone number (+91…), or a Telegram chat id. Calls and local-language voice go through Sumi.",
+      input_schema: S({ channel: { type: "string", enum: ["whatsapp", "telegram", "call", "email"] }, to: str("person, number or chat id"), text: str("message"), language: str("hi, en, gu, ta…"), event_id: str("related job") }, ["channel", "to", "text"]),
+      run: async (i, c) => ctx.channels.send({ ...i, from: c.worker })
+    },
+
+    // Vision
+    {
+      name: "camera_look", group: "vision", title: "Look at camera",
+      description: "Takes a still from a camera and shows it to you so you can see what is happening. Ask a clear question.",
+      input_schema: S({ camera: str("camera id, e.g. 14"), question: str("what to check") }, ["camera"]),
+      safe_for_outside: true,
+      run: async (i) => {
+        const snap = await mod(ctx.site, "vms", "/snapshot", "POST", { camera: i.camera });
+        const base = moduleBase(ctx.site, "vms");
+        const url = new URL(snap.url, base + "/").toString();
+        let img;
+        try { img = await fetchBytes(url, moduleHeaders("vms")); } catch (e) { return { camera: i.camera, snapshot_id: snap.snapshot_id, note: `Still taken (${snap.snapshot_id}) but could not be downloaded: ${e.message}` }; }
+        if (!/^image\/(jpeg|png|gif|webp)$/.test(img.type)) {
+          return { camera: i.camera, snapshot_id: snap.snapshot_id, note: `Still ${snap.snapshot_id} from camera ${i.camera} is a ${img.type || "unknown"} file I cannot view (this happens with the sample camera). Real cameras send JPEG.` };
+        }
+        return {
+          __content: [
+            { type: "image", source: { type: "base64", media_type: img.type, data: img.bytes.toString("base64") } },
+            { type: "text", text: `Still ${snap.snapshot_id} from camera ${i.camera} at ${snap.at ?? new Date().toISOString()}. ${i.question ?? ""}` }
+          ]
+        };
+      }
+    }
+  ];
+}
+
+// ── Tools from OpenAPI files (plant modules and outside REST systems) ──
+export function toolsFromOpenApi(spec, { group, prefix, title, baseUrl, headers = {}, external = false }) {
+  const tools = [];
+  for (const [path, ops] of Object.entries(spec.paths ?? {})) {
+    for (const [method, op] of Object.entries(ops)) {
+      if (!["get", "post", "put", "patch", "delete"].includes(method)) continue;
+      const opId = (op.operationId ?? `${method}_${path}`).replace(/[^a-zA-Z0-9_-]/g, "_");
+      const name = `${prefix}__${opId}`.slice(0, 64);
+      const props = {}, required = [], where = {};
+      for (const p of [...(ops.parameters ?? []), ...(op.parameters ?? [])]) {
+        const pr = p.$ref ? resolve(spec, p.$ref) : p;
+        if (!["path", "query"].includes(pr.in)) continue;
+        props[pr.name] = { ...(pr.schema ?? { type: "string" }), description: pr.description ?? pr.schema?.description };
+        where[pr.name] = pr.in;
+        if (pr.required) required.push(pr.name);
+      }
+      let body = op.requestBody?.content?.["application/json"]?.schema;
+      if (body?.$ref) body = resolve(spec, body.$ref);
+      for (const [k, v] of Object.entries(body?.properties ?? {})) {
+        props[k] = v.$ref ? resolve(spec, v.$ref) : v;
+        where[k] = "body";
+      }
+      for (const r of body?.required ?? []) if (!required.includes(r)) required.push(r);
+      tools.push({
+        name, group, title: `${title}: ${op.summary ?? opId}`, external,
+        description: `${title} — ${op.summary ?? ""}${op.description ? ". " + op.description : ""} (${method.toUpperCase()} ${path})`.slice(0, 1000),
+        input_schema: S(props, required),
+        write: method !== "get",
+        run: async (input) => {
+          let p = path;
+          const query = new URLSearchParams();
+          const json = {};
+          for (const [k, v] of Object.entries(input ?? {})) {
+            if (where[k] === "path") p = p.replace(`{${k}}`, encodeURIComponent(String(v)));
+            else if (where[k] === "query") query.set(k, String(v));
+            else json[k] = v;
+          }
+          const base = typeof baseUrl === "function" ? baseUrl() : baseUrl;
+          const url = base + p + (query.toString() ? `?${query}` : "");
+          return httpCall(url, method.toUpperCase(), method === "get" ? undefined : json, typeof headers === "function" ? headers() : headers);
+        }
+      });
+    }
+  }
+  return tools;
+}
+function resolve(spec, ref) {
+  return ref.replace(/^#\//, "").split("/").reduce((o, k) => o?.[k], spec) ?? {};
+}
+
+function moduleTools(ctx) {
+  const out = [];
+  for (const m of ctx.site.modules ?? []) {
+    const file = join(env.openapiDir, `${m.id}.openapi.json`);
+    if (!existsSync(file)) continue;
+    const spec = JSON.parse(readFileSync(file, "utf8"));
+    out.push(...toolsFromOpenApi(spec, { group: m.id, prefix: m.id, title: m.name, baseUrl: () => moduleBase(ctx.site, m.id), headers: () => moduleHeaders(m.id) }));
+  }
+  return out;
+}
+
+// ── Outside connectors: OpenAPI services and MCP servers ──
+export class Connectors {
+  constructor() { this.list = []; this.tools = []; }
+  async load() {
+    this.list = loadConnectors().map(fillEnv);
+    this.tools = [];
+    for (const c of this.list) {
+      c.status = { ok: false, tools: 0 };
+      try {
+        if (c.type === "openapi") {
+          const spec = c.spec_url ? await httpCall(c.spec_url, "GET", undefined, c.headers ?? {}) : JSON.parse(readFileSync(c.spec_file, "utf8"));
+          const base = (c.base_url ?? spec.servers?.[0]?.url ?? "").replace(/\/$/, "");
+          const t = toolsFromOpenApi(spec, { group: `connector:${c.id}`, prefix: c.id, title: c.name ?? c.id, baseUrl: base, headers: c.headers ?? {}, external: true });
+          for (const x of t) if (c.read_only) x.write = false;
+          this.tools.push(...t);
+          c.status = { ok: true, tools: t.length };
+        } else if (c.type === "mcp") {
+          const t = await mcpTools(c);
+          this.tools.push(...t);
+          c.status = { ok: true, tools: t.length };
+        }
+      } catch (err) {
+        c.status = { ok: false, tools: 0, error: err.message };
+      }
+    }
+    return this.summary();
+  }
+  summary() { return this.list.map((c) => ({ id: c.id, name: c.name ?? c.id, type: c.type, url: c.url ?? c.base_url ?? c.spec_url ?? null, ...c.status })); }
+}
+
+async function mcpClient(c) {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+  const client = new Client({ name: "afw-worker-engine", version: "0.3.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } }));
+  return client;
+}
+
+async function mcpTools(c) {
+  const client = await mcpClient(c);
+  const listed = await client.listTools();
+  await client.close().catch(() => {});
+  return listed.tools.map((t) => ({
+    name: `${c.id}__${t.name}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64),
+    group: `connector:${c.id}`, title: `${c.name ?? c.id}: ${t.title ?? t.name}`, external: true,
+    description: `${c.name ?? c.id} — ${t.description ?? t.name}`.slice(0, 1000),
+    input_schema: t.inputSchema ?? S(),
+    write: c.read_only ? false : t.annotations?.readOnlyHint !== true,
+    run: async (input) => {
+      const cl = await mcpClient(c);
+      try {
+        const r = await cl.callTool({ name: t.name, arguments: input ?? {} });
+        const text = (r.content ?? []).filter((x) => x.type === "text").map((x) => x.text).join("\n");
+        if (r.isError) throw new Error(text || "tool failed");
+        return r.structuredContent ?? text;
+      } finally { await cl.close().catch(() => {}); }
+    }
+  }));
+}
+
+// ── Registry ──────────────────────────────────────────────
+export class Tools {
+  constructor(ctx) { this.ctx = ctx; this.connectors = new Connectors(); this.all = []; }
+  async load() {
+    await this.connectors.load();
+    this.all = [...builtins(this.ctx), ...moduleTools(this.ctx), ...this.connectors.tools];
+    return this.all.length;
+  }
+  get(name) { return this.all.find((t) => t.name === name); }
+
+  /** Tools one worker may use: its list, or the defaults for its kind. Groups or exact tool names. */
+  forWorker(worker) {
+    const picked = worker.tools?.length ? worker.tools : (KIND_TOOLS[worker.kind] ?? KIND_TOOLS.watch);
+    const want = new Set([...ALWAYS, ...picked]);
+    if (want.has("connectors")) for (const c of this.connectors.list) want.add(`connector:${c.id}`);
+    return this.all.filter((t) => want.has(t.group) || want.has(t.name));
+  }
+
+  groups() {
+    const g = new Map();
+    for (const t of this.all) {
+      if (!g.has(t.group)) g.set(t.group, { id: t.group, label: GROUPS[t.group] ?? (this.ctx.site.modules ?? []).find((m) => m.id === t.group)?.name ?? t.group, tools: 0, writes: 0 });
+      const x = g.get(t.group);
+      x.tools++; if (t.write) x.writes++;
+    }
+    return [...g.values()];
+  }
+}
+
+export function shapeResult(result) {
+  if (result && result.__content) return { content: result.__content, card: null };
+  const card = result?.__card ?? null;
+  if (card) { result = { ...result }; delete result.__card; }
+  let text = typeof result === "string" ? result : JSON.stringify(result ?? null);
+  if (text.length > MAX_RESULT) text = text.slice(0, MAX_RESULT) + "… (cut)";
+  return { content: text, card };
+}
+
+export async function searchMemory(db, workerId, query, limit = 8) {
+  const q = String(query ?? "").trim();
+  const r = await db.query(
+    `SELECT id, worker_id, kind, text, created_at,
+            ts_rank(to_tsvector('simple', text), plainto_tsquery('simple', $2)) AS rank
+       FROM brain_memories
+      WHERE worker_id IN ($1, '*')
+        AND ($2 = '' OR to_tsvector('simple', text) @@ plainto_tsquery('simple', $2) OR text ILIKE '%' || $2 || '%')
+      ORDER BY rank DESC, created_at DESC LIMIT $3`, [workerId, q, limit]);
+  if (r.rowCount || !q) return r.rows.map(({ rank, ...m }) => m);
+  // No direct hit: any word.
+  const words = q.split(/\W+/).filter((w) => w.length > 3).slice(0, 6);
+  if (!words.length) return [];
+  const r2 = await db.query(
+    `SELECT id, worker_id, kind, text, created_at FROM brain_memories
+      WHERE worker_id IN ($1, '*') AND text ILIKE ANY($2) ORDER BY created_at DESC LIMIT $3`, [workerId, words.map((w) => `%${w}%`), limit]);
+  return r2.rows;
+}

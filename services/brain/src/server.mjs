@@ -1,0 +1,380 @@
+// Worker engine HTTP API: chat (SSE), settings, approvals, routines, memory, channels, webhooks,
+// an OpenAI-compatible endpoint and an MCP server so outside apps and agents can talk to the workers.
+import Fastify from "fastify";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { env, loadSite, loadKeys } from "./config.mjs";
+import { connect, migrate, activity } from "./db.mjs";
+import { el } from "./clients.mjs";
+import { makeProvider, listModels } from "./llm.mjs";
+import { Tools, searchMemory } from "./tools.mjs";
+import { Agent } from "./agent.mjs";
+import { Approvals, Routines, Proposals } from "./services.mjs";
+import { Channels } from "./channels.mjs";
+import { Runner } from "./runner.mjs";
+import { Settings, Users } from "./settings.mjs";
+
+export async function buildApp(opts = {}) {
+  const site = opts.site ?? loadSite();
+  const db = opts.db ?? connect(env.databaseUrl);
+  await migrate(db);
+
+  const ctx = {
+    db, site,
+    limits: { history: env.historyMessages, maxSteps: env.maxSteps, stepPauseMs: opts.stepPauseMs ?? env.stepPauseMs },
+    providerFor: opts.providerFor,
+    detailsUrl: (c) => `${env.chatPublicUrl}/details/${c.page}${c.event_id ? `?event_id=${encodeURIComponent(c.event_id)}` : ""}`
+  };
+  ctx.settings = new Settings(db);
+  ctx.users = new Users(db);
+  ctx.effectiveSite = async () => {
+    const s = await ctx.settings.get();
+    const extra = s.safety?.extra_blocked_devices ?? [];
+    const ap = s.safety?.approvals ?? {};
+    return {
+      ...site,
+      safety: { ...site.safety, blocked_devices: [...new Set([...(site.safety?.blocked_devices ?? []), ...extra])] },
+      brain: { ...site.brain, approvals: { ...(site.brain?.approvals ?? {}), ...(ap.tools ? { tools: ap.tools } : {}), ...(ap.devices ? { devices: ap.devices } : {}) } }
+    };
+  };
+  ctx.tools = new Tools(ctx);
+  ctx.agent = new Agent(ctx);
+  ctx.approvals = new Approvals(ctx);
+  ctx.routines = new Routines(ctx);
+  ctx.proposals = new Proposals(ctx);
+  ctx.channels = new Channels(ctx);
+  ctx.runner = new Runner(ctx);
+  await ctx.tools.load();
+  await ctx.users.seed();
+  if (!opts.noSeed) await ctx.routines.seed();
+
+  const app = Fastify({ logger: opts.logger ?? { level: process.env.LOG_LEVEL ?? "info" }, bodyLimit: 8 * 1024 * 1024 });
+  app.decorate("ctx", ctx);
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    req.rawBody = body;
+    if (body === "" || body == null) return done(null, undefined);
+    try { done(null, JSON.parse(body)); } catch (e) { e.statusCode = 400; done(e, undefined); }
+  });
+  app.setErrorHandler((err, _req, reply) => {
+    const status = err.status ?? err.statusCode ?? 500;
+    if (status >= 500) app.log.error(err);
+    reply.code(status).send({ error: err.message });
+  });
+
+  // ── Auth ────────────────────────────────────────────────
+  const keys = opts.keys ?? loadKeys();
+  const openMode = keys.length === 0;
+  if (openMode) app.log.warn("No API keys (EVENT_LOG_TOKEN / API_KEYS): the worker API is open. Set keys before going live.");
+  const RANK = { read: 1, write: 2, admin: 3 };
+  const presented = (req) => {
+    const h = req.headers.authorization;
+    if (h?.startsWith("Bearer ")) return h.slice(7);
+    return req.headers["x-api-key"];
+  };
+  const findKey = (p) => {
+    if (!p) return null;
+    const b = Buffer.from(p);
+    return keys.find((k) => { const a = Buffer.from(k.key); return a.length === b.length && timingSafeEqual(a, b); }) ?? null;
+  };
+  const who = (req) => ({ user: req.headers["x-afw-user"] ? decodeURIComponent(req.headers["x-afw-user"]) : (req.key?.name ?? "api"), role: req.headers["x-afw-role"] ?? (req.key?.scope === "admin" ? "admin" : "operator") });
+  const need = (scope, { adminUser = false } = {}) => async (req, reply) => {
+    const k = openMode ? { name: "open", scope: "admin" } : findKey(presented(req));
+    if (!k || RANK[k.scope] < RANK[scope]) return reply.code(401).send({ error: "API key missing or not allowed" });
+    req.key = k;
+    if (adminUser && who(req).role !== "admin") return reply.code(403).send({ error: "only an admin can do this" });
+  };
+  const R = { preHandler: need("read") }, W = { preHandler: need("write") }, A = { preHandler: need("write", { adminUser: true }) };
+
+  // ── Health and status ──────────────────────────────────
+  app.get("/healthz", async () => ({ ok: true }));
+  app.get("/api/brain/status", R, async () => {
+    const s = await ctx.settings.get();
+    const main = await ctx.settings.modelFor({});
+    return {
+      model: { provider: main.provider, model: main.model, profile: main.profile, ready: main.provider === "offline" || (main.provider === "anthropic" ? !!main.apiKey : !!main.baseUrl) },
+      channels: await ctx.channels.status(),
+      tools: ctx.tools.all.length,
+      groups: ctx.tools.groups(),
+      connectors: ctx.tools.connectors.summary(),
+      runner: { auto_run: s.runner.auto_run, active_jobs: [...ctx.runner.active.keys()] },
+      pending_approvals: (await db.query(`SELECT count(*)::int n FROM brain_approvals WHERE status='pending'`)).rows[0].n,
+      open_proposals: (await db.query(`SELECT count(*)::int n FROM brain_proposals WHERE status='open'`)).rows[0].n
+    };
+  });
+
+  // ── Chat ────────────────────────────────────────────────
+  app.post("/api/chat/:worker", W, async (req, reply) => {
+    const b = req.body ?? {};
+    if (!b.text && !b.images?.length) return reply.code(400).send({ error: "text is needed" });
+    const author = b.author ?? who(req).user;
+    const images = (b.images ?? []).slice(0, 4).map((im) => ({ type: "base64", media_type: im.media_type, data: im.data }));
+    if (!String(req.headers.accept ?? "").includes("text/event-stream")) {
+      return ctx.agent.run({ workerId: req.params.worker, text: b.text ?? "", images, threadId: b.thread_id, author, channel: "app" });
+    }
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
+    const send = (ev) => { try { raw.write(`data: ${JSON.stringify(ev)}\n\n`); } catch { /* client left */ } };
+    const ping = setInterval(() => { try { raw.write(": ping\n\n"); } catch { /* gone */ } }, 15000);
+    try {
+      const out = await ctx.agent.run({ workerId: req.params.worker, text: b.text ?? "", images, threadId: b.thread_id, author, channel: "app", emit: send });
+      send({ type: "done", ...out });
+    } catch (err) {
+      send({ type: "error", message: err.message });
+    } finally { clearInterval(ping); raw.end(); }
+  });
+
+  app.get("/api/threads", R, async (req) => {
+    const args = [], where = [];
+    if (req.query.worker) { args.push(req.query.worker); where.push(`worker_id=$${args.length}`); }
+    if (req.query.channel) { args.push(req.query.channel); where.push(`channel=$${args.length}`); }
+    args.push(Math.min(Number(req.query.limit ?? 30), 200));
+    return (await db.query(`SELECT * FROM brain_threads ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC LIMIT $${args.length}`, args)).rows;
+  });
+  app.get("/api/threads/:id", R, async (req, reply) => {
+    const t = (await db.query(`SELECT * FROM brain_threads WHERE id=$1`, [req.params.id])).rows[0];
+    if (!t) return reply.code(404).send({ error: "not found" });
+    const m = await db.query(`SELECT id, role, content, author, at FROM brain_messages WHERE thread_id=$1 ORDER BY id`, [req.params.id]);
+    return { ...t, messages: m.rows };
+  });
+  app.delete("/api/threads/:id", W, async (req) => { await db.query(`DELETE FROM brain_threads WHERE id=$1`, [req.params.id]); return { deleted: req.params.id }; });
+
+  // ── Memory ──────────────────────────────────────────────
+  app.get("/api/memories", R, async (req) => {
+    if (req.query.q) return searchMemory(db, req.query.worker ?? "*", req.query.q, 50);
+    const args = [Math.min(Number(req.query.limit ?? 100), 500)];
+    let where = "";
+    if (req.query.worker) { args.push(req.query.worker); where = `WHERE worker_id=$2`; }
+    return (await db.query(`SELECT * FROM brain_memories ${where} ORDER BY created_at DESC LIMIT $1`, args)).rows;
+  });
+  app.post("/api/memories", W, async (req) => {
+    const b = req.body ?? {};
+    if (!b.text) throw Object.assign(new Error("text is needed"), { status: 400 });
+    return (await db.query(`INSERT INTO brain_memories (worker_id, kind, text, source, created_by) VALUES ($1,$2,$3,'app',$4) RETURNING *`, [b.worker_id ?? "*", b.kind ?? "fact", b.text, who(req).user])).rows[0];
+  });
+  app.delete("/api/memories/:id", W, async (req) => { await db.query(`DELETE FROM brain_memories WHERE id=$1`, [req.params.id]); return { deleted: Number(req.params.id) }; });
+
+  // ── Routines ────────────────────────────────────────────
+  app.get("/api/routines", R, async (req) => ctx.routines.list(req.query.worker));
+  app.post("/api/routines", W, async (req) => ctx.routines.create({ ...(req.body ?? {}), created_by: who(req).user }));
+  app.patch("/api/routines/:id", W, async (req) => ctx.routines.update(req.params.id, req.body ?? {}));
+  app.delete("/api/routines/:id", W, async (req) => ctx.routines.remove(req.params.id));
+  app.post("/api/routines/:id/run", W, async (req) => ctx.routines.runNow(req.params.id));
+
+  // ── Approvals and proposals ─────────────────────────────
+  app.get("/api/approvals", R, async (req) => ctx.approvals.list(req.query.status));
+  app.post("/api/approvals/:id", A, async (req) => ctx.approvals.decide(req.params.id, req.body?.decision === "approve" ? "approve" : "decline", who(req).user));
+  app.get("/api/proposals", R, async (req) => ctx.proposals.list(req.query.status));
+  app.post("/api/proposals/:id", A, async (req) => ctx.proposals.decide(req.params.id, req.body?.decision === "accept" ? "accept" : "reject", who(req).user));
+
+  // ── Activity (what every worker is doing) ───────────────
+  app.get("/api/activity", R, async (req) => {
+    const args = [Math.min(Number(req.query.limit ?? 50), 500)];
+    let where = "";
+    if (req.query.after) { args.push(Number(req.query.after)); where = `WHERE id > $2`; }
+    return (await db.query(`SELECT * FROM brain_activity ${where} ORDER BY id DESC LIMIT $1`, args)).rows;
+  });
+
+  // ── Tools ───────────────────────────────────────────────
+  app.get("/api/tools", R, async (req) => {
+    const list = req.query.worker ? ctx.tools.forWorker(await ctx.agent.worker(req.query.worker)) : ctx.tools.all;
+    return list.map((t) => ({ name: t.name, title: t.title, group: t.group, write: !!t.write, description: t.description }));
+  });
+  app.get("/api/tool-groups", R, async () => ctx.tools.groups());
+  app.post("/api/connectors/reload", A, async () => { await ctx.tools.load(); return ctx.tools.connectors.summary(); });
+
+  // ── Settings and users ─────────────────────────────────
+  app.get("/api/settings", A, async () => ctx.settings.publicView());
+  app.put("/api/settings/:section", A, async (req) => {
+    const out = await ctx.settings.save(req.params.section, req.body ?? {}, who(req).user);
+    await activity(db, null, "settings", `${who(req).user} changed ${req.params.section} settings`);
+    return out;
+  });
+  app.post("/api/settings/model/test", A, async (req) => {
+    const b = req.body ?? {};
+    const s = await ctx.settings.get();
+    const stored = (s.model.profiles ?? []).find((p) => p.id === b.id) ?? {};
+    const key = !b.api_key || String(b.api_key).startsWith("••••") ? stored.api_key : b.api_key;
+    const cfg = { provider: b.provider, baseUrl: b.base_url, apiKey: key, model: b.model };
+    if (cfg.provider === "offline") return { ok: true, reply: "Offline mode needs no model." };
+    const t0 = Date.now();
+    try {
+      const models = await listModels(cfg).catch(() => []);
+      const p = makeProvider(cfg);
+      const r = await p.create({ system: "Reply with exactly: OK", messages: [{ role: "user", content: [{ type: "text", text: "Say OK" }] }], tools: [], model: cfg.model, maxTokens: 20 });
+      return { ok: true, reply: r.content.filter((x) => x.type === "text").map((x) => x.text).join("").slice(0, 100), ms: Date.now() - t0, models: models.slice(0, 50) };
+    } catch (err) { return { ok: false, error: err.message, ms: Date.now() - t0 }; }
+  });
+  app.get("/api/users", A, async () => ctx.users.list());
+  app.post("/api/users", A, async (req) => ctx.users.upsert(req.body ?? {}, { create: true }));
+  app.patch("/api/users/:u", A, async (req) => ctx.users.upsert({ ...(req.body ?? {}), username: req.params.u }));
+  app.delete("/api/users/:u", A, async (req) => ctx.users.remove(req.params.u));
+  // Login check used by the chat app (it keeps the session cookie).
+  app.post("/api/auth/login", W, async (req, reply) => {
+    const u = await ctx.users.login(req.body?.username, req.body?.password);
+    return u ?? reply.code(401).send({ error: "wrong username or password" });
+  });
+  app.get("/api/auth/setup", W, async () => ({ users: await ctx.users.count() }));
+  app.post("/api/auth/first-admin", W, async (req, reply) => {
+    if ((await ctx.users.count()) > 0) return reply.code(409).send({ error: "an admin already exists" });
+    return ctx.users.upsert({ ...(req.body ?? {}), role: "admin" }, { create: true });
+  });
+
+  // ── Contacts on outside channels ───────────────────────
+  app.get("/api/contacts", R, async () => (await db.query(`SELECT * FROM brain_contacts ORDER BY allowed, last_seen DESC`)).rows);
+  app.patch("/api/contacts/:channel/:id", A, async (req) => {
+    const b = req.body ?? {};
+    const r = await db.query(`UPDATE brain_contacts SET allowed=COALESCE($3, allowed), worker_id=COALESCE($4, worker_id), name=COALESCE($5, name) WHERE channel=$1 AND external_id=$2 RETURNING *`,
+      [req.params.channel, req.params.id, b.allowed ?? null, b.worker_id ?? null, b.name ?? null]);
+    return r.rows[0] ?? {};
+  });
+  app.delete("/api/contacts/:channel/:id", A, async (req) => { await db.query(`DELETE FROM brain_contacts WHERE channel=$1 AND external_id=$2`, [req.params.channel, req.params.id]); return { deleted: true }; });
+  app.post("/api/channels/telegram/setup", A, async (req) => ctx.channels.setupTelegram(req.body?.public_url || env.publicUrl));
+  app.post("/api/channels/send", W, async (req) => ctx.channels.send(req.body ?? {}));
+
+  // ── Jobs: start, acknowledge ───────────────────────────
+  app.post("/api/alerts", W, async (req) => ctx.runner.handleAlert(req.body ?? {}));
+  app.post("/api/runs/:id/ack", W, async (req) => ctx.runner.ack(req.params.id, req.body?.by ?? who(req).user));
+  app.post("/api/followups/tick", W, async () => ({ handled: await ctx.runner.followupTick() }));
+
+  // ── Worker removed: erase its memory, routines, chats ──
+  app.delete("/api/workers/:id/data", A, async (req) => {
+    const id = req.params.id;
+    const out = {};
+    for (const [t, col] of [["brain_memories", "worker_id"], ["brain_routines", "worker_id"], ["brain_threads", "worker_id"]]) out[t] = (await db.query(`DELETE FROM ${t} WHERE ${col}=$1`, [id])).rowCount;
+    await db.query(`UPDATE brain_contacts SET worker_id=NULL WHERE worker_id=$1`, [id]);
+    ctx.agent.forget(id);
+    return { worker: id, erased: out };
+  });
+
+  // ── Webhooks in (signed) ───────────────────────────────
+  const signed = (secret) => async (req, reply) => {
+    if (!secret) return;
+    const sig = String(req.headers[env.signatureHeader] ?? "");
+    const expected = env.signaturePrefix + createHmac("sha256", secret).update(req.rawBody ?? "").digest("hex");
+    const a = Buffer.from(expected), b = Buffer.from(sig);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return reply.code(401).send({ error: "bad signature" });
+  };
+  app.post("/hooks/alert", { preHandler: signed(opts.webhookSecret ?? env.webhookSecret) }, async (req) => ctx.runner.handleAlert(req.body ?? {}));
+  app.post("/hooks/followup", { preHandler: signed(env.followupSecret) }, async (req) => {
+    ctx.runner.followupResult(req.body ?? {}).catch((e) => app.log.warn(e.message));
+    return { ok: true };
+  });
+
+  // Telegram
+  app.post("/channels/telegram", async (req, reply) => {
+    const c = (await ctx.settings.get()).channels.telegram;
+    if (!c.token) return reply.code(404).send({ error: "telegram not set up" });
+    if (c.secret && req.headers["x-telegram-bot-api-secret-token"] !== c.secret) return reply.code(401).send({ error: "bad secret" });
+    const m = req.body?.message;
+    if (m?.text && m.chat?.id) {
+      const name = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ") || m.from?.username;
+      ctx.channels.inbound({ channel: "telegram", externalId: m.chat.id, name, text: m.text, reply: (t) => ctx.channels.send({ channel: "telegram", to: String(m.chat.id), text: t }) })
+        .catch((e) => app.log.warn(`telegram: ${e.message}`));
+    }
+    return { ok: true };
+  });
+
+  // WhatsApp (Meta Cloud API)
+  app.get("/channels/whatsapp", async (req, reply) => {
+    const c = (await ctx.settings.get()).channels.whatsapp;
+    if (req.query["hub.mode"] === "subscribe" && c.verify_token && req.query["hub.verify_token"] === c.verify_token) return reply.type("text/plain").send(req.query["hub.challenge"]);
+    return reply.code(403).send("forbidden");
+  });
+  app.post("/channels/whatsapp", async (req, reply) => {
+    const c = (await ctx.settings.get()).channels.whatsapp;
+    if (!c.token) return reply.code(404).send({ error: "whatsapp not set up" });
+    if (!ctx.channels.verifyWhatsApp(req.rawBody, req.headers["x-hub-signature-256"], c.app_secret)) return reply.code(401).send({ error: "bad signature" });
+    for (const m of Channels.whatsappMessages(req.body)) {
+      const replyFn = (t) => ctx.channels.send({ channel: "whatsapp", to: m.from, text: t });
+      if (!m.text) { replyFn("Please send your message as text for now.").catch(() => {}); continue; }
+      ctx.channels.inbound({ channel: "whatsapp", externalId: m.from, name: m.name, text: m.text, reply: replyFn }).catch((e) => app.log.warn(`whatsapp: ${e.message}`));
+    }
+    return { ok: true };
+  });
+
+  // ── OpenAI-compatible: any app that speaks the OpenAI chat API can talk to a worker ──
+  app.get("/v1/models", R, async () => {
+    const ws = await el("/api/workers").catch(() => site.workers ?? []);
+    return { object: "list", data: ws.map((w) => ({ id: `worker/${w.id}`, object: "model", owned_by: "afw", name: w.name })) };
+  });
+  app.post("/v1/chat/completions", W, async (req, reply) => {
+    const b = req.body ?? {};
+    const workerId = String(b.model ?? "brain").replace(/^worker\//, "");
+    const msgs = b.messages ?? [];
+    const last = [...msgs].reverse().find((m) => m.role === "user");
+    const text = typeof last?.content === "string" ? last.content : (last?.content ?? []).filter((p) => p.type === "text").map((p) => p.text).join("\n");
+    const threadId = `api-${req.key.name}-${(b.user ?? req.headers["x-thread-id"] ?? "default")}-${workerId}`.replace(/[^\w-]/g, "_").slice(0, 120);
+    const id = `chatcmpl-${Date.now().toString(36)}`;
+    const created = Math.floor(Date.now() / 1000);
+    if (!b.stream) {
+      const out = await ctx.agent.run({ workerId, text, threadId, author: b.user ?? req.key.name, channel: "api" });
+      return { id, object: "chat.completion", created, model: `worker/${workerId}`, choices: [{ index: 0, message: { role: "assistant", content: out.text }, finish_reason: "stop" }], usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } };
+    }
+    reply.hijack();
+    reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    const chunk = (delta, finish = null) => reply.raw.write(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model: `worker/${workerId}`, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+    chunk({ role: "assistant" });
+    await ctx.agent.run({ workerId, text, threadId, author: b.user ?? req.key.name, channel: "api", emit: (ev) => { if (ev.type === "text" && !ev.depth) chunk({ content: ev.delta }); } })
+      .catch((e) => chunk({ content: `\n[error: ${e.message}]` }));
+    chunk({}, "stop");
+    reply.raw.write("data: [DONE]\n\n");
+    reply.raw.end();
+  });
+
+  // ── MCP: other agents (Claude, other AI agents, IDEs) can ask our workers ──
+  app.post("/mcp", W, async (req, reply) => {
+    const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+    const { StreamableHTTPServerTransport } = await import("@modelcontextprotocol/sdk/server/streamableHttp.js");
+    const { z } = await import("zod");
+    const server = new McpServer({ name: "afw-workers", version: "0.3.0" }, { instructions: "Talk to the plant's AI frontline workers. list_workers first, then ask_worker." });
+    const text = (v) => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 2) }] });
+    server.registerTool("list_workers", { description: "The plant's AI workers and what each does." }, async () => text((await el("/api/workers")).map((w) => ({ id: w.id, name: w.name, about: w.about, status: w.status }))));
+    server.registerTool("ask_worker", {
+      description: "Send a message to a worker and get its answer. It can check plant systems and act within its permissions.",
+      inputSchema: { worker_id: z.string(), message: z.string(), conversation: z.string().optional().describe("Reuse the same value to continue a conversation") }
+    }, async (a) => {
+      const out = await ctx.agent.run({ workerId: a.worker_id, text: a.message, threadId: `mcp-${req.key.name}-${a.conversation ?? "default"}-${a.worker_id}`.replace(/[^\w-]/g, "_"), author: `mcp:${req.key.name}`, channel: "api" });
+      return text(out.text);
+    });
+    server.registerTool("plant_activity", { description: "Latest things the workers did." }, async () => text((await db.query(`SELECT at, worker_id, kind, text FROM brain_activity ORDER BY id DESC LIMIT 30`)).rows));
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    reply.hijack();
+    reply.raw.on("close", () => { transport.close(); server.close(); });
+    await server.connect(transport);
+    await transport.handleRequest(req.raw, reply.raw, req.body);
+  });
+
+  app.get("/openapi.json", async () => OPENAPI);
+  app.get("/v1/openapi.json", async () => OPENAPI);
+
+  // ── Loops ───────────────────────────────────────────────
+  if (!opts.noLoops) {
+    const t1 = setInterval(() => ctx.runner.followupTick().catch((e) => app.log.warn(`follow-ups: ${e.message}`)), env.followupEveryS * 1000);
+    const t2 = setInterval(() => ctx.routines.tick().catch((e) => app.log.warn(`routines: ${e.message}`)), env.schedulerEveryS * 1000);
+    app.addHook("onClose", async () => { clearInterval(t1); clearInterval(t2); });
+  }
+  app.addHook("onClose", async () => { if (!opts.db) await db.end(); });
+  return app;
+}
+
+const OPENAPI = {
+  openapi: "3.1.0",
+  info: { title: "AI Frontline Worker — worker engine", version: "0.3.0", description: "Chat with workers, approvals, routines, memory, channels. Auth: Authorization: Bearer <key>." },
+  components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } } },
+  security: [{ bearer: [] }],
+  paths: {
+    "/api/chat/{worker}": { post: { operationId: "chat", summary: "Send a message to a worker (Accept: text/event-stream for live replies)", parameters: [{ name: "worker", in: "path", required: true, schema: { type: "string" } }], requestBody: { content: { "application/json": { schema: { type: "object", properties: { text: { type: "string" }, thread_id: { type: "string" } }, required: ["text"] } } } }, responses: { 200: { description: "Reply" } } } },
+    "/v1/chat/completions": { post: { operationId: "openaiChat", summary: "OpenAI-compatible chat. model = worker/<id>", responses: { 200: { description: "Completion" } } } },
+    "/api/alerts": { post: { operationId: "alert", summary: "Send an alert; the matching workflow runs", responses: { 200: { description: "Job started" } } } },
+    "/api/approvals": { get: { operationId: "approvals", summary: "Actions waiting for a person", responses: { 200: { description: "List" } } } },
+    "/api/routines": { get: { operationId: "routines", summary: "Scheduled jobs", responses: { 200: { description: "List" } } } },
+    "/api/memories": { get: { operationId: "memories", summary: "What workers remember", responses: { 200: { description: "List" } } } },
+    "/api/activity": { get: { operationId: "activity", summary: "What workers did", responses: { 200: { description: "List" } } } },
+    "/mcp": { post: { operationId: "mcp", summary: "MCP server (streamable HTTP): list_workers, ask_worker, plant_activity", responses: { 200: { description: "MCP" } } } }
+  }
+};
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const app = await buildApp();
+  await app.listen({ port: env.port, host: env.host });
+}

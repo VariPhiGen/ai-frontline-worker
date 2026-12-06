@@ -11,7 +11,9 @@
   <aside class="side" id="side">
     <div class="logo"><span class="mark"><i></i></span><span id="product">AI Frontline Worker</span></div>
     <nav>
-      <button class="item ctl" id="nav-control"><span class="av">⚙</span>Control panel</button>
+      <button class="item ctl" id="nav-control"><span class="av">⌂</span>Control panel<span class="badge" id="badge" hidden></span></button>
+      <button class="item ctl" id="nav-team"><span class="av">◎</span>Team live</button>
+      <button class="item ctl admin-only" id="nav-settings"><span class="av">⚙</span>Settings</button>
       <div class="sec">Workers</div>
       <div id="workers"></div>
       <div class="sec">Dashboards</div>
@@ -20,22 +22,26 @@
       <button class="item" data-page="history">History</button>
       <button class="item" data-page="insights">Insights</button>
       <button class="item" data-page="modules">Modules</button>
-      <p class="hint">Also opened from “Get details” on any card</p>
     </nav>
+    <div class="me"><span class="av" id="me-av">?</span><div class="grow"><b id="me-name"></b><br><small id="me-role"></small></div><button class="copy" id="logout">Sign out</button></div>
   </aside>
   <div class="main">
     <header class="top">
       <button class="menu" id="menu" aria-label="Show workers">☰</button>
       <span class="co" id="company">VariPhi</span><span class="sl">/</span>
       <span class="chip" id="site">Demo plant</span>
-      <span class="mono muted" id="siteid"></span>
       <span class="status" id="status"></span>
     </header>
     <div class="body">
       <section class="control" id="control" hidden></section>
+      <section class="control" id="team" hidden></section>
+      <section class="control" id="settings" hidden></section>
       <section class="chat" id="chat">
         <div class="thread" id="thread">
-          <div class="head"><h1 id="wname">Manager</h1><span class="mono muted" id="wcode"></span><button class="btn small-edit" id="wedit" type="button">Edit worker</button></div>
+          <div class="head"><h1 id="wname">Worker</h1><span class="mono muted" id="wcode"></span>
+            <span class="grow"></span>
+            <button class="btn small-edit" id="wnew" type="button">New chat</button>
+            <button class="btn small-edit" id="wedit" type="button">Edit worker</button></div>
           <p class="muted" id="wabout"></p>
           <div id="msgs" aria-live="polite"></div>
         </div>
@@ -43,9 +49,11 @@
           <div class="chips" id="chips"></div>
           <form id="form" class="box">
             <label for="input" class="sr">Message the worker</label>
+            <label class="attach" title="Attach a photo"><input type="file" id="file" accept="image/jpeg,image/png,image/webp" hidden>📎</label>
             <textarea id="input" rows="1" placeholder="Message the worker…"></textarea>
             <button type="submit" aria-label="Send" class="send">↑</button>
           </form>
+          <div class="attached" id="attached" hidden></div>
         </div>
       </section>
       <section class="details" id="details" hidden>
@@ -60,5 +68,6 @@
 <script src="/static/app.js"></script>
 <script src="/static/control.js"></script>
 <script src="/static/workers.js"></script>
+<script src="/static/settings.js"></script>
 </body>
 </html>

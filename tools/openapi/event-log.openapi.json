@@ -1025,7 +1025,7 @@
           "workers"
         ],
         "operationId": "workerInstructions",
-        "summary": "Instructions to paste into the worker's Rakazo bot",
+        "summary": "The worker's instructions",
         "parameters": [
           {
             "name": "id",
@@ -1348,7 +1348,7 @@
           },
           "bot": {
             "type": "string",
-            "description": "Bot name in Rakazo"
+            "description": "Short handle"
           },
           "zones": {
             "type": "array",
@@ -1385,6 +1385,28 @@
               "active",
               "paused"
             ]
+          },
+          "model": {
+            "type": "string",
+            "description": "Model for this bot, e.g. claude-sonnet-5-5; empty = default"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Extra instructions added to the bot's built-in ones"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tool groups or tool names; empty = defaults for its kind"
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Outside channels this bot answers: whatsapp, telegram"
           }
         }
       },

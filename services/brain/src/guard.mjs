@@ -1,0 +1,58 @@
+// Safety checks run in code before every tool call. The model cannot talk its way past these.
+
+export function globMatch(pattern, value) {
+  if (!pattern || value == null) return false;
+  const re = new RegExp("^" + String(pattern).split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$", "i");
+  return re.test(String(value));
+}
+export const anyMatch = (patterns, value) => (patterns ?? []).some((p) => globMatch(p, value));
+
+/** The device a tool call would switch, if any. */
+export function deviceOf(input) {
+  if (!input || typeof input !== "object") return null;
+  return input.device ?? input.entity_id ?? input.asset_device ?? null;
+}
+
+export const DEFAULT_APPROVALS = {
+  tools: ["vms__vmsGate", "erp__erpCloseWorkOrder", "workflow_save", "worker_create", "worker_update", "worker_delete", "workflow_start"],
+  devices: ["gate.*", "pa.all*"],
+  external_writes: true
+};
+
+/**
+ * Decides whether a tool call may run now, needs a person's approval, or is refused.
+ * @returns {{ allow: true } | { allow: false, reason: string } | { approval: true, reason: string }}
+ */
+export function checkTool({ worker, tool, input, site, caller = {} }) {
+  const blocked = site.safety?.blocked_devices ?? [];
+  const reasonBlocked = site.safety?.blocked_reason ?? "A person must do this";
+  const device = deviceOf(input);
+
+  // 1. Never: conveyor, crane, power isolation (or whatever the site blocks).
+  if (device && anyMatch(blocked, device)) return { allow: false, reason: `${device} is blocked for every worker. ${reasonBlocked}.` };
+  // A Home Assistant call can name the device in its path too.
+  for (const v of Object.values(input ?? {})) {
+    if (typeof v === "string" && /^[\w-]+\.[\w.*-]+$/.test(v) && anyMatch(blocked, v)) return { allow: false, reason: `${v} is blocked for every worker. ${reasonBlocked}.` };
+  }
+
+  // 2. Devices: only the worker's own list.
+  if (device && tool.write) {
+    if (anyMatch(worker.may_not_control, device)) return { allow: false, reason: `${worker.name} may not control ${device}.` };
+    if (!anyMatch(worker.may_control, device)) return { allow: false, reason: `${device} is not in ${worker.name}'s device list (${(worker.may_control ?? []).join(", ") || "none"}). Ask an admin to add it.` };
+  }
+
+  // 3. Outside chat users (WhatsApp/Telegram) never change anything without a person approving.
+  if (tool.write && caller.channel && caller.channel !== "app" && caller.channel !== "routine" && caller.channel !== "runner" && !tool.safe_for_outside) {
+    return { approval: true, reason: `Asked from ${caller.channel} by ${caller.author ?? "an outside user"}` };
+  }
+
+  // 4. Approval lists.
+  const ap = { ...DEFAULT_APPROVALS, ...(site.brain?.approvals ?? {}) };
+  if (anyMatch(ap.tools, tool.name)) {
+    if (tool.name === "workflow_start" && worker.kind === "brain") return { allow: true };
+    return { approval: true, reason: `${tool.title ?? tool.name} needs a person to approve` };
+  }
+  if (device && tool.write && anyMatch(ap.devices, device)) return { approval: true, reason: `${device} needs a person to approve` };
+  if (tool.external && tool.write && ap.external_writes) return { approval: true, reason: `Changes data in ${tool.group}` };
+  return { allow: true };
+}

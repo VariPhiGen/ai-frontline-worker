@@ -289,16 +289,21 @@ export class Service {
   }
 
   /** Logs one try (WhatsApp sent, call answered, ERP check) and schedules the next. */
-  async logFollowUp(id: string, l: { channel: string; outcome: string; language?: string; message?: string; summary?: string; resolved?: boolean; next_in_s?: number }) {
+  async logFollowUp(id: string, l: { channel: string; outcome: string; language?: string; message?: string; summary?: string; resolved?: boolean; next_in_s?: number; result_only?: boolean }) {
     const f = await this.getFollowUp(id);
     await this.db.query(
       `INSERT INTO follow_up_log (followup_id, channel, language, message, outcome, summary) VALUES ($1,$2,$3,$4,$5,$6)`,
       [id, l.channel, l.language ?? f.language, l.message ?? null, l.outcome, l.summary ?? null]);
-    const counts = !["erp_check", "note"].includes(l.channel);
+    // A result arriving for a try already logged (e.g. the Sumi call outcome) does not count as a new try.
+    const counts = !["erp_check", "note"].includes(l.channel) && !l.result_only;
     const tries = f.tries + (counts ? 1 : 0);
     let status = l.resolved ? "resolved" : "waiting";
     if (!l.resolved && tries >= f.max_tries && counts) status = "open";
     const nextIn = l.next_in_s ?? f.cadence_s;
+    if (l.result_only && !l.resolved) {
+      await this.db.query(`UPDATE follow_ups SET updated_at=now() WHERE followup_id=$1`, [id]);
+      return this.getFollowUp(id);
+    }
     await this.db.query(
       `UPDATE follow_ups SET tries=$2, status=$3, next_try_at=now() + make_interval(secs => $4), updated_at=now() WHERE followup_id=$1`,
       [id, tries, status, nextIn]);

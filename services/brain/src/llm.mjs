@@ -1,0 +1,240 @@
+// Model providers. All speak the Claude Messages format internally:
+//   messages: [{ role: "user"|"assistant", content: [blocks] }]
+//   blocks:   text | image | tool_use | tool_result
+// and return { content: [blocks], stop_reason, usage }.
+import { env } from "./config.mjs";
+
+/**
+ * cfg = { provider: "anthropic"|"openai"|"offline", model, apiKey, baseUrl }
+ * "openai" means any OpenAI-compatible chat endpoint: OpenAI, Gemini, Groq, DeepSeek,
+ * Mistral, OpenRouter, Azure, or a local Ollama / vLLM server.
+ */
+export function makeProvider(cfg = {}) {
+  if (cfg.provider === "anthropic") return anthropicProvider(cfg);
+  if (cfg.provider === "openai") return openaiProvider(cfg);
+  return offlineProvider();
+}
+
+export const PRESETS = [
+  { id: "claude", label: "Claude (Anthropic)", provider: "anthropic", base_url: "https://api.anthropic.com", models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"], needs_key: true },
+  { id: "openai", label: "OpenAI", provider: "openai", base_url: "https://api.openai.com/v1", models: [], needs_key: true },
+  { id: "gemini", label: "Google Gemini", provider: "openai", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", models: [], needs_key: true },
+  { id: "groq", label: "Groq", provider: "openai", base_url: "https://api.groq.com/openai/v1", models: [], needs_key: true },
+  { id: "deepseek", label: "DeepSeek", provider: "openai", base_url: "https://api.deepseek.com/v1", models: [], needs_key: true },
+  { id: "mistral", label: "Mistral", provider: "openai", base_url: "https://api.mistral.ai/v1", models: [], needs_key: true },
+  { id: "openrouter", label: "OpenRouter (many models)", provider: "openai", base_url: "https://openrouter.ai/api/v1", models: [], needs_key: true },
+  { id: "ollama", label: "Local model (Ollama on this server)", provider: "openai", base_url: "http://llm:11434/v1", models: ["llama3.1", "qwen2.5"], needs_key: false },
+  { id: "custom", label: "Other OpenAI-compatible", provider: "openai", base_url: "", models: [], needs_key: false },
+  { id: "offline", label: "Offline (no model)", provider: "offline", base_url: "", models: [], needs_key: false }
+];
+
+/** Lists models the provider offers (used by Settings → Test). */
+export async function listModels(cfg) {
+  if (cfg.provider === "offline") return [];
+  const anthropic = cfg.provider === "anthropic";
+  const base = (cfg.baseUrl || (anthropic ? "https://api.anthropic.com" : "")).replace(/\/$/, "");
+  const url = anthropic ? `${base}/v1/models?limit=100` : `${base}/models`;
+  const headers = anthropic ? { "x-api-key": cfg.apiKey, "anthropic-version": "2023-06-01" } : (cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {});
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const d = await res.json();
+  return (d.data ?? d.models ?? []).map((m) => m.id ?? m.name).filter(Boolean);
+}
+
+// ── Claude (Anthropic Messages API) ───────────────────────
+function anthropicProvider(cfg) {
+  const base = (cfg.baseUrl || "https://api.anthropic.com").replace(/\/$/, "");
+  return {
+    name: "anthropic",
+    ready: !!cfg.apiKey,
+    async create({ system, messages, tools, model, maxTokens, onText, signal }) {
+      if (!cfg.apiKey) throw new Error("No Claude API key. Add it in Settings → Model.");
+      const body = {
+        model: model || cfg.model || "claude-sonnet-5-5",
+        max_tokens: maxTokens || env.maxTokens,
+        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+        messages,
+        stream: true
+      };
+      if (tools?.length) body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
+      const res = await fetch(`${base}/v1/messages`, {
+        method: "POST",
+        headers: { "x-api-key": cfg.apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: signal ?? AbortSignal.timeout(180000)
+      });
+      if (!res.ok) {
+        const t = await res.text();
+        let msg = t;
+        try { msg = JSON.parse(t).error?.message ?? t; } catch { /* text */ }
+        const err = new Error(`Claude API ${res.status}: ${msg}`);
+        err.status = res.status;
+        throw err;
+      }
+      return readAnthropicStream(res.body, onText);
+    }
+  };
+}
+
+export async function readAnthropicStream(stream, onText) {
+  const blocks = [];
+  const partial = {};
+  let stop_reason = null;
+  let usage = {};
+  const decoder = new TextDecoder();
+  let buf = "";
+  const handle = (ev) => {
+    switch (ev.type) {
+      case "message_start": usage = { ...ev.message?.usage }; break;
+      case "content_block_start":
+        blocks[ev.index] = { ...ev.content_block };
+        if (ev.content_block.type === "tool_use") { partial[ev.index] = ""; blocks[ev.index].input = {}; }
+        if (ev.content_block.type === "text") blocks[ev.index].text = ev.content_block.text ?? "";
+        break;
+      case "content_block_delta":
+        if (ev.delta.type === "text_delta") { blocks[ev.index].text += ev.delta.text; onText?.(ev.delta.text); }
+        else if (ev.delta.type === "input_json_delta") partial[ev.index] += ev.delta.partial_json;
+        break;
+      case "content_block_stop":
+        if (partial[ev.index] !== undefined) {
+          try { blocks[ev.index].input = partial[ev.index] ? JSON.parse(partial[ev.index]) : {}; } catch { blocks[ev.index].input = {}; }
+        }
+        break;
+      case "message_delta":
+        stop_reason = ev.delta?.stop_reason ?? stop_reason;
+        usage = { ...usage, ...ev.usage };
+        break;
+      case "error": throw new Error(`Claude API stream error: ${ev.error?.message ?? "unknown"}`);
+    }
+  };
+  for await (const chunk of stream) {
+    buf += decoder.decode(chunk, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const raw = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const data = raw.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("");
+      if (data) handle(JSON.parse(data));
+    }
+  }
+  // Keep only kinds the API accepts back (drop thinking signatures we did not ask for).
+  const content = blocks.filter(Boolean).filter((b) => b.type !== "text" || b.text);
+  return { content, stop_reason, usage };
+}
+
+// ── OpenAI-compatible (Ollama, vLLM, LM Studio, any gateway) ──
+function openaiProvider(cfg) {
+  const base = (cfg.baseUrl || "").replace(/\/$/, "");
+  return {
+    name: "openai",
+    ready: !!base,
+    async create({ system, messages, tools, model, maxTokens, onText, signal }) {
+      const out = [{ role: "system", content: system }];
+      for (const m of messages) {
+        if (m.role === "assistant") {
+          const text = m.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+          const calls = m.content.filter((b) => b.type === "tool_use").map((b) => ({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) } }));
+          out.push({ role: "assistant", content: text || null, ...(calls.length ? { tool_calls: calls } : {}) });
+        } else {
+          for (const b of m.content.filter((x) => x.type === "tool_result")) {
+            out.push({ role: "tool", tool_call_id: b.tool_use_id, content: typeof b.content === "string" ? b.content : b.content.filter((c) => c.type === "text").map((c) => c.text).join("\n") });
+          }
+          const parts = m.content.filter((b) => b.type === "text" || b.type === "image");
+          if (parts.length) {
+            out.push({
+              role: "user",
+              content: parts.map((b) => b.type === "text" ? { type: "text", text: b.text } : { type: "image_url", image_url: { url: `data:${b.source.media_type};base64,${b.source.data}` } })
+            });
+          }
+        }
+      }
+      if (!base) throw new Error("No model server URL. Set it in Settings → Model.");
+      const body = { model: model || cfg.model, max_tokens: maxTokens || env.maxTokens, messages: out };
+      if (tools?.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
+      const res = await fetch(`${base}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}) },
+        body: JSON.stringify(body),
+        signal: signal ?? AbortSignal.timeout(300000)
+      });
+      if (!res.ok) throw new Error(`model server ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      const data = await res.json();
+      const msg = data.choices?.[0]?.message ?? {};
+      const content = [];
+      if (msg.content) { content.push({ type: "text", text: msg.content }); onText?.(msg.content); }
+      for (const c of msg.tool_calls ?? []) {
+        let input = {};
+        try { input = JSON.parse(c.function.arguments || "{}"); } catch { /* bad json from model */ }
+        content.push({ type: "tool_use", id: c.id, name: c.function.name, input });
+      }
+      return { content, stop_reason: msg.tool_calls?.length ? "tool_use" : "end_turn", usage: data.usage ?? {} };
+    }
+  };
+}
+
+// ── Offline: no model. Understands a few plain requests and calls the right tools. ──
+const OFFLINE_NOTE = "\n\n_Running without a model. Add a Claude API key for full answers._";
+
+export function offlineProvider() {
+  let n = 0;
+  return {
+    name: "offline",
+    ready: true,
+    async create({ messages, tools, onText }) {
+      const has = (name) => tools.some((t) => t.name === name);
+      const last = messages[messages.length - 1];
+      const results = last.content.filter((b) => b.type === "tool_result");
+      const say = (text) => { onText?.(text); return { content: [{ type: "text", text }], stop_reason: "end_turn", usage: {} }; };
+      if (results.length) {
+        const prev = messages[messages.length - 2];
+        const names = Object.fromEntries((prev?.content ?? []).filter((b) => b.type === "tool_use").map((b) => [b.id, b.name]));
+        return say(results.map((r) => summarise(names[r.tool_use_id], r)).join("\n\n") + OFFLINE_NOTE);
+      }
+      const text = last.content.filter((b) => b.type === "text").map((b) => b.text).join(" ").trim();
+      const t = text.toLowerCase();
+      const call = (name, input = {}) => ({ content: [{ type: "tool_use", id: `toolu_offline_${++n}`, name, input }], stop_reason: "tool_use", usage: {} });
+      let m;
+      if ((m = text.match(/^(?:please\s+)?remember(?: that)?[:\s]+(.+)/i)) && has("memory_save")) return call("memory_save", { text: m[1] });
+      if ((m = t.match(/\b(?:turn|switch) (on|off)\s+([a-z_]+\.[a-z0-9_.]+)/)) && has("home_assistant__haCallService")) {
+        return call("home_assistant__haCallService", { domain: m[2].split(".")[0], service: `turn_${m[1]}`, entity_id: m[2] });
+      }
+      if ((m = t.match(/\b(?:camera|cam)\s*(\d+)/)) && has("camera_look")) return call("camera_look", { camera: m[1], question: text });
+      if (/follow[- ]?up|chasing|chase/.test(t) && has("followup_list")) return call("followup_list", {});
+      if (/on shift|who is (on|working)|roster/.test(t) && has("people__peopleOnShift")) return call("people__peopleOnShift", {});
+      if (/work ?orders?/.test(t) && has("erp__erpListWorkOrders")) return call("erp__erpListWorkOrders", {});
+      if (/routine|schedule/.test(t) && has("routine_list")) return call("routine_list", {});
+      if (/workflow/.test(t) && has("workflow_list")) return call("workflow_list", {});
+      if (/recall|what do you (know|remember)|memory/.test(t) && has("memory_search")) return call("memory_search", { query: text.replace(/.*(about|on)\s+/i, "") });
+      if (/history|details|dashboard|report/.test(t) && has("page_link")) return call("page_link", { page: /insight|trend/.test(t) ? "insights" : "history" });
+      if (/job|alert|today|status|open|brief|summary|how (is|are)|plant/.test(t) && has("plant_status")) return call("plant_status", {});
+      return say("I can show today's jobs, follow-ups, who is on shift, work orders, camera stills, routines, and remember things you tell me. Try “open jobs today” or “who is on shift”." + OFFLINE_NOTE);
+    }
+  };
+}
+
+function summarise(name, r) {
+  const raw = typeof r.content === "string" ? r.content : (r.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+  if (r.is_error) return `I could not do that: ${raw}`;
+  let d;
+  try { d = JSON.parse(raw); } catch { return raw.slice(0, 1200); }
+  const list = (arr, fmt, empty) => (arr?.length ? arr.slice(0, 8).map((x) => `- ${fmt(x)}`).join("\n") : empty);
+  switch (name) {
+    case "plant_status": {
+      const s = d.today ?? {};
+      const mins = (x) => (x == null ? "–" : x < 90 ? `${Math.round(x)} s` : `${Math.round(x / 60)} min`);
+      return `**Today:** ${s.jobs_today ?? 0} jobs, ${s.open_jobs ?? 0} open · warn in ${mins(s.median_warn_s)} · close in ${mins(s.median_close_s)}.\n` +
+        list(d.recent_jobs, (j) => `${j.event_id} · ${j.name} · ${j.status}${j.owner ? " · " + j.owner : ""}`, "No jobs yet today.");
+    }
+    case "followup_list": return list(d, (f) => `${f.followup_id} · ${f.person} · ${f.reason} · ${f.status} (${f.tries}/${f.max_tries} tries)`, "No follow-ups.");
+    case "people__peopleOnShift": return "**On shift:**\n" + list(d, (p) => `${p.name} · ${p.role.replace(/_/g, " ")} · ${p.zone}`, "Nobody listed.");
+    case "erp__erpListWorkOrders": return "**Work orders:**\n" + list(d, (w) => `${w.id} · ${w.title} · ${w.status}`, "No work orders.");
+    case "routine_list": return "**Routines:**\n" + list(d, (x) => `${x.name} · ${x.schedule} · ${x.enabled ? "on" : "off"}`, "No routines yet.");
+    case "workflow_list": return "**Workflows:**\n" + list(d, (w) => `${w.name} · v${w.version}`, "No workflows.");
+    case "memory_save": return `Saved to memory: “${d.text}”.`;
+    case "memory_search": return "**I remember:**\n" + list(d, (x) => x.text, "Nothing yet.");
+    case "page_link": return `Here are the details: ${d.title}.`;
+    case "camera_look": return d.note ?? `Still taken from camera ${d.camera}.`;
+    case "home_assistant__haCallService": return `Done: ${JSON.stringify(d).slice(0, 200)}`;
+    default: return "```\n" + JSON.stringify(d, null, 1).slice(0, 1200) + "\n```";
+  }
+}

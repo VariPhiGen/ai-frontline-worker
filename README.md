@@ -1,112 +1,94 @@
 # AI Frontline Worker
 
-VariPhi's AI Frontline Worker: chat-first AI workers that watch the plant, warn people, chase open work and record every step, running on [Rakazo](https://github.com/elie222/rakazo). Screens always say **AI Frontline Worker**.
+AI workers for plants, by VariPhi. Each worker is a persistent AI teammate with its own job, model, tools, memory and schedule. Workers act **through the plant's existing systems**: cameras (VMS), Home Assistant devices, ERP, the people roster, Sumi calls and WhatsApp, and any other system with an OpenAPI file or an MCP server. People talk to them in the app, on WhatsApp or on Telegram, and other software talks to them over an OpenAI-compatible API or MCP.
 
-```
- VMS / telemetry ──alert──▶ Rakazo workers (Brain, Follow-up Agent, …)
-                                 │  MCP / OpenAPI tools
-        ┌────────────────────────┼─────────────────────────────┐
-        ▼                        ▼                             ▼
-  Event log (this repo)    Plant modules                 Pages (save_page)
-  workflows · jobs ·       VMS · Home Assistant ·        Control room · History ·
-  follow-ups · rules       ERP · People · Sumi · …       Insights · Modules · Follow-ups
-        ▲
-        └── Chat app (this repo): one chat per worker, cards with "Get details"
-```
+Safety is enforced in code, not left to the model. No worker can ever switch conveyors, cranes or power isolation. Each worker can only switch its own list of devices. Risky actions wait for a person to approve them.
 
-## What is in the repo
+## What's inside
 
-| Path | What |
-|---|---|
-| `services/event-log` | REST API + **MCP server** + **OpenAPI**; Postgres event log (insert-only), workflow engine, follow-ups, telemetry rules, module health, page renderer |
-| `services/event-log/templates` | The five dashboard pages (self-contained HTML, one data block) and the layout routine |
-| `services/mock-modules` | Fake VMS, Home Assistant, telemetry, ERP, People, Sumi, model training + a rehearsal panel |
-| `apps/chat-web` | Chat front end: workers in the sidebar, cards, Get details, Rakazo API proxy |
-| `workflows/` | Demo workflow specs (conveyor v3 and v4, lone worker, permit zone, motor overheat) |
-| `tools/openapi/` | OpenAPI JSON connectors for every module and the event log (import into Rakazo) |
-| `rakazo/` | How to run and configure Rakazo: worker instructions, approvals, routines, `install.sh` |
-| `config/site.json` | Site, branding colours, lanes, modules, blocked devices, telemetry rules, workers |
-| `scripts/` | `setup.sh` (creates `.env` with keys), `demo-run.mjs` (scripted job, also the stall fallback), `onprem-check.sh`, `offline-bundle.sh`, `offline-load.sh` |
+| Part | What it does | Port |
+|---|---|---|
+| `services/brain` | **Worker engine.** Agent loop (Claude or any OpenAI-compatible model), tools, safety guard, approvals, memory, routines, follow-up chasing, workflow runner, WhatsApp/Telegram, OpenAI-compatible API, MCP | 8070 |
+| `services/event-log` | Jobs and workflows (insert-only event log), dashboards (Control room, History, Insights, Modules, Follow-ups), telemetry rules, REST + MCP + OpenAPI | 8080 |
+| `apps/chat-web` | The app: sign-in, live chat with workers, Control panel, Team live, Settings | 3000 |
+| `services/mock-modules` | Sample plant (VMS, Home Assistant, ERP, People, Sumi, training) for demos | 8090 |
+| `prompts/` | Each worker type's instructions (edit to change how workers behave) | |
+| `workflows/` | Alert workflows (versioned; changed by chat, with approval) | |
+| `tools/openapi/` | One OpenAPI file per plant module; the engine turns each operation into a tool | |
+| `config/site.json` | Plant, branding, modules, blocked devices, telemetry rules, starting workers | |
 
-## Run it
+## Run it (laptop or server)
 
-Needs Docker with the Compose plugin.
+You need Docker (Docker Desktop on a Mac).
 
 ```bash
-./scripts/setup.sh                 # .env with random passwords and API keys
-docker compose up -d --build       # db, event-log, chat-web (+ mocks by default)
+./scripts/setup.sh                 # creates .env with random keys and an admin password (safe to re-run)
+docker compose up -d --build
 ```
 
-| Open | URL |
-|---|---|
-| Chat app + **Control panel** (status, simulate the plant, demo jobs, modules on/off, connections) | http://localhost:3000 |
-| API docs | http://localhost:8080/docs |
-| OpenAPI | http://localhost:8080/openapi.json |
-| MCP | `POST http://localhost:8080/mcp` (streamable HTTP, Bearer key) |
-| A page | http://localhost:8080/pages/control_room?key=&lt;read key&gt; |
-| Mock modules (used by the Control panel; Rakazo imports their OpenAPI from here) | http://localhost:8090 |
+Open http://localhost:3000 and sign in as `admin` with the password that `setup.sh` printed. Then:
 
-Play a whole job without Rakazo: **Control panel → Run a demo job**, or from a terminal:
+1. **Settings → Model:** choose Claude, paste your API key, press **Test**, then **Save**. Other providers work too: OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, Azure, or a local model with Ollama. You can add several profiles and give each worker its own (for example `main:claude-opus-5-5` for the Brain).
+2. **Control panel → Simulate the plant → Person in conveyor zone.** The Brain runs the workflow through the sample plant, and the Control room shows it live.
+3. Chat with any worker: "plant status", "who is on shift?", "look at camera 14", "every weekday at 9:00 send me a shift briefing".
+
+Without a model the app runs in **offline mode**. Workflows still run and simple questions are answered, but the workers can't reason.
+
+## How a worker works
+
+```
+message / alert / schedule / WhatsApp / API
+        │
+        ▼
+  worker engine ── instructions (prompts/ + card + extra instructions)
+        │          memory (its own + plant knowledge)
+        │          model (Settings → Model, per worker)
+        ▼
+  tools ── safety guard ──► allowed: runs now
+        │                 ├► needs approval: card for an admin
+        │                 └► blocked: refused, "a person must do this"
+        ▼
+  plant systems (VMS, Home Assistant, ERP, People, Sumi, OpenAPI/MCP connectors)
+        ▼
+  event log (every step, who, when, proof) ──► dashboards
+```
+
+- **Alerts** come into `/hooks/alert`, signed with `WEBHOOK_SECRET`. The workflow runner runs the fixed steps directly in code, with no model on the siren path. It asks the model only when a step has to *decide* something, and afterwards for the after-action review.
+- **Follow-ups:** the Follow-up Agent chases a person on WhatsApp, then a call, then email, until the work order is closed. If nobody responds, it escalates.
+- **Learning with a person in charge:** after a job, the Brain saves a lesson and can propose a workflow change. Nothing changes until an admin accepts it (Control panel → Needs you).
+- **Team:** workers hand work to each other (`handoff`). **Team live** shows everything they do.
+
+## Connect other systems
+
+- **Plant modules:** set `VMS_URL`, `HOME_ASSISTANT_URL` (+ `HOME_ASSISTANT_TOKEN`), `ERP_URL`, `PEOPLE_URL`, `SUMI_URL` and `TRAINING_URL` in `.env`. The module APIs are described in `tools/openapi/`.
+- **Any other system:** copy `config/connectors.example.json` to `config/connectors.json` and add OpenAPI services (SAP, Maximo, HRMS…) or MCP servers (for example a read-only SCADA gateway). Then go to **Settings → Connected systems → Reload**. Changes made in outside systems always need approval.
+- **WhatsApp:** go to Settings → Channels and enter the Meta Cloud API token, phone number ID, app secret and verify token. The webhook is `https://<domain>/channels/whatsapp`.
+- **Telegram:** go to Settings → Channels, enter the bot token from @BotFather, then press **Connect** (this needs https).
+
+## Let other software talk to the workers
+
+Use a key from `API_KEYS` in `.env`.
 
 ```bash
-EVENT_LOG_KEY=<write key> node scripts/demo-run.mjs conveyor        # timeout branch
-EVENT_LOG_KEY=<write key> node scripts/demo-run.mjs conveyor --ack  # acknowledged branch
-EVENT_LOG_KEY=<write key> node scripts/demo-run.mjs lone-worker
-EVENT_LOG_KEY=<write key> node scripts/demo-run.mjs permit
+# OpenAI-compatible (any app or SDK that speaks OpenAI chat)
+curl https://<domain>/v1/chat/completions -H "Authorization: Bearer <key>" \
+  -d '{"model":"worker/brain","messages":[{"role":"user","content":"Open jobs today?"}]}'
+
+# MCP (Claude, IDEs, other agents): https://<domain>/mcp  → list_workers, ask_worker, plant_activity
+# REST: https://<domain>/v1/openapi.json (engine) · https://<domain>:8443/openapi.json (event log, dashboards)
 ```
 
-Then connect Rakazo: **[rakazo/SETUP.md](rakazo/SETUP.md)**.
+## Deploy
 
-### Fully on-premise
+- **AWS (Mumbai or any region):** see [DEPLOY-AWS.md](DEPLOY-AWS.md). One script sets up a fresh Ubuntu server with HTTPS.
+- **Fully on-premise / no internet:** see [ONPREM.md](ONPREM.md). `./scripts/onprem-check.sh --airgap` proves it.
 
-Runs with no internet once the images are on the server: see **[ONPREM.md](ONPREM.md)**.
+## Develop and test
 
 ```bash
-./scripts/onprem-check.sh            # checks the running stack from inside its network
-./scripts/onprem-check.sh --airgap   # restarts it with no route to the internet and checks again
+cd services/event-log && TEST_DATABASE_URL=postgres://… npx vitest run   # 23 tests
+cd services/brain && npm test                                           # guard, schedules, streaming, tools…
+./scripts/onprem-check.sh                                               # 29 end-to-end checks in Docker
 ```
 
-## Configure
-
-Everything is set in two places, no code changes:
-
-- **`.env`** – ports, passwords, API keys, Rakazo URLs, module URLs, which optional services run (`COMPOSE_PROFILES=mocks,https,llm`), TLS mode. See `.env.example`.
-- **`config/site.json`** – product name, site, colours and fonts, module lanes, modules to health-check, blocked device patterns, telemetry rules, the workers listed in the chat, and links to Rakazo pages for Get details.
-
-Switch from mocks to real modules: set `VMS_URL`, `HOME_ASSISTANT_URL`, `ERP_URL`, … in `.env`, remove `mocks` from `COMPOSE_PROFILES`, and change `servers[0].url` in the module files under `tools/openapi/` before importing them into Rakazo.
-
-## API access
-
-- **Keys:** `EVENT_LOG_TOKEN` (admin) and `API_KEYS=name:key:scope,…` with scope `read`, `write` or `admin`. Send `Authorization: Bearer <key>` or `X-API-Key: <key>`; pages also take `?key=`. With no keys set the API is open (development only; it logs a warning).
-- **MCP tools:** `run_start`, `step_report`, `run_get`, `runs_list`, `stats_today`, `workflow_list|get|validate|save`, `page_render`, `page_data`, `followup_create|due|log|update|list`, `modules_status`.
-- **OpenAPI:** `/openapi.json` (also exported to `tools/openapi/event-log.openapi.json`).
-- **Webhooks out:** telemetry conditions post to `BRAIN_WEBHOOK_URL`; Sumi results are forwarded to `FOLLOWUP_WEBHOOK_URL`. Both are signed with HMAC-SHA256 (`WEBHOOK_SIGNATURE_HEADER`).
-
-### How a worker runs a job
-
-```
-run_start(trigger)            → { event_id, next: [steps with instructions] }
-  do each step with the module tools
-step_report(event_id, step)   → { next, blocked, skipped, closed }
-  … repeat until closed
-page_render("control_room")   → HTML for save_page, after each step
-```
-
-Branches are decided by the event log from the workflow spec (confidence thresholds, timeouts, options), never by the model. Steps that would touch a blocked device (`conveyor.*`, `crane.*`, `power.isolation.*`) are recorded as **locked** and refused with `403`, even when asked directly.
-
-## Develop
-
-```bash
-cd services/event-log && npm ci
-TEST_DATABASE_URL=postgres://user:pass@localhost:5432/throwaway npm test   # wipes that database
-npm run dev                         # tsx watch; needs DATABASE_URL
-npm run export-openapi              # refresh tools/openapi/event-log.openapi.json
-cd ../mock-modules && npm ci && npm run export-openapi   # refresh module connectors
-```
-
-## Safety rules (from the build spec)
-
-- The first alarm stays local: the VMS or Home Assistant sounds the first siren on its own rule. If Rakazo or the model is down, the siren still sounds.
-- Workers warn, inform, record and chase; they never control machines that can hurt people.
-- Event rows are insert-only; a correction is a new row.
-- No camera frames are stored at the venue; proof is still images only.
+Backups: `./scripts/backup.sh` (the AWS setup schedules it nightly).

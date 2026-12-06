@@ -1,7 +1,8 @@
 # AI Frontline Worker – all services.
 # Configure with .env (see .env.example) and config/site.json.
 #   docker compose up -d --build
-# Rakazo itself runs from its own compose file; point RAKAZO_* / BRAIN_WEBHOOK_* at it.
+# Services: db · event-log (jobs, workflows, dashboards) · brain (worker engine) · chat-web (the app)
+# Optional profiles: mocks (sample plant) · https (Caddy) · llm (local model server)
 
 x-module-env: &module-env
   VMS_URL: ${VMS_URL:-http://mocks:8090/vms}
@@ -43,23 +44,23 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-afw}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-afw}
       SITE_CONFIG: ${SITE_CONFIG:-/config/site.json}
       WORKFLOWS_DIR: /workflows
-      RAKAZO_DIR: /rakazo
+      PROMPTS_DIR: /prompts
       EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
       API_KEYS: ${API_KEYS:-}
       EVENT_LOG_PUBLIC_URL: ${EVENT_LOG_PUBLIC_URL:-http://localhost:8080}
-      FOLLOWUP_WEBHOOK_URL: ${FOLLOWUP_WEBHOOK_URL:-}
-      FOLLOWUP_WEBHOOK_SECRET: ${FOLLOWUP_WEBHOOK_SECRET:-}
+      FOLLOWUP_WEBHOOK_URL: http://brain:8070/hooks/followup
+      FOLLOWUP_WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
       MODULE_CHECK_INTERVAL_S: ${MODULE_CHECK_INTERVAL_S:-60}
-      BRAIN_WEBHOOK_URL: ${BRAIN_WEBHOOK_URL:-}
-      BRAIN_WEBHOOK_SECRET: ${BRAIN_WEBHOOK_SECRET:-}
+      BRAIN_WEBHOOK_URL: http://brain:8070/hooks/alert
+      BRAIN_WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
       WEBHOOK_SIGNATURE_HEADER: ${WEBHOOK_SIGNATURE_HEADER:-X-Signature-256}
       WEBHOOK_SIGNATURE_PREFIX: ${WEBHOOK_SIGNATURE_PREFIX:-sha256=}
     volumes:
       - ./config:/config:ro
       - ./workflows:/workflows:ro
-      - ./rakazo:/rakazo:ro
+      - ./prompts:/prompts:ro
     ports:
-      - "${EVENT_LOG_PORT:-8080}:8080"
+      - "${BIND_ADDR:-127.0.0.1}:${EVENT_LOG_PORT:-8080}:8080"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -69,27 +70,80 @@ services:
       retries: 12
       start_period: 20s
 
-  chat-web:
-    build: ./apps/chat-web
+  # The worker engine: every worker's model, tools, memory, routines, approvals and channels.
+  brain:
+    build: ./services/brain
     restart: unless-stopped
     depends_on:
       event-log:
         condition: service_healthy
     environment:
+      <<: *module-env
+      PORT: 8070
+      DATABASE_URL: postgres://${POSTGRES_USER:-afw}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-afw}
+      SITE_CONFIG: ${SITE_CONFIG:-/config/site.json}
+      CONNECTORS_FILE: /config/connectors.json
+      OPENAPI_DIR: /tools/openapi
+      EVENT_LOG_URL: http://event-log:8080
+      EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
+      API_KEYS: ${API_KEYS:-}
+      SETTINGS_KEY: ${SETTINGS_KEY:-}
+      BRAIN_PUBLIC_URL: ${BRAIN_PUBLIC_URL:-http://localhost:8070}
+      CHAT_PUBLIC_URL: ${CHAT_PUBLIC_URL:-http://localhost:3000}
+      BRAIN_WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      FOLLOWUP_WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      WEBHOOK_SIGNATURE_HEADER: ${WEBHOOK_SIGNATURE_HEADER:-X-Signature-256}
+      WEBHOOK_SIGNATURE_PREFIX: ${WEBHOOK_SIGNATURE_PREFIX:-sha256=}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # Model: easiest is Settings → Model in the app. These are only first-start defaults.
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+    volumes:
+      - ./config:/config:ro
+      - ./tools/openapi:/tools/openapi:ro
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${BRAIN_PORT:-8070}:8070"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8070/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  chat-web:
+    build: ./apps/chat-web
+    restart: unless-stopped
+    depends_on:
+      brain:
+        condition: service_healthy
+    environment:
       PORT: 3000
       SITE_CONFIG: ${SITE_CONFIG:-/config/site.json}
-      RAKAZO_API_URL: ${RAKAZO_API_URL:-}
-      RAKAZO_API_KEY: ${RAKAZO_API_KEY:-}
       EVENT_LOG_URL: http://event-log:8080
-      EVENT_LOG_PUBLIC_URL: ${EVENT_LOG_PUBLIC_URL:-http://localhost:8080}
+      BRAIN_URL: http://brain:8070
       EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
       MOCKS_URL: http://mocks:8090
-      BRAIN_WEBHOOK_URL: ${BRAIN_WEBHOOK_URL:-}
-      CHAT_PUBLIC_URL: http://localhost:${CHAT_WEB_PORT:-3000}
+      APP_LOGIN: ${APP_LOGIN:-on}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      EVENT_LOG_PUBLIC_URL: ${EVENT_LOG_PUBLIC_URL:-http://localhost:8080}
+      BRAIN_PUBLIC_URL: ${BRAIN_PUBLIC_URL:-http://localhost:8070}
+      CHAT_PUBLIC_URL: ${CHAT_PUBLIC_URL:-http://localhost:3000}
     volumes:
       - ./config:/config:ro
     ports:
-      - "${CHAT_WEB_PORT:-3000}:3000"
+      - "${BIND_ADDR:-127.0.0.1}:${CHAT_WEB_PORT:-3000}:3000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -99,15 +153,15 @@ services:
     restart: unless-stopped
     environment:
       PORT: 8090
-      ALERT_TARGET_URL: ${MOCK_ALERT_TARGET:-}
-      ALERT_SECRET: ${BRAIN_WEBHOOK_SECRET:-}
+      ALERT_TARGET_URL: http://brain:8070/hooks/alert
+      ALERT_SECRET: ${WEBHOOK_SECRET:-}
       WEBHOOK_SIGNATURE_HEADER: ${WEBHOOK_SIGNATURE_HEADER:-X-Signature-256}
       WEBHOOK_SIGNATURE_PREFIX: ${WEBHOOK_SIGNATURE_PREFIX:-sha256=}
-      SUMI_CALLBACK_URL: ${MOCK_SUMI_CALLBACK_URL:-}
+      SUMI_CALLBACK_URL: http://event-log:8080/api/sumi/callback
       EVENT_LOG_URL: http://event-log:8080
       EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
     ports:
-      - "${MOCKS_PORT:-8090}:8090"
+      - "${BIND_ADDR:-127.0.0.1}:${MOCKS_PORT:-8090}:8090"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -115,7 +169,7 @@ services:
     image: caddy:2-alpine
     profiles: ["https"]
     restart: unless-stopped
-    depends_on: [event-log, chat-web]
+    depends_on: [event-log, brain, chat-web]
     environment:
       PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-localhost}
       CADDY_TLS: ${CADDY_TLS:-internal}
@@ -128,8 +182,9 @@ services:
       - "80:80"
       - "8443:8443"
 
-  # Local model server for Rakazo (profile "llm"). Pull models once while online:
+  # Local model server (profile "llm") for sites with no internet. Pull a model once while online:
   #   docker compose --profile llm exec llm ollama pull qwen3:8b
+  # then Settings → Model → "Local model (Ollama on this server)".
   llm:
     image: ollama/ollama:latest
     profiles: ["llm"]
@@ -137,7 +192,7 @@ services:
     volumes:
       - llm-models:/root/.ollama
     ports:
-      - "${LLM_PORT:-11434}:11434"
+      - "127.0.0.1:${LLM_PORT:-11434}:11434"
     # For an NVIDIA GPU, uncomment:
     # deploy:
     #   resources:

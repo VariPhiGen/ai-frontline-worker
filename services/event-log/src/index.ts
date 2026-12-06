@@ -100,7 +100,7 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
     if (b.followup_id) {
       logged = await svc.logFollowUp(b.followup_id, {
         channel: b.channel ?? "call", outcome: b.outcome ?? "unknown", language: b.language,
-        message: b.message, summary: b.summary ?? b.transcript_summary, resolved: !!b.resolved
+        message: b.message, summary: b.summary ?? b.transcript_summary, resolved: !!b.resolved, result_only: b.result_only ?? true
       });
     }
     const forwarded = process.env.FOLLOWUP_WEBHOOK_URL ? await forward(process.env.FOLLOWUP_WEBHOOK_URL, process.env.FOLLOWUP_WEBHOOK_SECRET, { type: "sumi_result", ...b }) : null;
@@ -150,7 +150,7 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
     return (await db.query(q, args)).rows;
   });
 
-  // ── Workers (directory; their minds run in Rakazo) ───────
+  // ── Workers (directory; the worker engine runs them) ─────
   app.get("/api/workers", R, async () => workers.list());
   app.get("/api/workers/:id", R, async (req: any) => workers.get(req.params.id));
   app.post("/api/workers", W, async (req: any) => workers.create(req.body ?? {}));
@@ -168,11 +168,11 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
   return { app, svc, db };
 }
 
-/** The worker-type template and the shared rules from rakazo/workers (mounted at RAKAZO_DIR). */
+/** The worker-type template and the shared rules from prompts/ (mounted at PROMPTS_DIR). */
 function instructionsFor(kind: string): string {
-  const dir = process.env.RAKAZO_DIR ?? "../../rakazo";
+  const dir = process.env.PROMPTS_DIR ?? "../../prompts";
   const file: Record<string, string> = { manager: "manager.md", brain: "brain.md", follow_up: "follow-up-agent.md", inspector: "second-look-inspector.md", watch: "watch-worker.md" };
-  const read = (f: string) => { const p = join(dir, "workers", f); return existsSync(p) ? readFileSync(p, "utf8") : ""; };
+  const read = (f: string) => { const p = join(dir, f); return existsSync(p) ? readFileSync(p, "utf8") : ""; };
   const typeText = file[kind] ? read(file[kind]).replace(/^# .*\n/, "## How you work\n") : "";
   return [typeText, read("_shared-rules.md")].filter(Boolean).join("\n\n");
 }

@@ -1,4 +1,4 @@
-// Writes one OpenAPI JSON per module into tools/openapi/ (import these into Rakazo → Integrations).
+// Writes one OpenAPI JSON per module into tools/openapi/ (the worker engine turns these into tools).
 import { writeFileSync, mkdirSync } from "node:fs";
 import { SPECS } from "./specs.mjs";
 const out = new URL("../../../tools/openapi/", import.meta.url);

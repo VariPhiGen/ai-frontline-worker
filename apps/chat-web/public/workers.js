@@ -1,56 +1,72 @@
-/* Add, edit and delete workers. Saved in the event log; their minds run in Rakazo. */
+/* Add, edit and delete workers: who they are, which model they use, what they may use and switch, what they remember. */
 (function () {
-  var h = function () { return window.AFWUI.h.apply(null, arguments); };
+  var U = function () { return window.AFWUI; };
+  var h = function () { return U().h.apply(null, arguments); };
+  var api = function (m, p, b) { return U().api(m, p, b); };
+  var toast = function (m, b) { return U().toast(m, b); };
   var KINDS = [["watch", "Watch worker (one hazard, one area)"], ["follow_up", "Follow-up agent (chases people)"], ["inspector", "Inspector (checks images)"], ["other", "Other"], ["manager", "Manager"], ["brain", "Brain"]];
-  function api(method, path, body) {
-    return fetch(path, { method: method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined })
-      .then(function (r) { return r.text().then(function (t) { var j; try { j = JSON.parse(t); } catch (e) { j = t; } if (!r.ok) throw new Error((j && j.error) || r.status); return j; }); });
-  }
-  function toast(msg, bad) {
-    var t = h("div", { style: "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:" + (bad ? "#B42318" : "#1C1B19") + ";color:#fff;padding:12px 18px;border-radius:10px;font-size:16px;z-index:200;max-width:80vw" }, msg);
-    document.body.append(t); setTimeout(function () { t.remove(); }, 3600);
-  }
   var join = function (a) { return (a || []).join(", "); };
-
-  function field(label, input, hint) {
-    return h("label", { class: "fld" }, h("span", null, label), input, hint ? h("small", null, hint) : null);
-  }
+  function field(label, input, hint, wide) { return h("label", { class: "fld" + (wide ? " wide" : "") }, h("span", null, label), input, hint ? h("small", null, hint) : null); }
   function text(name, value, ph) { return h("input", { type: "text", name: name, value: value || "", placeholder: ph || "" }); }
 
   function openForm(w) {
-    Promise.all([api("GET", "/api/workers"), w ? Promise.resolve(w) : Promise.resolve(null)]).then(function (r) {
-      var all = r[0], cur = w ? all.filter(function (x) { return x.id === w.id; })[0] || w : null;
+    Promise.all([api("GET", "/api/workers"), api("GET", "/api/tool-groups").catch(function () { return []; }), api("GET", "/api/settings").catch(function () { return null; })]).then(function (r) {
+      var all = r[0], groups = r[1], settings = r[2];
+      var cur = w ? all.filter(function (x) { return x.id === w.id; })[0] || w : null;
       var isNew = !cur;
       var kindSel = h("select", { name: "kind", disabled: cur && cur.core ? "disabled" : null },
         KINDS.filter(function (k) { return !isNew || (k[0] !== "manager" && k[0] !== "brain"); }).map(function (k) { return h("option", { value: k[0], selected: cur && cur.kind === k[0] ? "selected" : null }, k[1]); }));
       var boss = h("select", { name: "reports_to" }, h("option", { value: "" }, "Nobody"),
         all.filter(function (x) { return !cur || x.id !== cur.id; }).map(function (x) { return h("option", { value: x.id, selected: (cur ? cur.reports_to : "brain") === x.id ? "selected" : null }, x.name + " (" + x.code + ")"); }));
       var status = h("select", { name: "status" }, ["active", "paused"].map(function (s) { return h("option", { value: s, selected: cur && cur.status === s ? "selected" : null }, s === "active" ? "Active" : "Paused"); }));
+
+      // Model choices: the profiles in Settings and their usual models.
+      var models = h("datalist", { id: "model-list" });
+      if (settings) (settings.model.profiles || []).forEach(function (p) {
+        var preset = (settings.presets || []).filter(function (x) { return x.id === p.preset; })[0] || { models: [] };
+        var list = [p.model].concat(preset.models || []).filter(function (m, i, a) { return m && a.indexOf(m) === i; });
+        list.forEach(function (m) { models.append(h("option", { value: p.id + ":" + m }, p.id + " · " + m)); });
+      });
+      var modelIn = h("input", { type: "text", name: "model", list: "model-list", value: (cur && cur.model) || "", placeholder: "Default model (from Settings)" });
+
+      var picked = (cur && cur.tools) || [];
+      var toolBox = h("div", { class: "checks" }, groups.map(function (g) {
+        return h("label", { class: "check" }, h("input", { type: "checkbox", name: "tool", value: g.id, checked: picked.indexOf(g.id) >= 0 ? "checked" : null }), h("span", null, g.label + (g.writes ? " ·  can change things" : "")));
+      }));
+      var chans = (cur && cur.channels) || [];
+      var chanBox = h("div", { class: "checks" }, ["whatsapp", "telegram"].map(function (c) {
+        return h("label", { class: "check" }, h("input", { type: "checkbox", name: "channel", value: c, checked: chans.indexOf(c) >= 0 ? "checked" : null }), h("span", null, c === "whatsapp" ? "WhatsApp" : "Telegram"));
+      }));
+
       var form = h("form", { class: "wform" },
         h("h2", null, isNew ? "New worker" : "Edit " + cur.name + " · " + cur.code),
-        h("p", { class: "muted" }, "The worker's card. Its instructions for Rakazo are built from this card."),
         h("div", { class: "fgrid" },
-          field("Name", text("name", cur && cur.name, "e.g. Permit Clerk")),
+          field("Name", text("name", cur && cur.name, "e.g. Gate Worker")),
           field("Type", kindSel),
           field("What it does", text("about", cur && cur.about, "One line, e.g. Checks permits at the substation gate")),
           field("Reports to", boss),
           field("Watches", text("zones", cur && join(cur.zones), "Zones or cameras, comma-separated")),
           field("Speaks", text("languages", cur && join(cur.languages), "e.g. Hindi, Gujarati")),
-          field("May control", text("may_control", cur && join(cur.may_control), "e.g. siren.conveyor_2, pa.zone_2"), "Conveyor, crane and power isolation can never be added."),
-          field("May not control", text("may_not_control", cur ? join(cur.may_not_control) : "conveyor.*, crane.*, power.isolation.*"), "The locked devices always stay on this list."),
-          field("Learns from", text("learns_from", cur && cur.learns_from, "e.g. person-in-zone model")),
-          field("Bot name in Rakazo", text("bot", cur && cur.bot, "Filled from the name if empty")),
+          field("May switch", text("may_control", cur && join(cur.may_control), "e.g. siren.conveyor_2, pa.zone_2"), "Conveyor, crane and power isolation can never be added."),
+          field("Model", h("span", { class: "inl" }, modelIn, models), "Empty = the default in Settings. Use profile:model, e.g. main:claude-opus-5-5."),
+          field("Extra instructions", h("textarea", { name: "instructions", rows: "4", placeholder: "How this worker should behave, in plain words. E.g. Always WhatsApp Meena first. Speak Hindi to workers, English to managers." }, (cur && cur.instructions) || ""), null, true),
+          field("Tools", toolBox, "None ticked = the usual tools for its type. Plant status, memory, team and routines are always on.", true),
+          field("Answers on", chanBox, "Set up WhatsApp and Telegram in Settings → Channels.", false),
           field("Status", status)),
         h("div", { class: "factions" },
           h("button", { type: "submit", class: "btn primary" }, isNew ? "Create worker" : "Save changes"),
           h("button", { type: "button", class: "btn", onclick: close }, "Cancel"),
-          !isNew ? h("button", { type: "button", class: "btn soft", onclick: function () { instructions(cur); } }, "Instructions for Rakazo") : null,
+          !isNew ? h("button", { type: "button", class: "btn soft", onclick: function () { instructions(cur); } }, "See full instructions") : null,
+          !isNew ? h("button", { type: "button", class: "btn soft", onclick: function () { memory(cur); } }, "Memory") : null,
           !isNew && !cur.core ? h("button", { type: "button", class: "btn danger", onclick: function () { remove(cur, close); } }, "Delete") : null,
           !isNew && cur.core ? h("small", { class: "muted" }, "Core worker: pause it instead of deleting.") : null));
       form.onsubmit = function (e) {
         e.preventDefault();
-        var d = {}; Array.prototype.forEach.call(form.elements, function (el) { if (el.name && !el.disabled) d[el.name] = el.value; });
-        ["zones", "languages", "may_control", "may_not_control"].forEach(function (k) { d[k] = d[k].split(",").map(function (s) { return s.trim(); }).filter(Boolean); });
+        var d = {};
+        Array.prototype.forEach.call(form.elements, function (el) { if (el.name && !el.disabled && el.type !== "checkbox") d[el.name] = el.value; });
+        ["zones", "languages", "may_control"].forEach(function (k) { d[k] = d[k].split(",").map(function (s) { return s.trim(); }).filter(Boolean); });
+        d.tools = Array.prototype.map.call(form.querySelectorAll("input[name=tool]:checked"), function (x) { return x.value; });
+        d.channels = Array.prototype.map.call(form.querySelectorAll("input[name=channel]:checked"), function (x) { return x.value; });
         if (!d.name.trim()) return toast("Give the worker a name", true);
         (isNew ? api("POST", "/api/workers", d) : api("PATCH", "/api/workers/" + encodeURIComponent(cur.id), d)).then(function (saved) {
           toast((isNew ? "Created " : "Saved ") + saved.name + " · " + saved.code);
@@ -61,33 +77,51 @@
       document.body.append(overlay);
       form.querySelector("input[name=name]").focus();
       function close() { overlay.remove(); }
-    }).catch(function (e) { toast("Could not load workers: " + e.message, true); });
+    }).catch(function (e) { toast("Could not load: " + e.message, true); });
   }
 
   function remove(w, done) {
-    if (!window.confirm("Delete " + w.name + " (" + w.code + ")? Its chat history in this browser stays, the worker record is removed.")) return;
-    api("DELETE", "/api/workers/" + encodeURIComponent(w.id)).then(function () {
-      toast("Deleted " + w.name); if (done) done(); refreshAll();
-    }).catch(function (e) { toast(e.message, true); });
+    if (!window.confirm("Delete " + w.name + " (" + w.code + ")? Its memory, routines and chats are erased too.")) return;
+    api("DELETE", "/api/workers/" + encodeURIComponent(w.id)).then(function () { toast("Deleted " + w.name); if (done) done(); refreshAll(); }).catch(function (e) { toast(e.message, true); });
+  }
+
+  function overlayBox(title, lead, content, extra) {
+    var ov;
+    var box = h("div", { class: "wform" }, h("h2", null, title), lead ? h("p", { class: "muted" }, lead) : null, content,
+      h("div", { class: "factions" }, extra || null, h("button", { class: "btn", onclick: function () { ov.remove(); } }, "Close")));
+    ov = h("div", { class: "overlay", onclick: function (e) { if (e.target === ov) ov.remove(); } }, box);
+    document.body.append(ov);
+    return ov;
   }
 
   function instructions(w) {
     api("GET", "/api/workers/" + encodeURIComponent(w.id) + "/instructions").then(function (t) {
-      var ta = h("textarea", { readonly: "readonly", class: "instr" }, t);
-      var box = h("div", { class: "wform" }, h("h2", null, "Instructions for Rakazo · " + w.name),
-        h("p", { class: "muted" }, "Paste this into the bot “" + w.bot + "” in Rakazo (bot settings → instructions)."), ta,
-        h("div", { class: "factions" },
-          h("button", { class: "btn primary", onclick: function () { (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { toast("Copied"); }, function () { ta.select(); toast("Select all and copy"); }); } }, "Copy"),
-          h("button", { class: "btn", onclick: function () { ov.remove(); } }, "Close")));
-      var ov = h("div", { class: "overlay", onclick: function (e) { if (e.target === ov) ov.remove(); } }, box);
-      document.body.append(ov);
+      overlayBox("Instructions · " + w.name, "Built from the worker's card and its extra instructions. The worker reads this before every conversation.", h("textarea", { readonly: "readonly", class: "instr" }, t));
     }).catch(function (e) { toast(e.message, true); });
   }
 
+  function memory(w) {
+    var list = h("div", { class: "rows" });
+    var input = h("input", { type: "text", placeholder: "Teach " + w.name + " something, e.g. Belt 2 motor runs hot after 4 pm in summer" });
+    function load() {
+      api("GET", "/api/memories?worker=" + encodeURIComponent(w.id)).then(function (ms) {
+        list.textContent = "";
+        if (!ms.length) list.append(h("small", { class: "muted" }, "Nothing remembered yet."));
+        ms.forEach(function (m) {
+          list.append(h("div", { class: "rowi" }, h("span", { class: "chip" }, m.kind), h("div", { class: "grow" }, m.text, h("br"), h("small", null, new Date(m.created_at).toLocaleString())),
+            h("button", { class: "copy danger-t", onclick: function () { api("DELETE", "/api/memories/" + m.id).then(load); } }, "Forget")));
+        });
+      });
+    }
+    var add = h("form", { class: "inline-add", onsubmit: function (e) { e.preventDefault(); if (!input.value.trim()) return; api("POST", "/api/memories", { worker_id: w.id, text: input.value.trim(), kind: "fact" }).then(function () { input.value = ""; load(); }); } }, input, h("button", { class: "btn primary", type: "submit" }, "Add"));
+    overlayBox("Memory · " + w.name, "What this worker remembers. It also recalls plant knowledge shared by all workers.", h("div", null, add, list));
+    load();
+  }
+
   function refreshAll(focusId) {
-    if (window.AFWUI.reloadWorkers) window.AFWUI.reloadWorkers(focusId);
+    if (U().reloadWorkers) U().reloadWorkers(focusId);
     if (window.AFWControl && window.AFWControl.refresh) window.AFWControl.refresh();
   }
 
-  window.AFWWorkers = { openForm: openForm, remove: remove, instructions: instructions, api: api };
+  window.AFWWorkers = { openForm: openForm, remove: remove, instructions: instructions, memory: memory };
 })();

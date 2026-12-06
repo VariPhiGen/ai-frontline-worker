@@ -1,4 +1,4 @@
-/** OpenAPI 3.1 description of the event-log REST API. Import it into Rakazo as an OpenAPI tool. */
+/** OpenAPI 3.1 description of the event-log REST API. Any agent platform can import it as an OpenAPI tool. */
 const ref = (n: string) => ({ $ref: `#/components/schemas/${n}` });
 const json = (schema: unknown) => ({ content: { "application/json": { schema } } });
 const ok = (schema: unknown, d = "OK") => ({ "200": { description: d, ...json(schema) } });
@@ -71,7 +71,7 @@ export function openApi(serverUrl: string) {
         patch: { tags: ["workers"], operationId: "updateWorker", summary: "Change a worker's card", parameters: [p("id", "path")], requestBody: json(ref("Worker")), responses: ok(ref("Worker")) },
         delete: { tags: ["workers"], operationId: "deleteWorker", summary: "Delete a worker (not Manager or Brain)", parameters: [p("id", "path")], responses: ok(obj) }
       },
-      "/api/workers/{id}/instructions": { get: { tags: ["workers"], operationId: "workerInstructions", summary: "Instructions to paste into the worker's Rakazo bot", parameters: [p("id", "path")], responses: { "200": { description: "Markdown", content: { "text/markdown": { schema: { type: "string" } } } } } } },
+      "/api/workers/{id}/instructions": { get: { tags: ["workers"], operationId: "workerInstructions", summary: "The worker's instructions", parameters: [p("id", "path")], responses: { "200": { description: "Markdown", content: { "text/markdown": { schema: { type: "string" } } } } } } },
       "/api/modules": { get: { tags: ["modules"], operationId: "modulesStatus", summary: "Connection, last good call, last error per module", responses: ok({ type: "array", items: obj }) } }
     },
     components: {
@@ -117,10 +117,14 @@ export function openApi(serverUrl: string) {
           type: "object",
           properties: {
             id: { type: "string" }, code: { type: "string", description: "AFW-NNN, assigned for you" }, name: { type: "string" }, about: { type: "string" },
-            kind: { enum: ["manager", "brain", "watch", "follow_up", "inspector", "other"] }, bot: { type: "string", description: "Bot name in Rakazo" },
+            kind: { enum: ["manager", "brain", "watch", "follow_up", "inspector", "other"] }, bot: { type: "string", description: "Short handle" },
             zones: { type: "array", items: { type: "string" } }, languages: { type: "array", items: { type: "string" } },
             may_control: { type: "array", items: { type: "string" } }, may_not_control: { type: "array", items: { type: "string" } },
-            reports_to: { type: "string" }, learns_from: { type: "string" }, status: { enum: ["active", "paused"] }
+            reports_to: { type: "string" }, learns_from: { type: "string" }, status: { enum: ["active", "paused"] },
+            model: { type: "string", description: "Model for this bot, e.g. claude-sonnet-5-5; empty = default" },
+            instructions: { type: "string", description: "Extra instructions added to the bot's built-in ones" },
+            tools: { type: "array", items: { type: "string" }, description: "Tool groups or tool names; empty = defaults for its kind" },
+            channels: { type: "array", items: { type: "string" }, description: "Outside channels this bot answers: whatsapp, telegram" }
           }
         },
         Reading: { type: "object", required: ["asset", "metric", "value"], properties: { asset: { type: "string" }, metric: { type: "string" }, value: { oneOf: [{ type: "number" }, { type: "string" }] }, ts: { type: "string", format: "date-time" } } }

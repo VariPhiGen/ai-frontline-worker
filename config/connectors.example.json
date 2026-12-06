@@ -1,0 +1,33 @@
+{
+  "_help": "Copy to config/connectors.json. Each connector becomes tools the workers can use. ${NAME} is filled from the server's environment (.env). Changes in outside systems always wait for a person to approve, unless read_only is true.",
+  "connectors": [
+    {
+      "id": "maximo",
+      "name": "Maximo (maintenance)",
+      "type": "openapi",
+      "spec_url": "https://maximo.example.com/maximo/oslc/oas/api.json",
+      "base_url": "https://maximo.example.com/maximo/oslc",
+      "headers": { "apikey": "${MAXIMO_API_KEY}" },
+      "read_only": true,
+      "enabled": false
+    },
+    {
+      "id": "sap",
+      "name": "SAP PM (work orders)",
+      "type": "openapi",
+      "spec_file": "/config/sap-pm.openapi.json",
+      "base_url": "https://sap.example.com/sap/opu/odata/sap/API_MAINTENANCEORDER",
+      "headers": { "authorization": "Basic ${SAP_BASIC_AUTH}" },
+      "enabled": false
+    },
+    {
+      "id": "scada",
+      "name": "SCADA tags (read-only, via edge gateway MCP)",
+      "type": "mcp",
+      "url": "http://edge-gateway.plant.local:8000/mcp",
+      "headers": { "authorization": "Bearer ${SCADA_GATEWAY_TOKEN}" },
+      "read_only": true,
+      "enabled": false
+    }
+  ]
+}

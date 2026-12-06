@@ -1,0 +1,150 @@
+// Outside channels: WhatsApp (Meta Cloud API), Telegram, and Sumi for calls / local-language voice / email.
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { mod } from "./clients.mjs";
+import { activity } from "./db.mjs";
+
+const chunks = (t, n) => { const out = []; for (let i = 0; i < t.length; i += n) out.push(t.slice(i, i + n)); return out.length ? out : [""]; };
+const plain = (t) => String(t).replace(/\*\*(.+?)\*\*/g, "$1").replace(/`{3}[\s\S]*?`{3}/g, (m) => m.replace(/`/g, "")).replace(/`/g, "");
+
+export class Channels {
+  constructor(ctx) { this.ctx = ctx; }
+  async cfg() { return (await this.ctx.settings.get()).channels; }
+
+  async status() {
+    const c = await this.cfg();
+    return {
+      telegram: { configured: !!c.telegram.token, default_worker: c.telegram.default_worker },
+      whatsapp: { configured: !!(c.whatsapp.token && c.whatsapp.phone_id), default_worker: c.whatsapp.default_worker },
+      sumi: { configured: !!process.env.SUMI_URL },
+      open: !!c.open
+    };
+  }
+
+  // ── Sending ─────────────────────────────────────────────
+  async send({ channel, to, text, language, event_id, followup_id, from }) {
+    const c = await this.cfg();
+    text = plain(text);
+    if (channel === "telegram") {
+      if (!c.telegram.token) throw new Error("Telegram is not set up (Settings → Channels)");
+      const chatId = await this.resolve("telegram", to);
+      for (const part of chunks(text, 3900)) await this.telegram("sendMessage", { chat_id: chatId, text: part });
+      return { sent: true, via: "telegram", to: chatId };
+    }
+    if (channel === "whatsapp" && c.whatsapp.token && c.whatsapp.phone_id) {
+      const number = await this.resolve("whatsapp", to).catch(() => null);
+      if (number && /^\+?\d{8,15}$/.test(number.replace(/[\s-]/g, ""))) {
+        const ids = [];
+        for (const part of chunks(text, 4000)) ids.push(await this.whatsapp(number.replace(/[^\d]/g, ""), part));
+        return { sent: true, via: "whatsapp", to: number, message_ids: ids };
+      }
+    }
+    if (["whatsapp", "call", "email"].includes(channel)) {
+      const path = channel === "email" ? "/email" : `/${channel}`;
+      const body = channel === "email" ? { to, subject: `From ${from?.name ?? "AI Frontline Worker"}`, message: text } : { to, language: language ?? "hi", message: text, event_id, followup_id };
+      const r = await mod(this.ctx.site, "sumi", path, "POST", body);
+      return { sent: true, via: `sumi:${channel}`, to, conversation_id: r.conversation_id ?? r.id };
+    }
+    throw new Error(`unknown channel ${channel}`);
+  }
+
+  async resolve(channel, to) {
+    const s = String(to ?? "").trim();
+    if (!s) throw new Error("who to send to?");
+    if (/^-?\d+$/.test(s) || /^\+?\d[\d\s-]{7,}$/.test(s)) return s;
+    const r = await this.ctx.db.query(`SELECT external_id FROM brain_contacts WHERE channel=$1 AND lower(name)=lower($2) LIMIT 1`, [channel, s]);
+    if (r.rowCount) return r.rows[0].external_id;
+    throw new Error(`no ${channel} contact called ${s}. They need to message the bot once first.`);
+  }
+
+  async telegram(method, body) {
+    const c = await this.cfg();
+    const res = await fetch(`https://api.telegram.org/bot${c.telegram.token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    const d = await res.json().catch(() => ({}));
+    if (!d.ok) throw new Error(`Telegram ${method}: ${d.description ?? res.status}`);
+    return d.result;
+  }
+
+  async whatsapp(number, text) {
+    const c = (await this.cfg()).whatsapp;
+    const res = await fetch(`https://graph.facebook.com/${c.graph_version || "v23.0"}/${c.phone_id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${c.token}` },
+      body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: number, type: "text", text: { preview_url: false, body: text } }),
+      signal: AbortSignal.timeout(15000)
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`WhatsApp: ${d.error?.message ?? res.status}`);
+    return d.messages?.[0]?.id;
+  }
+
+  async setupTelegram(publicUrl) {
+    const c = await this.cfg();
+    if (!c.telegram.token) throw Object.assign(new Error("add the Telegram bot token first"), { status: 422 });
+    if (!/^https:\/\//.test(publicUrl ?? "")) throw Object.assign(new Error("Telegram needs a public https address for this server (set BRAIN_PUBLIC_URL or your domain)"), { status: 422 });
+    const url = `${publicUrl}/channels/telegram`;
+    await this.telegram("setWebhook", { url, secret_token: c.telegram.secret || undefined, allowed_updates: ["message"] });
+    const me = await this.telegram("getMe", {});
+    return { ok: true, webhook: url, bot: me.username };
+  }
+
+  // ── Receiving ───────────────────────────────────────────
+  async contact(channel, externalId, name, defaultWorker) {
+    const r = await this.ctx.db.query(
+      `INSERT INTO brain_contacts (channel, external_id, name, worker_id) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (channel, external_id) DO UPDATE SET last_seen=now(), name=COALESCE(brain_contacts.name, EXCLUDED.name)
+       RETURNING *`, [channel, String(externalId), name ?? null, defaultWorker]);
+    return r.rows[0];
+  }
+
+  /** One message from outside. Returns the reply text (already sent back). */
+  async inbound({ channel, externalId, name, text, reply }) {
+    const c = await this.cfg();
+    const def = channel === "telegram" ? c.telegram.default_worker : c.whatsapp.default_worker;
+    const who = await this.contact(channel, externalId, name, def || "brain");
+    if (!who.allowed && !c.open) {
+      await activity(this.ctx.db, null, "contact", `${name ?? externalId} on ${channel} wants to talk to a worker. Allow them in Settings → Channels.`, { channel, external_id: String(externalId) });
+      await reply(`Hello ${name ?? ""}. Your ${channel} ID ${externalId} is not on the allowed list yet. Ask your plant admin to allow it.`);
+      return null;
+    }
+    const t = String(text ?? "").trim();
+    let m;
+    if (/^\/start\b/.test(t)) { await reply(`Hello ${name ?? ""}. You are talking to the ${who.worker_id} worker. Ask anything, e.g. "open jobs today". Use /use <worker> to switch.`); return null; }
+    if ((m = t.match(/^\/use\s+(\S+)/))) {
+      await this.ctx.agent.worker(m[1]).then(async (w) => {
+        await this.ctx.db.query(`UPDATE brain_contacts SET worker_id=$3 WHERE channel=$1 AND external_id=$2`, [channel, String(externalId), w.id]);
+        await reply(`Now talking to ${w.name}.`);
+      }).catch(() => reply(`No worker called ${m[1]}.`));
+      return null;
+    }
+    const out = await this.ctx.agent.run({
+      workerId: who.worker_id || def || "brain", text: t, channel, externalId: String(externalId), author: name ?? String(externalId),
+      threadId: `${channel}-${externalId}-${who.worker_id || def || "brain"}`.replace(/[^\w-]/g, "_")
+    });
+    const cards = out.cards.filter((x) => x.type === "details").map((x) => `${x.title}: ${this.ctx.detailsUrl(x)}`);
+    const text2 = [out.text, ...cards].filter(Boolean).join("\n\n");
+    await reply(text2);
+    return text2;
+  }
+
+  verifyWhatsApp(rawBody, header, appSecret) {
+    if (!appSecret) return false;
+    const expected = "sha256=" + createHmac("sha256", appSecret).update(rawBody ?? "").digest("hex");
+    const a = Buffer.from(expected), b = Buffer.from(String(header ?? ""));
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  /** Pulls text messages out of a WhatsApp webhook body. */
+  static whatsappMessages(body) {
+    const out = [];
+    for (const entry of body?.entry ?? []) {
+      for (const ch of entry.changes ?? []) {
+        const v = ch.value ?? {};
+        const names = Object.fromEntries((v.contacts ?? []).map((c) => [c.wa_id, c.profile?.name]));
+        for (const m of v.messages ?? []) {
+          out.push({ from: m.from, name: names[m.from], type: m.type, text: m.type === "text" ? m.text?.body : m.type === "button" ? m.button?.text : m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? null, id: m.id });
+        }
+      }
+    }
+    return out;
+  }
+}

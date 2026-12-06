@@ -1,0 +1,149 @@
+import pg from "pg";
+
+export const SCHEMA = `
+CREATE TABLE IF NOT EXISTS brain_threads (
+  id text PRIMARY KEY,
+  worker_id text NOT NULL,
+  title text,
+  channel text NOT NULL DEFAULT 'app',
+  external_id text,
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS brain_threads_worker ON brain_threads (worker_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS brain_messages (
+  id bigserial PRIMARY KEY,
+  thread_id text NOT NULL REFERENCES brain_threads(id) ON DELETE CASCADE,
+  role text NOT NULL,
+  content jsonb NOT NULL,
+  author text,
+  at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS brain_messages_thread ON brain_messages (thread_id, id);
+
+CREATE TABLE IF NOT EXISTS brain_memories (
+  id bigserial PRIMARY KEY,
+  worker_id text NOT NULL,
+  kind text NOT NULL DEFAULT 'note',
+  text text NOT NULL,
+  source text,
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS brain_memories_worker ON brain_memories (worker_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS brain_memories_fts ON brain_memories USING gin (to_tsvector('simple', text));
+
+CREATE TABLE IF NOT EXISTS brain_routines (
+  id text PRIMARY KEY,
+  worker_id text NOT NULL,
+  name text NOT NULL,
+  schedule text NOT NULL,
+  prompt text NOT NULL,
+  deliver jsonb NOT NULL DEFAULT '[]'::jsonb,
+  enabled boolean NOT NULL DEFAULT true,
+  next_run_at timestamptz,
+  last_run_at timestamptz,
+  last_result text,
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS brain_approvals (
+  id text PRIMARY KEY,
+  worker_id text NOT NULL,
+  thread_id text,
+  tool text NOT NULL,
+  input jsonb NOT NULL,
+  reason text,
+  asked_by text,
+  status text NOT NULL DEFAULT 'pending',
+  result jsonb,
+  decided_by text,
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS brain_contacts (
+  channel text NOT NULL,
+  external_id text NOT NULL,
+  name text,
+  worker_id text,
+  allowed boolean NOT NULL DEFAULT false,
+  last_seen timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (channel, external_id)
+);
+
+CREATE TABLE IF NOT EXISTS brain_activity (
+  id bigserial PRIMARY KEY,
+  at timestamptz NOT NULL DEFAULT now(),
+  worker_id text,
+  kind text NOT NULL,
+  text text NOT NULL,
+  data jsonb
+);
+CREATE INDEX IF NOT EXISTS brain_activity_at ON brain_activity (at DESC);
+
+CREATE TABLE IF NOT EXISTS brain_settings (
+  key text PRIMARY KEY,
+  value jsonb NOT NULL,
+  updated_by text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS brain_users (
+  username text PRIMARY KEY,
+  name text,
+  role text NOT NULL DEFAULT 'operator',
+  password_hash text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_login timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS brain_proposals (
+  id text PRIMARY KEY,
+  worker_id text NOT NULL,
+  workflow_id text,
+  event_id text,
+  title text NOT NULL,
+  detail text NOT NULL,
+  spec jsonb,
+  status text NOT NULL DEFAULT 'open',
+  decided_by text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz
+);
+`;
+
+export function connect(url) {
+  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  pool.on("error", (err) => console.warn(`db: ${err.message}`));
+  return pool;
+}
+
+export async function migrate(db) {
+  for (let i = 0; ; i++) {
+    try { await db.query(SCHEMA); return; }
+    catch (err) {
+      if (i >= 30) throw err;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
+
+/** Short readable ids such as APR-0007. */
+export async function nextId(db, table, prefix) {
+  const r = await db.query(`SELECT count(*)::int AS n FROM ${table}`);
+  for (let n = r.rows[0].n + 1; ; n++) {
+    const id = `${prefix}-${String(n).padStart(4, "0")}`;
+    const hit = await db.query(`SELECT 1 FROM ${table} WHERE id=$1`, [id]);
+    if (!hit.rowCount) return id;
+  }
+}
+
+export async function activity(db, workerId, kind, text, data = null) {
+  try {
+    await db.query(`INSERT INTO brain_activity (worker_id, kind, text, data) VALUES ($1,$2,$3,$4)`, [workerId, kind, String(text).slice(0, 2000), data]);
+  } catch { /* activity is best effort */ }
+}

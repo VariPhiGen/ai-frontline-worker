@@ -1,0 +1,119 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { checkTool, globMatch } from "../src/guard.mjs";
+import { nextRun } from "../src/services.mjs";
+import { normalise } from "../src/agent.mjs";
+import { readAnthropicStream, offlineProvider } from "../src/llm.mjs";
+import { toolsFromOpenApi } from "../src/tools.mjs";
+import { encrypt, decrypt } from "../src/settings.mjs";
+
+const site = { safety: { blocked_devices: ["conveyor.*", "crane.*", "power.isolation.*"], blocked_reason: "A person must do this" }, brain: {} };
+const conveyorWorker = { id: "conveyor", name: "Conveyor Worker", kind: "watch", may_control: ["siren.conveyor_2", "pa.zone_2"] };
+const ha = { name: "home_assistant__haCallService", title: "Switch", write: true, group: "home_assistant" };
+
+test("glob", () => {
+  assert.ok(globMatch("siren.*", "siren.conveyor_2"));
+  assert.ok(!globMatch("siren.*", "beacon.yard"));
+  assert.ok(globMatch("power.isolation.*", "POWER.isolation.mcc1"));
+});
+
+test("blocked devices are refused for every worker, even the Brain", () => {
+  const brain = { ...conveyorWorker, kind: "brain", may_control: ["*"] };
+  for (const d of ["conveyor.belt_2", "crane.bay1", "power.isolation.mcc"]) {
+    const v = checkTool({ worker: brain, tool: ha, input: { domain: "switch", service: "turn_off", entity_id: d }, site });
+    assert.equal(v.allow, false, d);
+  }
+});
+
+test("blocked device hidden in a path value is still refused", () => {
+  const v = checkTool({ worker: { ...conveyorWorker, may_control: ["*"] }, tool: ha, input: { domain: "conveyor", service: "stop", target: "conveyor.belt_2" }, site });
+  assert.equal(v.allow, false);
+});
+
+test("text that mentions a conveyor is not mistaken for a device", () => {
+  const send = { name: "send_message", title: "Send", write: true, group: "channels" };
+  const v = checkTool({ worker: conveyorWorker, tool: send, input: { channel: "whatsapp", to: "Ravi", text: "conveyor. Please check belt 2" }, site, caller: { channel: "app" } });
+  assert.equal(v.allow, true);
+});
+
+test("own devices allowed, others refused", () => {
+  assert.equal(checkTool({ worker: conveyorWorker, tool: ha, input: { entity_id: "siren.conveyor_2" }, site }).allow, true);
+  assert.equal(checkTool({ worker: conveyorWorker, tool: ha, input: { entity_id: "beacon.yard" }, site }).allow, false);
+});
+
+test("approvals: gate, worker changes, outside-channel writes", () => {
+  const gate = { name: "vms__vmsGate", title: "Gate", write: true, group: "vms" };
+  assert.ok(checkTool({ worker: { ...conveyorWorker, may_control: ["gate.*"] }, tool: gate, input: { device: "gate.main", action: "open" }, site }).approval);
+  assert.ok(checkTool({ worker: conveyorWorker, tool: { name: "worker_create", write: true }, input: {}, site }).approval);
+  assert.ok(checkTool({ worker: conveyorWorker, tool: { name: "followup_create", write: true }, input: {}, site, caller: { channel: "whatsapp", author: "x" } }).approval);
+  assert.equal(checkTool({ worker: conveyorWorker, tool: { name: "memory_save", write: false, safe_for_outside: true }, input: {}, site, caller: { channel: "telegram" } }).allow, true);
+});
+
+test("schedules", () => {
+  const from = new Date("2026-12-14T02:00:00Z"); // 07:30 IST Monday
+  assert.equal(nextRun("daily 08:45", from).toISOString(), "2026-12-14T03:15:00.000Z");
+  assert.equal(nextRun("every 30m", from).toISOString(), "2026-12-14T02:30:00.000Z");
+  assert.equal(nextRun("weekdays 07:00", from).toISOString(), "2026-12-15T01:30:00.000Z");
+  assert.equal(nextRun("sat 10:00", from).toISOString(), "2026-12-19T04:30:00.000Z");
+  assert.throws(() => nextRun("every 1m", from));
+  assert.throws(() => nextRun("sometimes", from));
+});
+
+test("history is made valid for the model", () => {
+  const msgs = normalise([
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "orphan" }] },
+    { role: "user", content: [{ type: "text", text: "hi" }] },
+    { role: "assistant", content: [{ type: "text", text: "a" }, { type: "tool_use", id: "t1", name: "x", input: {} }] },
+    { role: "assistant", content: [{ type: "text", text: "approved" }] },
+    { role: "user", content: [{ type: "text", text: "next" }] }
+  ]);
+  assert.equal(msgs[0].role, "user");
+  assert.equal(msgs[0].content[0].text, "hi");
+  assert.ok(!msgs[1].content.some((b) => b.type === "tool_use"), "unanswered tool_use dropped");
+  for (let i = 1; i < msgs.length; i++) assert.notEqual(msgs[i].role, msgs[i - 1].role);
+});
+
+test("Claude stream is read into blocks", async () => {
+  const events = [
+    { type: "message_start", message: { usage: { input_tokens: 10 } } },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Checking" } },
+    { type: "content_block_stop", index: 0 },
+    { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_1", name: "plant_status", input: {} } },
+    { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "{\"a\":" } },
+    { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "1}" } },
+    { type: "content_block_stop", index: 1 },
+    { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 5 } },
+    { type: "message_stop" }
+  ];
+  const body = events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("");
+  async function* stream() { const b = Buffer.from(body); for (let i = 0; i < b.length; i += 7) yield b.subarray(i, i + 7); }
+  let seen = "";
+  const r = await readAnthropicStream(stream(), (d) => { seen += d; });
+  assert.equal(seen, "Checking");
+  assert.equal(r.stop_reason, "tool_use");
+  assert.deepEqual(r.content[1], { type: "tool_use", id: "toolu_1", name: "plant_status", input: { a: 1 } });
+});
+
+test("OpenAPI → tools", () => {
+  const spec = { paths: { "/api/services/{domain}/{service}": { post: { operationId: "haCallService", summary: "Switch", parameters: [{ name: "domain", in: "path", required: true, schema: { type: "string" } }, { name: "service", in: "path", required: true, schema: { type: "string" } }], requestBody: { content: { "application/json": { schema: { type: "object", properties: { entity_id: { type: "string" } }, required: ["entity_id"] } } } } } } } };
+  const [t] = toolsFromOpenApi(spec, { group: "home_assistant", prefix: "home_assistant", title: "HA", baseUrl: "http://x" });
+  assert.equal(t.name, "home_assistant__haCallService");
+  assert.deepEqual(t.input_schema.required.sort(), ["domain", "entity_id", "service"]);
+  assert.equal(t.write, true);
+});
+
+test("secrets round-trip", () => {
+  const e = encrypt("sk-ant-123456");
+  assert.ok(e.startsWith("enc:") && !e.includes("sk-ant"));
+  assert.equal(decrypt(e), "sk-ant-123456");
+});
+
+test("offline provider picks a tool, then summarises", async () => {
+  const p = offlineProvider();
+  const tools = [{ name: "plant_status" }, { name: "people__peopleOnShift" }];
+  const r1 = await p.create({ messages: [{ role: "user", content: [{ type: "text", text: "who is on shift?" }] }], tools });
+  assert.equal(r1.content[0].name, "people__peopleOnShift");
+  const r2 = await p.create({ messages: [{ role: "user", content: [{ type: "text", text: "x" }] }, { role: "assistant", content: r1.content }, { role: "user", content: [{ type: "tool_result", tool_use_id: r1.content[0].id, content: JSON.stringify([{ name: "Ravi K.", role: "supervisor", zone: "conveyor-2" }]) }] }], tools });
+  assert.match(r2.content[0].text, /Ravi K\./);
+});

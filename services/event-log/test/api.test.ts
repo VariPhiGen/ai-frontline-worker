@@ -6,7 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 const DB = process.env.TEST_DATABASE_URL;
 const KEY = "test-write-key-0123456789";
 const READ = "test-read-key-0123456789";
-process.env.API_KEYS = `rakazo:${KEY}:write,screen:${READ}:read`;
+process.env.API_KEYS = `engine:${KEY}:write,screen:${READ}:read`;
 process.env.SITE_CONFIG = new URL("../../../config/site.json", import.meta.url).pathname;
 process.env.WORKFLOWS_DIR = new URL("../../../workflows/", import.meta.url).pathname;
 

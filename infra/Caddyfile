@@ -1,14 +1,33 @@
-# HTTPS in front of the event log (443) and the chat app (8443). Profile "https".
-# CADDY_TLS=internal (default): Caddy's own local CA, no internet needed (on-prem).
-# CADDY_TLS=you@company.com: Let's Encrypt for a public domain (needs internet).
-# CADDY_TLS=/certs/cert.pem /certs/key.pem: your company certificate (put files in infra/certs/).
+# HTTPS in front of everything. Profile "https".
+#   https://PUBLIC_DOMAIN          → the app (chat, control panel, settings)
+#       /channels/*  /hooks/*  /v1/*  /mcp   → worker engine (WhatsApp, Telegram, alerts, outside apps)
+#   https://PUBLIC_DOMAIN:8443     → event log API and dashboards (for other software)
+# CADDY_TLS=you@company.com : Let's Encrypt (public domain, ports 80/443 open)
+# CADDY_TLS=internal        : Caddy's own local certificate (on-prem, no internet)
+# CADDY_TLS=/certs/cert.pem /certs/key.pem : your company certificate (files in infra/certs/)
 {$PUBLIC_DOMAIN:localhost} {
 	tls {$CADDY_TLS:internal}
 	encode gzip
-	reverse_proxy event-log:8080
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	@engine path /channels/* /hooks/* /v1/* /mcp
+	handle @engine {
+		reverse_proxy brain:8070 {
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy chat-web:3000 {
+			flush_interval -1
+		}
+	}
 }
 {$PUBLIC_DOMAIN:localhost}:8443 {
 	tls {$CADDY_TLS:internal}
 	encode gzip
-	reverse_proxy chat-web:3000
+	reverse_proxy event-log:8080
 }

@@ -5,6 +5,7 @@
 const EL = process.env.EL ?? "http://event-log:8080";
 const CHAT = process.env.CHAT ?? "http://chat-web:3000";
 const MOCKS = process.env.MOCKS ?? "http://mocks:8090";
+const BRAIN = process.env.BRAIN ?? "http://brain:8070";
 const KEY = process.env.KEY ?? "";
 const EXPECT_NO_INTERNET = process.env.EXPECT_NO_INTERNET === "1";
 let pass = 0, fail = 0;
@@ -70,12 +71,11 @@ ok("telemetry rule fires locally", tel?.transitions?.some((t) => t.phase === "op
 
 // 7. Chat app and Get details
 ok("chat app is up", (await get(`${CHAT}/healthz`, {})).s === 200);
-const cfg = j(await get(`${CHAT}/api/config`, {}));
-ok("chat app reads site config", !!cfg?.workers?.length, `${cfg?.workers?.length} workers`);
-const det = await get(`${CHAT}/details/control_room?event_id=${id}`, {});
-ok("Get details opens the Control room", det.s === 200 && det.t.includes('id="afw-data"'));
-const ui = await get(`${CHAT}/`, {});
-ok("chat UI loads nothing from outside", !/(src|href)=["']https?:\/\//i.test(ui.t));
+const state = j(await get(`${CHAT}/api/auth/state`, {}));
+ok("chat app reaches the worker engine for sign-in", state?.engine === true);
+ok("chat app needs sign-in", state?.login === false || (await get(`${CHAT}/api/config`, {})).s === 401);
+const login = await get(`${CHAT}/login`, {});
+ok("sign-in page loads nothing from outside", login.s === 200 && !/(src|href)=["']https?:\/\//i.test(login.t));
 
 // 8. Modules (mocks, if running)
 try {
@@ -84,6 +84,23 @@ try {
   const mods = j(await get(`${EL}/api/modules`)) ?? [];
   ok("module health checked", mods.some((x) => x.ok !== null), mods.map((x) => `${x.id}:${x.ok}`).join(" "));
 } catch { console.log("INFO  mock modules not running (fine on a site with real modules)"); }
+
+// 9. Worker engine: alert → workflow through the modules, chat API, MCP
+ok("worker engine is up", (await get(`${BRAIN}/healthz`, {})).s === 200);
+const bs = j(await get(`${BRAIN}/api/brain/status`));
+ok("engine loaded its tools", (bs?.tools ?? 0) >= 30, `${bs?.tools} tools · model ${bs?.model?.provider}/${bs?.model?.model ?? "-"}`);
+const al = j(await post(`${BRAIN}/api/alerts`, { type: "vms_alert", module: "vms", alert: "person_in_zone", zone: "conveyor-2", camera: "14", confidence: 0.95, text: "on-prem check" }));
+ok("engine starts the workflow for an alert", !!al?.event_id, al?.event_id);
+if (al?.event_id) {
+  let run = null;
+  for (let i = 0; i < 20; i++) { await new Promise((r) => setTimeout(r, 1000)); run = j(await get(`${EL}/api/runs/${al.event_id}`)); if (run?.state?.siren?.status === "done") break; }
+  ok("engine sounded the siren through the module", run?.state?.siren?.status === "done", run?.state?.siren?.status);
+  await post(`${BRAIN}/api/runs/${al.event_id}/ack`, { by: "onprem-check" });
+}
+const chat = await post(`${BRAIN}/v1/chat/completions`, { model: "worker/brain", messages: [{ role: "user", content: "plant status" }] });
+ok("workers answer on the chat API", chat.s === 200, (j(chat)?.choices?.[0]?.message?.content ?? "").slice(0, 60).replace(/\n/g, " "));
+const bm = j(await post(`${BRAIN}/mcp`, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, mh));
+ok("workers MCP lists ask_worker", (bm?.result?.tools ?? []).some((t) => t.name === "ask_worker"));
 
 console.log(`\n${fail ? "NOT READY" : "READY"} — ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

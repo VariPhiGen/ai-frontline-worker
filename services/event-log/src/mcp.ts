@@ -8,7 +8,7 @@ const out = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof v
 const fail = (e: any) => ({ isError: true, content: [{ type: "text" as const, text: e?.message ?? String(e) }] });
 const wrap = <A,>(fn: (a: A) => Promise<unknown>) => async (a: A) => { try { return out(await fn(a)); } catch (e) { return fail(e); } };
 
-/** MCP tools for Rakazo workers. Mount at /mcp (streamable HTTP). */
+/** MCP tools for workers and outside agents. Mount at /mcp (streamable HTTP). */
 export function buildMcp(svc: Service, workers?: import("./workers.js").WorkerStore): McpServer {
   const s = new McpServer({ name: "afw-event-log", version: "0.1.0" }, {
     instructions: "Event log for the AI Frontline Worker. To handle an alert: run_start → do each step in `next` with the module tools → step_report → repeat until closed. Never decide branches yourself: report what happened and follow `next`. After each step, re-save the Control room with page_render (or page_data for just the data block)."
@@ -75,7 +75,8 @@ export function buildMcp(svc: Service, workers?: import("./workers.js").WorkerSt
       zones: z.array(z.string()).optional(), languages: z.array(z.string()).optional(),
       may_control: z.array(z.string()).optional().describe("Devices it may switch, e.g. siren.conveyor_2. Conveyor, crane and power isolation are always refused."),
       may_not_control: z.array(z.string()).optional(), reports_to: z.string().optional(), learns_from: z.string().optional(),
-      bot: z.string().optional().describe("Bot name in Rakazo"), status: z.enum(["active", "paused"]).optional()
+      bot: z.string().optional().describe("Bot name"), status: z.enum(["active", "paused"]).optional(),
+      model: z.string().optional(), instructions: z.string().optional(), tools: z.array(z.string()).optional(), channels: z.array(z.string()).optional()
     };
     s.registerTool("worker_list", { description: "All workers with their cards." }, wrap(async () => workers.list()));
     s.registerTool("worker_create", { description: "Create a worker AFTER a person approved its card in chat.", inputSchema: { ...wshape, name: z.string(), id: z.string().optional() } },

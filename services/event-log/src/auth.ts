@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 
 /**
  * API keys. Configure with
- *   API_KEYS="rakazo:<key>:write,chat:<key>:write,screen:<key>:read"
+ *   API_KEYS="engine:<key>:write,chat:<key>:write,screen:<key>:read"
  * and/or EVENT_LOG_TOKEN (an admin key named "admin").
  * read  = GET endpoints and pages
  * write = everything a worker needs (runs, steps, follow-ups, workflows, telemetry)

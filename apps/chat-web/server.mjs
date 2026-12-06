@@ -1,137 +1,221 @@
 /**
- * Chat front end for the AI Frontline Worker.
- * - Serves the chat UI (public/).
- * - Proxies chat to Rakazo's OpenAI-compatible API (key stays on the server).
- * - Turns event IDs and follow-up IDs in replies into cards with live data.
- * - /details/:page shows a dashboard page from the event log (Get details).
+ * Chat app for the AI Frontline Worker.
+ * - Serves the UI (public/) behind a login.
+ * - Talks to the worker engine (brain) and the event log with server-side keys; the browser never sees a key.
+ * - Streams worker replies (SSE), shows cards, opens dashboards ("Get details").
  */
 import Fastify from "fastify";
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, extname } from "node:path";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { registerControl } from "./control.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 3000);
 const SITE_CONFIG = process.env.SITE_CONFIG ?? join(here, "../../config/site.json");
-const RAKAZO_API_URL = (process.env.RAKAZO_API_URL ?? "").replace(/\/$/, "");
-const RAKAZO_API_KEY = process.env.RAKAZO_API_KEY ?? "";
 const EVENT_LOG_URL = (process.env.EVENT_LOG_URL ?? "http://localhost:8080").replace(/\/$/, "");
-const EVENT_LOG_TOKEN = process.env.EVENT_LOG_TOKEN ?? "";
-const CHAT_TIMEOUT_MS = Number(process.env.CHAT_TIMEOUT_MS ?? 120000);
+const BRAIN_URL = (process.env.BRAIN_URL ?? "http://localhost:8070").replace(/\/$/, "");
+const TOKEN = process.env.EVENT_LOG_TOKEN ?? "";
 const MOCKS_URL = (process.env.MOCKS_URL ?? "http://localhost:8090").replace(/\/$/, "");
-const EVENT_LOG_PUBLIC_URL = process.env.EVENT_LOG_PUBLIC_URL ?? "http://localhost:8080";
+const LOGIN = !/^(off|false|0|no)$/i.test(process.env.APP_LOGIN ?? "on");
+const SECURE_COOKIE = /^https:/.test(process.env.CHAT_PUBLIC_URL ?? "");
+const SESSION_KEY = createHmac("sha256", process.env.SESSION_SECRET || TOKEN || "afw-dev-session").update("session").digest();
+const SESSION_HOURS = Number(process.env.SESSION_HOURS ?? 12);
 
 const site = existsSync(SITE_CONFIG) ? JSON.parse(readFileSync(SITE_CONFIG, "utf8")) : { workers: [] };
-const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, bodyLimit: 1024 * 1024 });
+const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, bodyLimit: 10 * 1024 * 1024, trustProxy: true });
+app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => {
+  if (!body) return done(null, undefined);
+  try { done(null, JSON.parse(body)); } catch (e) { e.statusCode = 400; done(e, undefined); }
+});
 
-const el = async (path) => {
-  const r = await fetch(EVENT_LOG_URL + path, { headers: EVENT_LOG_TOKEN ? { authorization: `Bearer ${EVENT_LOG_TOKEN}` } : {}, signal: AbortSignal.timeout(8000) });
-  if (!r.ok) throw new Error(`event log ${r.status}`);
-  return r;
-};
+// ── Sessions ──────────────────────────────────────────────
+const b64 = (s) => Buffer.from(s).toString("base64url");
+function sign(user) {
+  const payload = b64(JSON.stringify({ u: user.username, n: user.name, r: user.role, exp: Date.now() + SESSION_HOURS * 3600000 }));
+  return `${payload}.${createHmac("sha256", SESSION_KEY).update(payload).digest("base64url")}`;
+}
+function readSession(req) {
+  if (!LOGIN) return { u: "local", n: "Local admin", r: "admin" };
+  const raw = (req.headers.cookie ?? "").split(/;\s*/).find((c) => c.startsWith("afw_s="))?.slice(6);
+  if (!raw) return null;
+  const [payload, sig] = raw.split(".");
+  const want = createHmac("sha256", SESSION_KEY).update(payload ?? "").digest("base64url");
+  if (!sig || sig.length !== want.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
+  try { const s = JSON.parse(Buffer.from(payload, "base64url").toString()); return s.exp > Date.now() ? s : null; } catch { return null; }
+}
+const cookie = (v, maxAge) => `afw_s=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${SECURE_COOKIE ? "; Secure" : ""}`;
+
+const OPEN = new Set(["/healthz", "/login", "/api/auth/login", "/api/auth/state", "/api/auth/first-admin", "/static/app.css", "/static/login.js"]);
+app.addHook("onRequest", async (req, reply) => {
+  const path = req.url.split("?")[0];
+  if (OPEN.has(path)) return;
+  const s = readSession(req);
+  if (s) { req.session = s; return; }
+  if (path.startsWith("/api/") || path.startsWith("/details/")) return reply.code(401).send({ error: "please sign in" });
+  return reply.redirect("/login");
+});
+const admin = async (req, reply) => { if (req.session?.r !== "admin") return reply.code(403).send({ error: "only an admin can do this" }); };
+
+// ── Calls to the backend services ─────────────────────────
+function headersFor(req) {
+  return {
+    ...(TOKEN ? { authorization: `Bearer ${TOKEN}` } : {}),
+    ...(req?.session ? { "x-afw-user": encodeURIComponent(req.session.n || req.session.u), "x-afw-role": req.session.r } : {})
+  };
+}
+async function call(base, path, { method = "GET", body, req, timeout = 15000 } = {}) {
+  const r = await fetch(base + path, {
+    method, headers: { ...headersFor(req), ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeout)
+  });
+  const text = await r.text();
+  let data; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!r.ok) throw Object.assign(new Error(data?.error ?? `${r.status}`), { status: r.status });
+  return data;
+}
+const el = (path, o) => call(EVENT_LOG_URL, path, o);
+const brain = (path, o) => call(BRAIN_URL, path, o);
 
 // ── Static UI ─────────────────────────────────────────────
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
-app.get("/", async (_q, reply) => reply.type(TYPES[".html"]).send(readFileSync(join(here, "public/index.html"))));
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
+const file = (name) => readFileSync(join(here, "public", name));
+app.get("/", async (_q, reply) => reply.type(TYPES[".html"]).header("cache-control", "no-store").send(file("index.html")));
+app.get("/login", async (_q, reply) => reply.type(TYPES[".html"]).send(file("login.html")));
 app.get("/static/:file", async (req, reply) => {
   const f = join(here, "public", String(req.params.file).replace(/[^a-z0-9._-]/gi, ""));
   if (!existsSync(f)) return reply.code(404).send("not found");
-  return reply.type(TYPES[extname(f)] ?? "application/octet-stream").send(readFileSync(f));
+  return reply.type(TYPES[extname(f)] ?? "application/octet-stream").header("cache-control", "no-cache").send(readFileSync(f));
 });
+app.get("/healthz", async () => ({ ok: true }));
 
-/** Workers come from the event log (editable); config/site.json is only the fallback. */
-async function loadWorkers() {
-  try { return (await (await el("/api/workers")).json()).map((w) => ({ id: w.id, name: w.name, code: w.code, initials: w.initials, bot: w.bot, about: w.about, status: w.status, kind: w.kind, core: w.core })); }
-  catch { return site.workers ?? []; }
-}
-app.get("/api/config", async () => ({
-  product: site.product_name, company: site.company, site: site.site, theme: site.theme,
-  workers: await loadWorkers(), pages: site.pages ?? {}, rakazo: !!RAKAZO_API_URL
-}));
-app.get("/healthz", async () => ({ ok: true, rakazo: !!RAKAZO_API_URL }));
-
-registerControl(app, {
-  site, EVENT_LOG_URL, EVENT_LOG_TOKEN, EVENT_LOG_PUBLIC_URL, MOCKS_URL, RAKAZO_API_URL,
-  BRAIN_WEBHOOK_URL: process.env.BRAIN_WEBHOOK_URL ?? "", CHAT_PUBLIC_URL: process.env.CHAT_PUBLIC_URL ?? "http://localhost:3000"
+// ── Login ─────────────────────────────────────────────────
+app.get("/api/auth/state", async (req) => {
+  const s = readSession(req);
+  let users = null;
+  if (LOGIN) { try { users = (await brain("/api/auth/setup", { method: "GET" })).users; } catch { users = null; } }
+  return { login: LOGIN, signed_in: !!s, user: s ? { username: s.u, name: s.n, role: s.r } : null, needs_first_admin: LOGIN && users === 0, engine: users !== null || !LOGIN };
 });
-
-// ── Chat ──────────────────────────────────────────────────
-app.post("/api/chat", async (req, reply) => {
-  const { worker, messages } = req.body ?? {};
-  const w = (await loadWorkers()).find((x) => x.id === worker);
-  if (!w) return reply.code(400).send({ error: "unknown worker" });
-  if (!Array.isArray(messages) || !messages.length) return reply.code(400).send({ error: "messages required" });
-  let text;
-  if (!RAKAZO_API_URL) {
-    text = await offlineReply(w, messages.at(-1)?.content ?? "");
-  } else {
-    try {
-      const r = await fetch(`${RAKAZO_API_URL}/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...(RAKAZO_API_KEY ? { authorization: `Bearer ${RAKAZO_API_KEY}` } : {}) },
-        body: JSON.stringify({ model: w.bot, messages: messages.slice(-30).map((m) => ({ role: m.role, content: String(m.content).slice(0, 8000) })), stream: false }),
-        signal: AbortSignal.timeout(CHAT_TIMEOUT_MS)
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) return reply.code(502).send({ error: j.error?.message ?? `worker returned ${r.status}` });
-      text = j.choices?.[0]?.message?.content ?? "";
-    } catch (e) {
-      return reply.code(502).send({ error: `could not reach the worker: ${e.message}` });
-    }
+app.post("/api/auth/login", async (req, reply) => {
+  try {
+    const u = await brain("/api/auth/login", { method: "POST", body: { username: req.body?.username, password: req.body?.password } });
+    reply.header("set-cookie", cookie(sign(u), SESSION_HOURS * 3600));
+    return u;
+  } catch (e) {
+    await new Promise((r) => setTimeout(r, 600));
+    return reply.code(e.status === 401 ? 401 : 502).send({ error: e.status === 401 ? "Wrong username or password" : `Sign-in service not reachable (${e.message})` });
   }
-  return { text, cards: await cardsFor(text) };
+});
+app.post("/api/auth/first-admin", async (req, reply) => {
+  try {
+    const u = await brain("/api/auth/first-admin", { method: "POST", body: { username: req.body?.username, name: req.body?.name, password: req.body?.password } });
+    reply.header("set-cookie", cookie(sign(u), SESSION_HOURS * 3600));
+    return u;
+  } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); }
+});
+app.post("/api/auth/logout", async (_req, reply) => { reply.header("set-cookie", cookie("", 0)); return { ok: true }; });
+
+// ── Config for the UI ─────────────────────────────────────
+async function loadWorkers() {
+  try { return await el("/api/workers"); } catch { return site.workers ?? []; }
+}
+app.get("/api/config", async (req) => {
+  const status = await brain("/api/brain/status", { req }).catch(() => null);
+  return {
+    product: site.product_name, company: site.company, site: site.site, theme: site.theme, pages: site.pages ?? {},
+    workers: (await loadWorkers()).map((w) => ({ id: w.id, name: w.name, code: w.code, initials: w.initials, about: w.about, status: w.status, kind: w.kind, core: w.core, model: w.model })),
+    user: { username: req.session.u, name: req.session.n, role: req.session.r }, login: LOGIN,
+    engine: status ? { ok: true, model: status.model, pending_approvals: status.pending_approvals, open_proposals: status.open_proposals } : { ok: false }
+  };
 });
 
-/** Cards: explicit ```afw-card {json}``` blocks, plus any EV-/FU- ids the reply mentions. */
-async function cardsFor(text) {
-  const cards = [];
-  for (const m of text.matchAll(/```afw-card\s*([\s\S]*?)```/g)) { try { cards.push(JSON.parse(m[1])); } catch { /* ignore bad block */ } }
-  const evs = [...new Set(text.match(/EV-\d{8}-\d{4}/g) ?? [])].slice(0, 3);
-  for (const id of evs) { try { cards.push(jobCard(await (await el(`/api/runs/${id}`)).json())); } catch { /* not found */ } }
-  const fus = [...new Set(text.match(/FU-\d{4}/g) ?? [])].slice(0, 3);
-  for (const id of fus) { try { cards.push(followUpCard(await (await el(`/api/followups/${id}`)).json())); } catch { /* not found */ } }
-  return cards;
-}
+// ── Chat with a worker (live) ─────────────────────────────
+app.post("/api/chat/:worker", async (req, reply) => {
+  let res;
+  try {
+    res = await fetch(`${BRAIN_URL}/api/chat/${encodeURIComponent(req.params.worker)}`, {
+      method: "POST",
+      headers: { ...headersFor(req), "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify({ text: req.body?.text, thread_id: req.body?.thread_id, images: req.body?.images, author: req.session.n || req.session.u })
+    });
+  } catch (e) { return reply.code(502).send({ error: `worker engine not reachable: ${e.message}` }); }
+  if (!res.ok) return reply.code(res.status).send(await res.json().catch(() => ({ error: `worker engine ${res.status}` })));
+  reply.hijack();
+  reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "x-accel-buffering": "no" });
+  try { for await (const chunk of res.body) reply.raw.write(chunk); } catch { /* client or engine left */ }
+  reply.raw.end();
+});
 
+/** Cards for job and follow-up ids mentioned in a reply. */
+app.post("/api/cards", async (req) => {
+  const text = String(req.body?.text ?? "");
+  const cards = [];
+  for (const id of [...new Set(text.match(/EV-\d{8}-\d{4}/g) ?? [])].slice(0, 3)) { try { cards.push(jobCard(await el(`/api/runs/${id}`))); } catch { /* not found */ } }
+  for (const id of [...new Set(text.match(/FU-\d{4}/g) ?? [])].slice(0, 3)) { try { cards.push(followUpCard(await el(`/api/followups/${id}`))); } catch { /* not found */ } }
+  return cards;
+});
 function jobCard(run) {
   const steps = run.spec.steps.map((s) => ({ name: s.name ?? s.id, status: run.state[s.id]?.status ?? "pending", new: !!(s.new_in && s.new_in === run.version) }));
   const waiting = steps.find((s) => s.status === "running" || s.status === "waiting");
   return {
     kind: "job", label: run.closed ? "Job closed" : "Live job", ref: run.event_id, title: run.name,
-    subtitle: `${run.workflow_id} v${run.version}${run.zone ? " · zone " + run.zone : ""}`,
-    steps, note: waiting ? `Now: ${waiting.name}` : null,
-    actions: run.closed ? [] : [{ label: "Acknowledge", prompt: `Acknowledge ${run.event_id}`, style: "primary" }, { label: "Close job", prompt: `Close job ${run.event_id} with proof` }],
-    details: { page: "control_room", event_id: run.event_id }
+    subtitle: `${run.workflow_id} v${run.version}${run.zone ? " · zone " + run.zone : ""}`, steps, note: waiting ? `Now: ${waiting.name}` : null,
+    ack: run.closed ? null : run.event_id, details: { page: "control_room", event_id: run.event_id }
   };
 }
 function followUpCard(f) {
   return {
     kind: "followup", label: `Follow-up · ${f.status}`, ref: f.followup_id,
     title: `${f.person}${f.role ? " · " + f.role.replace(/_/g, " ") : ""}`, subtitle: f.reason,
-    lines: (f.log ?? []).slice(-3).map((l) => [`${new Date(l.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${l.channel}`, l.summary ?? l.outcome]),
-    note: f.status === "resolved" ? "Resolved" : `Try ${f.tries}/${f.max_tries} · next ${new Date(f.next_try_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-    details: { page: "followups" }
+    lines: (f.log ?? []).slice(-3).map((l) => [`${new Date(l.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} · ${l.channel}`, l.summary ?? l.outcome]),
+    note: f.status === "resolved" ? "Resolved" : `Try ${f.tries}/${f.max_tries}`, details: { page: "followups" }
   };
 }
 
-/** Without Rakazo: still useful for testing the screens. */
-async function offlineReply(w, text) {
-  const t = text.toLowerCase();
-  try {
-    if (/job|open|today|live|status/.test(t)) {
-      const runs = await (await el(`/api/runs?limit=3`)).json();
-      if (runs.length) return `The worker engine is not connected yet, so here is the event log directly. Latest job: ${runs[0].event_id} (${runs[0].name}).`;
+// ── Engine passthrough (threads, approvals, routines, memory, settings…) ──
+const pass = (method, path, { adminOnly = false, target = (req) => path.replace(/:(\w+)/g, (_, k) => encodeURIComponent(req.params[k])) } = {}) => {
+  app.route({
+    method, url: `/api${path}`, preHandler: adminOnly ? admin : undefined,
+    handler: async (req, reply) => {
+      const qs = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+      try { return await brain(`/api${target(req)}${qs}`, { method, body: ["POST", "PUT", "PATCH"].includes(method) ? (req.body ?? {}) : undefined, req, timeout: 60000 }); }
+      catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); }
     }
-    if (/follow/.test(t)) {
-      const f = await (await el(`/api/followups`)).json();
-      if (f.length) return `The worker engine is not connected yet. Latest follow-up: ${f[0].followup_id}.`;
-    }
-  } catch { /* event log down */ }
-  return `${w.name} is not connected yet. Set RAKAZO_API_URL and RAKAZO_API_KEY in .env, then restart chat-web. You can still open the dashboards from the left.`;
-}
+  });
+};
+pass("GET", "/brain/status");
+pass("GET", "/threads"); pass("GET", "/threads/:id"); pass("DELETE", "/threads/:id");
+pass("GET", "/approvals"); pass("POST", "/approvals/:id", { adminOnly: true });
+pass("GET", "/proposals"); pass("POST", "/proposals/:id", { adminOnly: true });
+pass("GET", "/routines"); pass("POST", "/routines"); pass("PATCH", "/routines/:id"); pass("DELETE", "/routines/:id"); pass("POST", "/routines/:id/run");
+pass("GET", "/memories"); pass("POST", "/memories"); pass("DELETE", "/memories/:id");
+pass("GET", "/activity"); pass("GET", "/tools"); pass("GET", "/tool-groups");
+pass("GET", "/settings", { adminOnly: true }); pass("PUT", "/settings/:section", { adminOnly: true }); pass("POST", "/settings/model/test", { adminOnly: true });
+pass("GET", "/users", { adminOnly: true }); pass("POST", "/users", { adminOnly: true }); pass("PATCH", "/users/:u", { adminOnly: true }); pass("DELETE", "/users/:u", { adminOnly: true });
+pass("GET", "/contacts", { adminOnly: true }); pass("PATCH", "/contacts/:channel/:id", { adminOnly: true }); pass("DELETE", "/contacts/:channel/:id", { adminOnly: true });
+pass("POST", "/channels/telegram/setup", { adminOnly: true });
+pass("POST", "/connectors/reload", { adminOnly: true });
+pass("POST", "/runs/:id/ack");
 
-// ── Get details ───────────────────────────────────────────
+// ── Workers (records live in the event log; memory and routines in the engine) ──
+const wrap = (fn) => async (req, reply) => { try { return await fn(req); } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); } };
+app.get("/api/workers", wrap(() => loadWorkers()));
+app.post("/api/workers", { preHandler: admin }, wrap((req) => el("/api/workers", { method: "POST", body: req.body ?? {} })));
+app.patch("/api/workers/:id", { preHandler: admin }, wrap((req) => el(`/api/workers/${encodeURIComponent(req.params.id)}`, { method: "PATCH", body: req.body ?? {} })));
+app.delete("/api/workers/:id", { preHandler: admin }, wrap(async (req) => {
+  const out = await el(`/api/workers/${encodeURIComponent(req.params.id)}`, { method: "DELETE" });
+  const erased = await brain(`/api/workers/${encodeURIComponent(req.params.id)}/data`, { method: "DELETE", req }).catch(() => null);
+  return { ...out, erased: erased?.erased ?? null };
+}));
+app.get("/api/workers/:id/instructions", async (req, reply) => {
+  try { return reply.type("text/plain; charset=utf-8").send(await el(`/api/workers/${encodeURIComponent(req.params.id)}/instructions`)); }
+  catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); }
+});
+
+registerControl(app, { site, el, brain, mocks: (p, o) => call(MOCKS_URL, p, o), admin, EVENT_LOG_PUBLIC_URL: process.env.EVENT_LOG_PUBLIC_URL ?? "http://localhost:8080", BRAIN_PUBLIC_URL: process.env.BRAIN_PUBLIC_URL ?? "http://localhost:8070", CHAT_PUBLIC_URL: process.env.CHAT_PUBLIC_URL ?? "http://localhost:3000" });
+
+// ── Get details: dashboards rendered by the event log ─────
 app.get("/details/:page", async (req, reply) => {
   const page = String(req.params.page).replace(/[^a-z_]/g, "");
   const custom = (site.pages ?? {})[page];
@@ -140,11 +224,10 @@ app.get("/details/:page", async (req, reply) => {
   if (req.query.event_id) qs.set("event_id", String(req.query.event_id));
   if (req.query.mode) qs.set("mode", String(req.query.mode));
   try {
-    const r = await el(`/api/pages/${page}?${qs}`);
-    const j = await r.json();
+    const j = await el(`/api/pages/${page}?${qs}`);
     return reply.type("text/html; charset=utf-8").header("cache-control", "no-store").send(j.html);
   } catch (e) {
-    return reply.code(502).type("text/html").send(`<p style="font:18px sans-serif;padding:40px">Could not load this page from the event log (${e.message}).</p>`);
+    return reply.code(502).type("text/html").send(`<p style="font:18px sans-serif;padding:40px">Could not load this page (${e.message}).</p>`);
   }
 });
 

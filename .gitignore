@@ -2,8 +2,9 @@ node_modules/
 dist/
 .env
 *.log
-rakazo/runtime/
 .DS_Store
 infra/certs/*
 !infra/certs/.gitkeep
 offline/
+config/connectors.json
+backups/

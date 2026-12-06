@@ -5,13 +5,14 @@ import { HttpError } from "./service.js";
 
 /**
  * Worker records: who each AI worker is and what it may touch.
- * The worker's mind runs in Rakazo; this is the directory the chat app,
- * the pages and the Manager use, and the source of its Rakazo instructions.
+ * The worker engine runs each worker; this is the directory the engine, the chat app,
+ * the pages and the Manager use, and the source of each worker's instructions.
  */
 export interface Worker {
   id: string; code: string; name: string; initials: string; bot: string; about: string;
   kind: string; zones: string[]; languages: string[]; may_control: string[]; may_not_control: string[];
   reports_to: string | null; learns_from: string | null; status: "active" | "paused"; core: boolean;
+  model: string | null; instructions: string; tools: string[]; channels: string[];
   created_at?: string; updated_at?: string;
 }
 export type WorkerInput = Partial<Omit<Worker, "core" | "created_at" | "updated_at">>;
@@ -77,11 +78,12 @@ export class WorkerStore {
     const blocked = this.site.safety.blocked_devices;
     const mayNot = [...new Set([...blocked, ...list(w.may_not_control)])];
     await this.db.query(
-      `INSERT INTO workers (id, code, name, initials, bot, about, kind, zones, languages, may_control, may_not_control, reports_to, learns_from, status, core)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+      `INSERT INTO workers (id, code, name, initials, bot, about, kind, zones, languages, may_control, may_not_control, reports_to, learns_from, status, core, model, instructions, tools, channels)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
       [id, w.code || await this.nextCode(), w.name.trim(), (w.initials || initialsOf(w.name)).slice(0, 3), w.bot || id, w.about ?? "",
         w.kind ?? "watch", JSON.stringify(list(w.zones)), JSON.stringify(list(w.languages)), JSON.stringify(list(w.may_control)),
-        JSON.stringify(mayNot), w.reports_to ?? "brain", w.learns_from ?? null, w.status ?? "active", core]);
+        JSON.stringify(mayNot), w.reports_to ?? "brain", w.learns_from ?? null, w.status ?? "active", core,
+        w.model || null, w.instructions ?? "", JSON.stringify(list(w.tools)), JSON.stringify(list(w.channels))]);
     return this.get(id);
   }
 
@@ -102,14 +104,19 @@ export class WorkerStore {
       may_not_control: [...new Set([...blocked, ...(w.may_not_control !== undefined ? list(w.may_not_control) : cur.may_not_control)])],
       reports_to: w.reports_to !== undefined ? (w.reports_to || null) : cur.reports_to,
       learns_from: w.learns_from !== undefined ? (w.learns_from || null) : cur.learns_from,
-      status: w.status ?? cur.status
+      status: w.status ?? cur.status,
+      model: w.model !== undefined ? (w.model || null) : cur.model,
+      instructions: w.instructions ?? cur.instructions,
+      tools: w.tools !== undefined ? list(w.tools) : cur.tools,
+      channels: w.channels !== undefined ? list(w.channels) : cur.channels
     };
     if (next.reports_to === id) throw new HttpError(422, "a worker cannot report to itself");
     await this.db.query(
       `UPDATE workers SET name=$2, initials=$3, bot=$4, about=$5, kind=$6, zones=$7, languages=$8, may_control=$9,
-       may_not_control=$10, reports_to=$11, learns_from=$12, status=$13, updated_at=now() WHERE id=$1`,
+       may_not_control=$10, reports_to=$11, learns_from=$12, status=$13, model=$14, instructions=$15, tools=$16, channels=$17, updated_at=now() WHERE id=$1`,
       [id, next.name, next.initials, next.bot, next.about, next.kind, JSON.stringify(next.zones), JSON.stringify(next.languages),
-        JSON.stringify(next.may_control), JSON.stringify(next.may_not_control), next.reports_to, next.learns_from, next.status]);
+        JSON.stringify(next.may_control), JSON.stringify(next.may_not_control), next.reports_to, next.learns_from, next.status,
+        next.model, next.instructions, JSON.stringify(next.tools), JSON.stringify(next.channels)]);
     return this.get(id);
   }
 
@@ -121,7 +128,7 @@ export class WorkerStore {
     return { deleted: id };
   }
 
-  /** Text to paste into the Rakazo bot's instructions (shared rules + this worker's card). */
+  /** The worker's instructions (shared rules + its type + its card). The engine reads these every turn. */
   async instructions(id: string, shared = ""): Promise<string> {
     const w = await this.get(id);
     const all = await this.list();
@@ -133,6 +140,7 @@ export class WorkerStore {
       line("Watches", w.zones), line("Speaks", w.languages), line("May control", w.may_control),
       line("May not control", w.may_not_control), line("Reports to", boss ? `${boss.name} (${boss.code})` : w.reports_to),
       line("Learns from", w.learns_from), line("Status", w.status), "",
+      w.instructions?.trim() ? "## Extra instructions from your admin\n" + w.instructions.trim() + "\n" : "",
       shared.trim()
     ].join("\n").trim() + "\n";
   }
