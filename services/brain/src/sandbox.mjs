@@ -32,7 +32,7 @@ async function call(path, { method = "POST", body, raw = false, timeoutMs = 9000
  */
 export async function runCode(code, data = {}, { session = "scratch", timeoutS = 20 } = {}) {
   if (!String(code ?? "").trim()) return { ok: false, error: "no code" };
-  try { return await call("/run", { body: { session: sessionOf(session), code, timeout_s: timeoutS, ...data }, timeoutMs: (timeoutS + 15) * 1000 }); }
+  try { return await call("/run", { body: { session: sessionOf(session), code, timeout_s: timeoutS, ...data }, timeoutMs: (timeoutS * 3 + 60) * 1000 /* may wait for a free slot */ }); }
   catch (e) { return { ok: false, error: e.message }; }
 }
 

@@ -94,7 +94,20 @@ export async function buildApp(opts = {}) {
     const b = Buffer.from(p);
     return keys.find((k) => { const a = Buffer.from(k.key); return a.length === b.length && timingSafeEqual(a, b); }) ?? null;
   };
-  const who = (req) => ({ user: req.headers["x-afw-user"] ? decodeURIComponent(req.headers["x-afw-user"]) : (req.key?.name ?? "api"), role: req.headers["x-afw-role"] ?? (req.key?.scope === "admin" ? "admin" : "operator") });
+  // The app passes who is signed in. The role can never be higher than the API key allows.
+  const who = (req) => {
+    const keyAdmin = req.key?.scope === "admin";
+    const said = req.headers["x-afw-role"];
+    return { user: req.headers["x-afw-user"] ? decodeURIComponent(req.headers["x-afw-user"]) : (req.key?.name ?? "api"),
+      role: keyAdmin ? (said ?? "admin") : "operator" };
+  };
+  /** A chat belongs to its owner; admins see all. Chats with no owner (channels, older ones) are admin-only. */
+  const ownThread = async (req, id) => {
+    const t = (await db.query(`SELECT * FROM brain_threads WHERE id=$1`, [id])).rows[0];
+    if (!t) return { t: null, ok: false };
+    const w = who(req);
+    return { t, ok: w.role === "admin" || (t.owner && t.owner === w.user) };
+  };
   const need = (scope, { adminUser = false } = {}) => async (req, reply) => {
     const k = openMode ? { name: "open", scope: "admin" } : findKey(presented(req));
     if (!k || RANK[k.scope] < RANK[scope]) return reply.code(401).send({ error: "API key missing or not allowed" });
@@ -120,14 +133,22 @@ export async function buildApp(opts = {}) {
     };
   });
 
+  const MAX_CHARS = Number(process.env.MAX_MESSAGE_CHARS ?? 20000);
   // ── Chat ────────────────────────────────────────────────
   app.post("/api/chat/:worker", W, async (req, reply) => {
     const b = req.body ?? {};
     if (!b.text && !b.images?.length) return reply.code(400).send({ error: "text is needed" });
+    if (String(b.text ?? "").length > MAX_CHARS) return reply.code(413).send({ error: `That message is too long (${String(b.text).length} characters; the most is ${MAX_CHARS}). Put long text in a file instead.` });
     const author = b.author ?? who(req).user;
+    const owner = who(req).user;
+    if (b.thread_id) {
+      const { t, ok } = await ownThread(req, b.thread_id);
+      if (t && !ok) return reply.code(403).send({ error: "This conversation belongs to someone else." });
+      if (!t) b.thread_id = undefined;   // a new chat gets a new id; ids are not chosen by the caller
+    }
     const images = (b.images ?? []).slice(0, 4).map((im) => ({ type: "base64", media_type: im.media_type, data: im.data }));
     if (!String(req.headers.accept ?? "").includes("text/event-stream")) {
-      return ctx.agent.run({ workerId: req.params.worker, text: b.text ?? "", images, threadId: b.thread_id, author, channel: "app" });
+      return ctx.agent.run({ workerId: req.params.worker, text: b.text ?? "", images, threadId: b.thread_id, author, owner, channel: "app" });
     }
     reply.hijack();
     const raw = reply.raw;
@@ -135,7 +156,7 @@ export async function buildApp(opts = {}) {
     const send = (ev) => { try { raw.write(`data: ${JSON.stringify(ev)}\n\n`); } catch { /* client left */ } };
     const ping = setInterval(() => { try { raw.write(": ping\n\n"); } catch { /* gone */ } }, 15000);
     try {
-      const out = await ctx.agent.run({ workerId: req.params.worker, text: b.text ?? "", images, threadId: b.thread_id, author, channel: "app", emit: send });
+      const out = await ctx.agent.run({ workerId: req.params.worker, text: b.text ?? "", images, threadId: b.thread_id, author, owner, channel: "app", emit: send });
       send({ type: "done", ...out });
     } catch (err) {
       send({ type: "error", message: err.message });
@@ -146,16 +167,21 @@ export async function buildApp(opts = {}) {
     const args = [], where = [];
     if (req.query.worker) { args.push(req.query.worker); where.push(`worker_id=$${args.length}`); }
     if (req.query.channel) { args.push(req.query.channel); where.push(`channel=$${args.length}`); }
+    if (who(req).role !== "admin") { args.push(who(req).user); where.push(`owner=$${args.length}`); }
     args.push(Math.min(Number(req.query.limit ?? 30), 200));
     return (await db.query(`SELECT * FROM brain_threads ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC LIMIT $${args.length}`, args)).rows;
   });
   app.get("/api/threads/:id", R, async (req, reply) => {
-    const t = (await db.query(`SELECT * FROM brain_threads WHERE id=$1`, [req.params.id])).rows[0];
-    if (!t) return reply.code(404).send({ error: "not found" });
+    const { t, ok } = await ownThread(req, req.params.id);
+    if (!t || !ok) return reply.code(404).send({ error: "not found" });
     const m = await db.query(`SELECT id, role, content, author, at FROM brain_messages WHERE thread_id=$1 ORDER BY id`, [req.params.id]);
     return { ...t, messages: m.rows };
   });
-  app.delete("/api/threads/:id", W, async (req) => { await db.query(`DELETE FROM brain_threads WHERE id=$1`, [req.params.id]); return { deleted: req.params.id }; });
+  app.delete("/api/threads/:id", W, async (req, reply) => {
+    const { t, ok } = await ownThread(req, req.params.id);
+    if (!t || !ok) return reply.code(404).send({ error: "not found" });
+    await db.query(`DELETE FROM brain_threads WHERE id=$1`, [req.params.id]); return { deleted: req.params.id };
+  });
 
   // ── Memory ──────────────────────────────────────────────
   app.get("/api/memories", R, async (req) => {
@@ -396,6 +422,10 @@ export async function buildApp(opts = {}) {
   app.get("/api/sandbox", R, async () => sandboxHealth());
   // Files a worker or workflow made in the platform sandbox (reports, charts, exports).
   app.get("/api/sandbox-files/:session/:name", R, async (req, reply) => {
+    // Chat files follow the chat's owner; workflow (EV-) files anyone signed in may see; the rest admins.
+    const s = String(req.params.session);
+    if (s.startsWith("TH-") || s.startsWith("api-")) { const { t, ok } = await ownThread(req, s); if (!t || !ok) return reply.code(404).send({ error: "file not found" }); }
+    else if (!s.startsWith("EV-") && who(req).role !== "admin") return reply.code(404).send({ error: "file not found" });
     const r = await fileResponse(sessionOf(req.params.session), req.params.name);
     if (!r.ok) return reply.code(r.status).send({ error: "file not found" });
     reply.header("content-type", r.headers.get("content-type") ?? "application/octet-stream");

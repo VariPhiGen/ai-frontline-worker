@@ -2,8 +2,8 @@
 # Runs on the platform (on-prem), on an internal network with no internet, as a non-root user.
 ARG PYTHON_IMAGE=python:3.12-slim
 FROM ${PYTHON_IMAGE}
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MPLBACKEND=Agg
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-core && rm -rf /var/lib/apt/lists/*
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MPLBACKEND=Agg TZ=Asia/Kolkata
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-core tzdata && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && python -c "import matplotlib.pyplot"

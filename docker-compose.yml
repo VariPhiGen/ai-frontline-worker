@@ -75,6 +75,7 @@ services:
   # The worker engine: every worker's model, tools, memory, routines, approvals and channels.
   brain:
     build: ./services/brain
+    init: true
     restart: unless-stopped
     depends_on:
       event-log:
@@ -134,18 +135,22 @@ services:
   sandbox:
     build: ./services/sandbox
     restart: unless-stopped
+    init: true            # collects finished child processes (code can leave some behind)
     environment:
       SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
       SANDBOX_MAX_SECONDS: ${SANDBOX_MAX_SECONDS:-60}
       SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-1536}
       SANDBOX_KEEP_DAYS: ${SANDBOX_KEEP_DAYS:-7}
+      SANDBOX_MAX_PARALLEL: ${SANDBOX_MAX_PARALLEL:-4}
+      SANDBOX_SESSION_MB: ${SANDBOX_SESSION_MB:-500}
+      TZ: ${TZ:-Asia/Kolkata}
     networks: [sandbox]
     volumes:
       - sandbox-work:/work
     read_only: true
     tmpfs: ["/tmp:size=256m"]
     cap_drop: [ALL]
-    cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE]
+    cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE, FOWNER, KILL]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 256
     mem_limit: ${SANDBOX_MEM_LIMIT:-3g}

@@ -37,6 +37,7 @@ The idea is AI teammates for enterprises, built like Grok Bot. Each worker is a 
 | 26 | **Workflows by chat**: describe a workflow, the worker drafts, checks (safety, roles, paths) and proposes it; approve in the chat | Built and tested |
 | 27 | **Capable agents**: skills, custom nodes, guardrails, rules for every worker; optional Claude web search | Built and tested |
 | 28 | **Platform code sandbox** (on-prem, no internet): workflow code and custom nodes, workers' Python and files, Excel/Word/PDF/PowerPoint reports from a description; jobs run unprivileged with limits; the model never runs code | Built and tested |
+| 30 | **Stress-tested and hardened**: 1,000-alert storms (unique job ids, all jobs close), sandbox abuse (fork bombs, escapes, disk, zombies), per-person chats, sign-in lockout, message size limit, Indian-script PDFs, site time zone | Built and tested |
 | 29 | **Local small models**: tool routing per message, short prompt, low temperature, tool calls written as text are recovered; Qwen3/Llama presets, `pull-model.sh`; nodes needing internet marked and refused when air-gapped | Built and tested |
 | 25 | **Sumi agents**: what each Sumi agent knows and answers, set per Sumi worker | Waiting for Sumi details |
 | 25 | **Visual workflow builder** | Built |

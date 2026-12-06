@@ -295,3 +295,19 @@ test("nodes: code runs locally; only API nodes to outside hosts need the interne
   assert.equal(needsInternet({ kind: "http", http: { url: "http://192.168.1.20/api" } }), false);
   assert.equal(needsInternet({ kind: "http", http: { url: "https://api.zoho.in/crm/v2/{{input.x}}" } }), true);
 });
+
+test("alerts with no workflow: one Brain run at a time, repeats dropped, bursts batched", async () => {
+  const { Runner } = await import("../src/runner.mjs");
+  let calls = [], release;
+  const gate = new Promise((r) => (release = r));
+  const ctx = { db: { query: async () => ({ rows: [], rowCount: 0 }) }, live: null,
+    agent: { run: async (a) => { calls.push(a.text); if (calls.length === 1) await gate; return {}; } } };
+  const r = new Runner(ctx);
+  const res = [];
+  for (let i = 0; i < 40; i++) res.push(await r.toBrain({ alert: "smoke", zone: `z${i % 10}` }, { alert: "smoke", zone: `z${i % 10}` }));
+  assert.equal(res.filter((x) => x.handled === "duplicate").length, 30);
+  assert.equal(calls.length, 1);              // the first run is still going; the rest wait
+  release(); await new Promise((r) => setTimeout(r, 20));
+  assert.equal(calls.length, 2);              // the 9 that waited are handed over as one list
+  assert.match(calls[1], /^9 alerts with no workflow/);
+});

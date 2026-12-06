@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS brain_threads (
 CREATE INDEX IF NOT EXISTS brain_threads_worker ON brain_threads (worker_id, updated_at DESC);
 -- Claude's code sandbox for this conversation (files and variables persist between messages).
 ALTER TABLE brain_threads ADD COLUMN IF NOT EXISTS container text;
+-- Who a chat belongs to (username). Non-admins only see and continue their own chats.
+ALTER TABLE brain_threads ADD COLUMN IF NOT EXISTS owner text;
 
 CREATE TABLE IF NOT EXISTS brain_messages (
   id bigserial PRIMARY KEY,
@@ -77,6 +79,10 @@ CREATE TABLE IF NOT EXISTS brain_contacts (
   PRIMARY KEY (channel, external_id)
 );
 
+CREATE TABLE IF NOT EXISTS brain_counters (
+  prefix text PRIMARY KEY,
+  n      integer NOT NULL
+);
 CREATE TABLE IF NOT EXISTS brain_activity (
   id bigserial PRIMARY KEY,
   at timestamptz NOT NULL DEFAULT now(),
@@ -176,6 +182,8 @@ CREATE TABLE IF NOT EXISTS brain_users (
   created_at timestamptz NOT NULL DEFAULT now(),
   last_login timestamptz
 );
+UPDATE brain_threads t SET owner = u.username FROM brain_users u
+ WHERE t.owner IS NULL AND t.channel = 'app' AND (t.created_by = u.username OR t.created_by = u.name);
 
 CREATE TABLE IF NOT EXISTS brain_proposals (
   id text PRIMARY KEY,
@@ -208,14 +216,20 @@ export async function migrate(db) {
   }
 }
 
-/** Short readable ids such as APR-0007. */
+/** Short readable ids such as APR-0007. One atomic counter per prefix, so two chats or approvals
+ *  started at the same moment never get the same id (a shared thread id would mix two people's chats). */
 export async function nextId(db, table, prefix) {
-  const r = await db.query(`SELECT count(*)::int AS n FROM ${table}`);
-  for (let n = r.rows[0].n + 1; ; n++) {
-    const id = `${prefix}-${String(n).padStart(4, "0")}`;
+  for (let i = 0; i < 50; i++) {
+    const r = await db.query(
+      `INSERT INTO brain_counters (prefix, n)
+         VALUES ($1, COALESCE((SELECT max(NULLIF(regexp_replace(id, '^' || $1 || '-', ''), '')::int) FROM ${table} WHERE id ~ ('^' || $1 || '-[0-9]+$')), 0) + 1)
+       ON CONFLICT (prefix) DO UPDATE SET n = brain_counters.n + 1
+       RETURNING n`, [prefix]);
+    const id = `${prefix}-${String(r.rows[0].n).padStart(4, "0")}`;
     const hit = await db.query(`SELECT 1 FROM ${table} WHERE id=$1`, [id]);
     if (!hit.rowCount) return id;
   }
+  throw new Error(`could not make a new ${prefix} id`);
 }
 
 export async function activity(db, workerId, kind, text, data = null) {

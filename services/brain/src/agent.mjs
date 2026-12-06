@@ -9,6 +9,8 @@ import { systemOf } from "./live.mjs";
 
 const workerCache = new Map();
 
+const MAX_INPUT = Number(process.env.MAX_MESSAGE_CHARS ?? 20000);
+
 export class Agent {
   constructor(ctx) { this.ctx = ctx; }
 
@@ -34,12 +36,12 @@ export class Agent {
     } catch { return worker.about ?? ""; }
   }
 
-  async ensureThread({ threadId, workerId, channel = "app", externalId = null, author = null, title = null }) {
+  async ensureThread({ threadId, workerId, channel = "app", externalId = null, author = null, title = null, owner = null }) {
     const db = this.ctx.db;
     const id = threadId || await nextId(db, "brain_threads", "TH");
     await db.query(
-      `INSERT INTO brain_threads (id, worker_id, channel, external_id, created_by, title) VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT (id) DO UPDATE SET updated_at=now()`, [id, workerId, channel, externalId, author, title]);
+      `INSERT INTO brain_threads (id, worker_id, channel, external_id, created_by, title, owner) VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (id) DO UPDATE SET updated_at=now()`, [id, workerId, channel, externalId, author, title, owner]);
     return id;
   }
 
@@ -101,14 +103,16 @@ export class Agent {
    * Runs one turn. emit(event) streams progress: {type:"text",delta} {type:"tool",...} {type:"approval",...} {type:"card",...}
    * @returns {{ thread_id, text, cards, approvals }}
    */
-  async run({ workerId, text, images = [], threadId, author, channel = "app", externalId, depth = 0, emit = () => {}, title }) {
+  async run({ workerId, text, images = [], threadId, author, channel = "app", externalId, depth = 0, emit = () => {}, title, owner = null }) {
     const ctx = this.ctx;
+    // Very long messages (pasted logs, attacks on cost) are cut: the model sees the start and a note.
+    if (String(text ?? "").length > MAX_INPUT) text = `${String(text).slice(0, MAX_INPUT)}\n[… message cut at ${MAX_INPUT} characters]`;
     const worker = await this.worker(workerId);
     if (worker.status === "paused") {
       const t = `${worker.name} is paused. An admin can switch it back on.`;
       return { thread_id: threadId ?? null, text: t, cards: [], approvals: [] };
     }
-    threadId = await this.ensureThread({ threadId, workerId: worker.id, channel, externalId, author, title: title ?? String(text).slice(0, 60) });
+    threadId = await this.ensureThread({ threadId, workerId: worker.id, channel, externalId, author, owner, title: title ?? String(text).slice(0, 60) });
     const userContent = [...images.map((im) => ({ type: "image", source: im })), { type: "text", text: String(text) }];
     await this.save(threadId, "user", userContent, author);
     if (channel !== "team") await activity(ctx.db, worker.id, "message", `${author ?? "someone"} → ${worker.name}: ${String(text).slice(0, 140)}`, { thread_id: threadId, channel });

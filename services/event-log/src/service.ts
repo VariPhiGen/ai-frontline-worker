@@ -100,11 +100,22 @@ export class Service {
   }
 
   // ── Runs ───────────────────────────────────────────────────
+  /** Today's date in the site's time zone (EV-ids and "today" follow the site, not the server's UTC clock). */
+  siteDay(): string {
+    const tz = this.siteTz();
+    try { return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()).replace(/-/g, ""); }
+    catch { return new Date().toISOString().slice(0, 10).replace(/-/g, ""); }
+  }
+
+  /** Next EV-YYYYMMDD-NNNN. One atomic counter per day, so alerts arriving together never share an id. */
   private async newEventId(): Promise<string> {
-    const d = new Date();
-    const day = d.toISOString().slice(0, 10).replace(/-/g, "");
-    const r = await this.db.query(`SELECT count(*)::int AS n FROM runs WHERE event_id LIKE $1`, [`EV-${day}-%`]);
-    return `EV-${day}-${String(r.rows[0].n + 1).padStart(4, "0")}`;
+    const day = this.siteDay();
+    const r = await this.db.query(
+      `INSERT INTO event_counters (day, n)
+         VALUES ($1, COALESCE((SELECT max(NULLIF(regexp_replace(event_id, '^EV-[0-9]{8}-', ''), '')::int) FROM runs WHERE event_id LIKE $2), 0) + 1)
+       ON CONFLICT (day) DO UPDATE SET n = event_counters.n + 1
+       RETURNING n`, [day, `EV-${day}-%`]);
+    return `EV-${day}-${String(r.rows[0].n).padStart(4, "0")}`;
   }
 
   async startRun(input: { workflow_id?: string; trigger: Record<string, unknown>; actor?: string }) {
@@ -113,14 +124,14 @@ export class Service {
     const spec = await this.getSpec(workflowId);
     const entry = entrySteps(spec)[0];
     let eventId = "";
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 20; i++) {
       eventId = await this.newEventId();
       try {
         await this.db.query(
           `INSERT INTO runs (event_id, workflow_id, version, trigger, zone) VALUES ($1,$2,$3,$4,$5)`,
           [eventId, spec.workflow_id, spec.version, input.trigger, (input.trigger.zone as string) ?? null]);
         break;
-      } catch (e: any) { if (e.code !== "23505" || i === 4) throw e; }
+      } catch (e: any) { if (e.code !== "23505" || i === 19) throw e; }
     }
     const now = new Date().toISOString();
     const t = input.trigger;
@@ -220,21 +231,31 @@ export class Service {
 
   async listRuns(opts: { date?: string; zone?: string; workflow_id?: string; limit?: number } = {}) {
     const where: string[] = []; const args: unknown[] = [];
-    if (opts.date) { args.push(opts.date); where.push(`r.opened_at::date = $${args.length}::date`); }
+    if (opts.date) { args.push(opts.date); args.push(this.siteTz()); where.push(`(r.opened_at AT TIME ZONE $${args.length})::date = $${args.length - 1}::date`); }
     if (opts.zone) { args.push(opts.zone); where.push(`r.zone = $${args.length}`); }
     if (opts.workflow_id) { args.push(opts.workflow_id); where.push(`r.workflow_id = $${args.length}`); }
-    args.push(Math.min(opts.limit ?? 50, 500));
+    args.push(Math.min(opts.limit ?? 50, opts.date ? 20000 : 500));
     const r = await this.db.query(
       `SELECT r.* FROM runs r ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY r.opened_at DESC LIMIT $${args.length}`, args);
+    // Two queries for the whole page (steps of all jobs, and each workflow version once), not two per job.
+    const ids = r.rows.map((h: any) => h.event_id);
+    const all = ids.length ? (await this.db.query(`SELECT * FROM events WHERE event_id = ANY($1) ORDER BY id`, [ids])).rows : [];
+    const byRun = new Map<string, any[]>();
+    for (const row of all) { if (!byRun.has(row.event_id)) byRun.set(row.event_id, []); byRun.get(row.event_id)!.push(row); }
+    const specs = new Map<string, Spec>();
     const out = [];
-    for (const h of r.rows) out.push(await this.summarise(h));
+    for (const h of r.rows) {
+      const key = `${h.workflow_id}@${h.version}`;
+      if (!specs.has(key)) specs.set(key, await this.getSpec(h.workflow_id, h.version));
+      out.push(await this.summarise(h, byRun.get(h.event_id) ?? [], specs.get(key)));
+    }
     return out;
   }
 
   /** One History row: times to warn and close, owner, result. */
-  async summarise(h: any) {
-    const spec = await this.getSpec(h.workflow_id, h.version);
-    const rows = await this.rows(h.event_id);
+  async summarise(h: any, preRows?: any[], preSpec?: Spec) {
+    const spec = preSpec ?? await this.getSpec(h.workflow_id, h.version);
+    const rows = preRows ?? await this.rows(h.event_id);
     const state = stateFromRows(rows);
     const t0 = new Date(h.opened_at).getTime();
     const firstWarn = rows.filter((x: any) => x.status === "done" && ["act", "talk"].includes(stepById(spec, x.step_id)?.type ?? ""))
@@ -256,8 +277,11 @@ export class Service {
     };
   }
 
+  siteTz(): string { return (this.site as any).site?.timezone || process.env.TZ || "Asia/Kolkata"; }
+
   async statsToday() {
-    const runs = await this.listRuns({ date: new Date().toISOString().slice(0, 10), limit: 500 });
+    const d = this.siteDay();
+    const runs = await this.listRuns({ date: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`, limit: 20000 });
     const med = (xs: number[]) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2); };
     const closed = runs.filter((r) => r.closed);
     return {
@@ -272,8 +296,11 @@ export class Service {
 
   // ── Follow-ups ─────────────────────────────────────────────
   async createFollowUp(f: { event_id?: string; ref?: string; person: string; role?: string; reason: string; channels?: string[]; language?: string; max_tries?: number; cadence_s?: number; until?: string; tell_after_max?: string }) {
-    const n = await this.db.query(`SELECT count(*)::int AS n FROM follow_ups`);
-    const id = `FU-${String(n.rows[0].n + 1).padStart(4, "0")}`;
+    const n = await this.db.query(
+      `INSERT INTO event_counters (day, n)
+         VALUES ('FU', COALESCE((SELECT max(NULLIF(regexp_replace(followup_id, '^FU-', ''), '')::int) FROM follow_ups WHERE followup_id ~ '^FU-[0-9]+$'), 0) + 1)
+       ON CONFLICT (day) DO UPDATE SET n = event_counters.n + 1 RETURNING n`);
+    const id = `FU-${String(n.rows[0].n).padStart(4, "0")}`;
     await this.db.query(
       `INSERT INTO follow_ups (followup_id, event_id, ref, person, role, reason, channels, language, max_tries, cadence_s, until, tell_after_max)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,

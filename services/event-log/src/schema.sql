@@ -10,6 +10,12 @@ CREATE TABLE IF NOT EXISTS workflow_specs (
   PRIMARY KEY (workflow_id, version)
 );
 
+-- One counter per day for EV-YYYYMMDD-NNNN ids (atomic, so simultaneous alerts get different ids).
+CREATE TABLE IF NOT EXISTS event_counters (
+  day  text PRIMARY KEY,
+  n    integer NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS runs (
   event_id     text PRIMARY KEY,
   workflow_id  text        NOT NULL,
@@ -39,6 +45,7 @@ CREATE TABLE IF NOT EXISTS events (
   created_at   timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS events_event_id ON events(event_id, id);
+CREATE INDEX IF NOT EXISTS runs_opened ON runs(opened_at DESC);
 CREATE INDEX IF NOT EXISTS events_created ON events(created_at);
 
 CREATE OR REPLACE FUNCTION afw_insert_only() RETURNS trigger AS $$

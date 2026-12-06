@@ -62,7 +62,8 @@ const admin = async (req, reply) => { if (req.session?.r !== "admin") return rep
 function headersFor(req) {
   return {
     ...(TOKEN ? { authorization: `Bearer ${TOKEN}` } : {}),
-    ...(req?.session ? { "x-afw-user": encodeURIComponent(req.session.n || req.session.u), "x-afw-role": req.session.r } : {})
+    // The username identifies the person (owner of their chats); the display name is only for show.
+    ...(req?.session ? { "x-afw-user": encodeURIComponent(req.session.u), "x-afw-name": encodeURIComponent(req.session.n || req.session.u), "x-afw-role": req.session.r } : {})
   };
 }
 async function call(base, path, { method = "GET", body, req, timeout = 15000 } = {}) {
@@ -105,12 +106,33 @@ app.get("/api/auth/state", async (req) => {
   if (LOGIN) { try { users = (await brain("/api/auth/setup", { method: "GET" })).users; } catch { users = null; } }
   return { login: LOGIN, signed_in: !!s, user: s ? { username: s.u, name: s.n, role: s.r } : null, needs_first_admin: LOGIN && users === 0, engine: users !== null || !LOGIN };
 });
+// Sign-in attempts: after 5 wrong passwords for a username (30 from one address), wait 1 minute,
+// then 2, 4… up to 15 minutes. Stops password guessing on servers that are reachable from outside.
+const failures = new Map();
+function locked(key) {
+  const f = failures.get(key);
+  return f && f.until > Date.now() ? Math.ceil((f.until - Date.now()) / 1000) : 0;
+}
+function failed(key) {
+  const f = failures.get(key) ?? { n: 0, until: 0 };
+  f.n++;
+  // A username locks after 5; an address only after 30, because a whole site often shares one address.
+  const limit = key.startsWith("ip:") ? 30 : 5;
+  if (f.n >= limit) f.until = Date.now() + Math.min(15 * 60, 60 * 2 ** (f.n - limit)) * 1000;
+  failures.set(key, f);
+  if (failures.size > 10000) for (const [k, v] of failures) if (v.until < Date.now()) failures.delete(k);
+}
 app.post("/api/auth/login", async (req, reply) => {
+  const keys = [`u:${String(req.body?.username ?? "").toLowerCase()}`, `ip:${req.ip}`];
+  const wait = Math.max(...keys.map(locked));
+  if (wait) return reply.code(429).header("retry-after", String(wait)).send({ error: `Too many wrong passwords. Try again in ${wait > 90 ? Math.ceil(wait / 60) + " minutes" : wait + " seconds"}.` });
   try {
     const u = await brain("/api/auth/login", { method: "POST", body: { username: req.body?.username, password: req.body?.password } });
+    keys.forEach((k) => failures.delete(k));
     reply.header("set-cookie", cookie(sign(u), SESSION_HOURS * 3600));
     return u;
   } catch (e) {
+    if (e.status === 401) keys.forEach(failed);
     await new Promise((r) => setTimeout(r, 600));
     return reply.code(e.status === 401 ? 401 : 502).send({ error: e.status === 401 ? "Wrong username or password" : `Sign-in service not reachable (${e.message})` });
   }

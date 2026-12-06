@@ -15,7 +15,12 @@ const STEP_SYSTEM = { read: "telemetry", human_review: "people", ai_check: "vms"
 const pick = (o, path) => String(path ?? "").split(".").filter(Boolean).reduce((x, k) => (x == null ? undefined : x[k]), o);
 
 export class Runner {
-  constructor(ctx) { this.ctx = ctx; this.acks = new Map(); this.active = new Map(); }
+  constructor(ctx) {
+    this.ctx = ctx; this.acks = new Map(); this.active = new Map();
+    // Alerts with no workflow go to the Brain, one model run at a time; repeats are dropped and a burst
+    // is handed over as one list, so a camera storm cannot start hundreds of paid model calls.
+    this.unknown = { pending: [], running: false, seen: new Map() };
+  }
 
   /** Alert or telemetry webhook. Starts the matching workflow, or hands the alert to the Brain. */
   async handleAlert(payload) {
@@ -37,12 +42,40 @@ export class Runner {
     } catch (err) {
       if (err.status !== 404) throw err;
       // No workflow for this alert: the Brain decides.
-      const text = `New alert with no workflow: ${JSON.stringify({ ...payload, last_readings: undefined }).slice(0, 1500)}. Decide what to do. Use only your allowed devices; tell the right person; remember anything useful.`;
-      this.ctx.agent.run({ workerId: "brain", text, channel: "runner", author: "alert", threadId: "alerts" })
-        .catch((e) => activity(db, "brain", "error", `Brain could not handle alert: ${e.message}`));
-      await activity(db, "brain", "alert", `No workflow for ${trigger.alert ?? payload.rule ?? "alert"} — Brain is handling it`, payload);
-      return { handled: "brain" };
+      return this.toBrain(payload, trigger);
     }
+  }
+
+  async toBrain(payload, trigger) {
+    const db = this.ctx.db, u = this.unknown, now = Date.now();
+    const key = [trigger.alert ?? payload.rule, trigger.zone ?? payload.asset, trigger.camera].join("|");
+    for (const [k, t] of u.seen) if (now - t > 60000) u.seen.delete(k);
+    if (u.seen.has(key)) {
+      await activity(db, "brain", "alert", `Repeat of ${trigger.alert ?? payload.rule ?? "alert"} within a minute — not handled again`, payload);
+      return { handled: "duplicate" };
+    }
+    u.seen.set(key, now);
+    if (u.pending.length >= 200) return { handled: "dropped", reason: "too many alerts waiting for the Brain" };
+    u.pending.push({ ...payload, last_readings: undefined });
+    await activity(db, "brain", "alert", `No workflow for ${trigger.alert ?? payload.rule ?? "alert"} — Brain is handling it`, payload);
+    if (!u.running) this.drainUnknown();
+    return { handled: "brain", queued: u.pending.length };
+  }
+
+  async drainUnknown() {
+    const u = this.unknown;
+    u.running = true;
+    try {
+      while (u.pending.length) {
+        const batch = u.pending.splice(0, 25);
+        const list = batch.map((p) => JSON.stringify(p).slice(0, batch.length > 1 ? 400 : 1500)).join("\n");
+        const text = batch.length === 1
+          ? `New alert with no workflow: ${list}. Decide what to do. Use only your allowed devices; tell the right person; remember anything useful.`
+          : `${batch.length} alerts with no workflow arrived together:\n${list}\nDecide what to do about them as a group (they may be one incident). Use only your allowed devices; tell the right person once; remember anything useful.`;
+        await this.ctx.agent.run({ workerId: "brain", text, channel: "runner", author: "alert", threadId: "alerts" })
+          .catch((e) => activity(this.ctx.db, "brain", "error", `Brain could not handle alert: ${e.message}`));
+      }
+    } finally { u.running = false; }
   }
 
   async start({ workflow_id, trigger }) {
