@@ -5,7 +5,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { env, loadConnectors, fillEnv } from "./config.mjs";
 import { isLocalUrl } from "./settings.mjs";
-import { McpSignIn, restSignIn } from "./oauth.mjs";
+import { McpSignIn, restSignIn, appToken } from "./oauth.mjs";
 import { runCode, makeReport, listFiles, fileResponse, writeFile, fileCard } from "./sandbox.mjs";
 import { el, mod, moduleBase, moduleConnected, fetchBytes, httpCall, moduleHeaders } from "./clients.mjs";
 import { authHeaders, parseArgs, parseEnv } from "./catalog.mjs";
@@ -492,8 +492,11 @@ export class Connectors {
     if (!/^[a-z0-9][a-z0-9_-]{0,30}$/i.test(c.id ?? "")) throw new Error("id: letters, digits, - and _ only");
     if (c.type === "openapi") {
       // Signed in: a fresh access token for every call (renewed when it runs out).
-      const headers = c.auth === "oauth" ? async () => ({ authorization: `Bearer ${await restSignIn.accessToken(this.ctx, c)}` }) : authHeaders(c);
-      const specHeaders = c.auth === "oauth" ? {} : headers;
+      // App ID and secret: the app's own token, fetched and renewed on its own.
+      const headers = c.auth === "oauth" ? async () => ({ ...(c.headers ?? {}), authorization: `Bearer ${await restSignIn.accessToken(this.ctx, c)}` })
+        : c.auth === "client_credentials" ? async () => ({ ...(c.headers ?? {}), authorization: `Bearer ${await appToken(c)}` })
+        : authHeaders(c);
+      const specHeaders = c.auth === "oauth" ? {} : c.auth === "client_credentials" ? await headers() : headers;
       const spec = c.spec ? (typeof c.spec === "string" ? JSON.parse(c.spec) : c.spec)
         : c.spec_url ? await httpCall(c.spec_url, "GET", undefined, specHeaders)
         : c.spec_file ? JSON.parse(readFileSync(c.spec_file, "utf8")) : null;
@@ -521,7 +524,12 @@ export class Connectors {
       const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
       if (!/^https?:\/\//.test(c.url ?? "")) throw new Error("MCP server URL is missing");
       // Signed in (OAuth): the SDK adds the token, renews it, and asks for sign-in again when needed.
-      const opts = c.auth === "oauth" ? { authProvider: new McpSignIn(this.ctx, c) } : { requestInit: { headers: authHeaders(c) } };
+      const opts = c.auth === "oauth" ? { authProvider: new McpSignIn(this.ctx, c), requestInit: { headers: { ...(c.headers ?? {}) } } }
+        : c.auth === "client_credentials" ? { requestInit: { headers: { ...(c.headers ?? {}) } }, fetch: async (u, i) => {
+            const h = new Headers(i?.headers); h.set("authorization", `Bearer ${await appToken(c)}`);
+            return fetch(u, { ...i, headers: h });
+          } }
+        : { requestInit: { headers: authHeaders(c) } };
       // Older servers (ThingsBoard, Grafana in SSE mode…) speak SSE: a URL ending in /sse, or a fallback.
       const sse = async () => {
         const { SSEClientTransport } = await import("@modelcontextprotocol/sdk/client/sse.js");

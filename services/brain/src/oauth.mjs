@@ -9,11 +9,26 @@
 import { randomBytes, createHash } from "node:crypto";
 import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
 import { env } from "./config.mjs";
+import { CATALOG } from "./catalog.mjs";
 
 const pending = new Map(); // state → { id, at }
 const TTL = 15 * 60 * 1000;
 
-export const redirectUrl = () => `${env.chatPublicUrl || "http://localhost:3000"}/oauth/callback`;
+const publicUrl = () => String(env.chatPublicUrl || "http://localhost:3000").replace(/\/+$/, "");
+export const redirectUrl = () => `${publicUrl()}/oauth/callback`;
+/** When this platform has a public HTTPS address, vendors that read a "client ID metadata document"
+ *  (the newer way MCP sign-in identifies an app, e.g. ServiceNow, monday.com) need no app ID either. */
+export const clientMetadataUrl = () => (/^https:\/\//.test(publicUrl()) ? `${publicUrl()}/oauth/client.json` : undefined);
+export const clientMetadataDoc = () => ({
+  client_id: clientMetadataUrl() ?? `${publicUrl()}/oauth/client.json`,
+  client_name: "VariPhi AI Frontline Worker",
+  client_uri: publicUrl(),
+  redirect_uris: [redirectUrl()],
+  grant_types: ["authorization_code", "refresh_token"],
+  response_types: ["code"],
+  token_endpoint_auth_method: "none"
+});
+const template = (c) => CATALOG.find((t) => t.id === c.template) ?? {};
 
 function remember(id) {
   for (const [k, v] of pending) if (Date.now() - v.at > TTL) pending.delete(k);
@@ -49,6 +64,7 @@ const expiry = (t) => (t?.expires_in ? Date.now() + Number(t.expires_in) * 1000 
 export class McpSignIn {
   constructor(ctx, c) { this.ctx = ctx; this.c = c; this.authUrl = null; }
   get redirectUrl() { return redirectUrl(); }
+  get clientMetadataUrl() { return this.c.client_id ? undefined : clientMetadataUrl(); }
   get clientMetadata() {
     return {
       client_name: "AI Frontline Worker",
@@ -62,12 +78,19 @@ export class McpSignIn {
   state() { return remember(this.c.id); }
   async clientInformation() {
     if (this.c.client_id) return { client_id: this.c.client_id, ...(this.c.client_secret ? { client_secret: this.c.client_secret } : {}) };
+    // Home Assistant names apps by their web address: this platform's own address is its app ID.
+    if (template(this.c).client_id === "origin") return { client_id: `${publicUrl()}/` };
     return (await load(this.ctx, this.c.id)).client ?? undefined;
   }
   async saveClientInformation(info) { await save(this.ctx, this.c.id, { client: info }); }
   async tokens() { return (await load(this.ctx, this.c.id)).tokens ?? undefined; }
   async saveTokens(t) { await save(this.ctx, this.c.id, { tokens: t, signed_in_at: new Date().toISOString(), expires_at: expiry(t) }); }
-  redirectToAuthorization(url) { this.authUrl = String(url); }
+  redirectToAuthorization(url) {
+    const u = new URL(String(url));
+    // Google only hands out a refresh token (so the sign-in lasts) when asked for offline access.
+    if (/(^|\.)google\.com$/.test(u.hostname)) { u.searchParams.set("access_type", "offline"); u.searchParams.set("prompt", "consent"); }
+    this.authUrl = String(u);
+  }
   async saveCodeVerifier(v) { await save(this.ctx, this.c.id, { code_verifier: v }); }
   async codeVerifier() { return (await load(this.ctx, this.c.id)).code_verifier; }
   async invalidateCredentials(scope) {
@@ -81,8 +104,12 @@ export class McpSignIn {
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 
 async function tokenCall(c, params) {
-  const body = new URLSearchParams({ client_id: c.client_id, ...(c.client_secret ? { client_secret: c.client_secret } : {}), ...params });
-  const res = await fetch(c.token_url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body, signal: AbortSignal.timeout(20000) });
+  // Most vendors take the app ID and secret in the form; some (UPS, Oracle ORDS) want them as a Basic header.
+  const basic = (c.token_auth ?? template(c).defaults?.token_auth) === "basic" && c.client_secret;
+  const body = new URLSearchParams({ ...(basic ? {} : { client_id: c.client_id, ...(c.client_secret ? { client_secret: c.client_secret } : {}) }), ...params });
+  const headers = { "content-type": "application/x-www-form-urlencoded", accept: "application/json",
+    ...(basic ? { authorization: `Basic ${Buffer.from(`${c.client_id}:${c.client_secret}`).toString("base64")}` } : {}) };
+  const res = await fetch(c.token_url, { method: "POST", headers, body, signal: AbortSignal.timeout(20000) });
   const text = await res.text();
   let j; try { j = JSON.parse(text); } catch { j = Object.fromEntries(new URLSearchParams(text)); }
   if (!res.ok || !j.access_token) throw new Error(`sign-in failed: ${j.error_description ?? j.error ?? `HTTP ${res.status}`}`);
@@ -127,6 +154,18 @@ export const restSignIn = {
   }
 };
 
+// ── App ID and secret only (OAuth client credentials): no person signs in, the app gets its own token ──
+const ccCache = new Map(); // id → { token, until, key }
+export async function appToken(c) {
+  for (const k of ["token_url", "client_id", "client_secret"]) if (!c[k]) throw new Error(`${c.name ?? c.id}: fill in ${k.replace("_", " ")}`);
+  const key = `${c.token_url}|${c.client_id}|${c.client_secret}|${c.scope ?? ""}`;
+  const hit = ccCache.get(c.id);
+  if (hit && hit.key === key && hit.until - Date.now() > 60000) return hit.token;
+  const t = await tokenCall(c, { grant_type: "client_credentials", ...(c.scope ? { scope: c.scope } : {}) });
+  ccCache.set(c.id, { key, token: t.access_token, until: Date.now() + Number(t.expires_in ?? 3600) * 1000 });
+  return t.access_token;
+}
+
 /** Starts sign-in. Returns { url } to open, or { connected: true } when no sign-in page is needed. */
 export async function startSignIn(ctx, c) {
   if (c.type === "openapi") return { url: await restSignIn.start(ctx, c) };
@@ -136,7 +175,14 @@ export async function startSignIn(ctx, c) {
   if (!c.client_id) await save(ctx, c.id, { client: null, tokens: null, code_verifier: null });
   else await save(ctx, c.id, { tokens: null, code_verifier: null });
   const p = new McpSignIn(ctx, c);
-  const r = await auth(p, { serverUrl: c.url, ...(c.scope ? { scope: c.scope } : {}) });
+  let r;
+  try { r = await auth(p, { serverUrl: c.url, ...(c.scope ? { scope: c.scope } : {}) }); }
+  catch (e) {
+    if (/dynamic client registration|registration_endpoint/i.test(e?.message ?? "") && !c.client_id) {
+      throw Object.assign(new Error("This vendor wants an app ID before you can sign in. Open \"App ID from the vendor\" on the card, follow its steps, then press Save & sign in again."), { status: 422 });
+    }
+    throw e;
+  }
   return r === "REDIRECT" && p.authUrl ? { url: p.authUrl } : { connected: true };
 }
 

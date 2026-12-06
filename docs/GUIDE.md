@@ -65,7 +65,14 @@ For a TV at a stall or in a control room, use **Control panel → Copy TV link**
   - any MCP server (link or command; servers that only speak SSE work too)
   - any REST API with an OpenAPI file
   
-  **Connect with: Sign in or Token.** *Sign in* opens the vendor's own login page in a small window; you log in and allow access, and the window closes. For MCP servers that is all (the app registers itself where the vendor allows it; Slack, Google and Microsoft need an app you make there, with its client ID and secret). For REST APIs, fill in the vendor's sign-in page and token address and your app's client ID. Allow the return address shown on the card at the vendor. Access is renewed on its own; *Sign out* removes it. *Token or password* still works for everything else.
+  **Connect with: Sign in, App ID and secret, or Token.** Each card offers the simplest way first.
+  - *Sign in* opens the vendor's own login page in a small window; you log in, allow access, and the window closes. Access renews on its own; *Sign out* removes it.
+    - **No app ID needed** (the card says so): Zoho, Jira and Confluence, Samsara, Geotab, Grafana Cloud, Notion, monday.com, Freshservice, Home Assistant. Paste the server URL if the card doesn't fill it in, press *Save & sign in*, log in.
+    - **One-time app at the vendor** (the card lists the steps and the return address to copy): Slack, Google Workspace, Microsoft 365, Dynamics 365, Salesforce, HubSpot, Asana. After the admin does this once, anyone only presses *Sign in*.
+    - **ServiceNow** needs no app when this platform has a public `https://` address (`CHAT_PUBLIC_URL`); otherwise follow the card's steps.
+    - REST APIs: fill in the vendor's sign-in page, token address and your app's client ID.
+  - *App ID and secret*: for APIs where no person signs in (UPS, FedEx, Oracle ORDS, SAP BTP). The platform gets its own token from the vendor and renews it. UPS and FedEx come with the token address filled in; pick *Live* or *Sandbox*.
+  - *Token or password* still works for everything else.
   Each card shows the vendor's logo (bundled, so it works offline). Keys are stored encrypted. Changes in outside systems always need approval; read-only integrations only get the tools that look.
 - **Any VMS or camera AI, without knowing its API:** go to Settings → Integrations → **Any VMS or camera AI** and paste one sample event. Press **Find fields**, check the mapping and translate their words to ours (for example "Person in danger zone" = `person_in_zone`), then **Test** and **Save**. Then put the link it gives you in the VMS's HTTP/webhook action (Milestone rules, Genetec, Hikvision, Axis, Frigate and others can send one). Its alerts then start the matching workflow.
 - The enterprise module addresses (VMS, Home Assistant, ERP, People, Sumi, training) can also be set in Settings → Integrations instead of `.env`.

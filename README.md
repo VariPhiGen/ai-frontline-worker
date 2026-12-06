@@ -54,7 +54,7 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 **Integrations**
 - Ready-made catalog of 31 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, ThingsBoard, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
 - Nothing is connected by default: each module and integration is added when you need it.
-- **Sign in instead of pasting tokens**: press *Sign in* on a card and log in at the vendor (OAuth with PKCE). Most MCP servers register the app on their own; REST APIs use the vendor's sign-in page with an app you make there. Access is renewed on its own, and stored encrypted.
+- **Sign in instead of pasting tokens**: press *Sign in* on a card and log in at the vendor (OAuth with PKCE). Zoho, Jira, Samsara, Geotab, Grafana Cloud, Notion, monday.com, Freshservice and Home Assistant need no app ID at all; Slack, Google, Microsoft, Salesforce, HubSpot and Asana need a one-time app, and the card lists the steps. UPS and FedEx connect with just an app ID and secret, with no one signing in. Access renews on its own and is stored encrypted.
 
 **Show it**
 - **Live view**: a full-screen picture of the workers and systems, moving as things happen. Show all workers or one; put it on a TV with a read-only link.

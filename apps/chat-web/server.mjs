@@ -47,7 +47,7 @@ function readSession(req) {
 }
 const cookie = (v, maxAge) => `afw_s=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${SECURE_COOKIE ? "; Secure" : ""}`;
 
-const OPEN = new Set(["/healthz", "/login", "/live", "/api/live/state", "/api/live/stream", "/static/live.js", "/static/live.css", "/static/archivo-latin.woff2", "/static/archivo-latin-ext.woff2", "/static/login.css", "/brand/logo.svg", "/api/brand", "/api/auth/login", "/api/auth/state", "/api/auth/first-admin", "/static/app.css", "/static/login.js", "/static/theme.js"]);
+const OPEN = new Set(["/healthz", "/oauth/client.json", "/login", "/live", "/api/live/state", "/api/live/stream", "/static/live.js", "/static/live.css", "/static/archivo-latin.woff2", "/static/archivo-latin-ext.woff2", "/static/login.css", "/brand/logo.svg", "/api/brand", "/api/auth/login", "/api/auth/state", "/api/auth/first-admin", "/static/app.css", "/static/login.js", "/static/theme.js"]);
 app.addHook("onRequest", async (req, reply) => {
   const path = req.url.split("?")[0];
   if (OPEN.has(path)) return;
@@ -312,6 +312,18 @@ pass("POST", "/people/import", { adminOnly: true }); pass("POST", "/people/:id/c
 pass("GET", "/integrations", { adminOnly: true }); pass("POST", "/integrations/test", { adminOnly: true });
 pass("PUT", "/integrations/connectors/:id", { adminOnly: true }); pass("DELETE", "/integrations/connectors/:id", { adminOnly: true });
 pass("POST", "/integrations/connectors/:id/signin", { adminOnly: true }); pass("POST", "/integrations/connectors/:id/signout", { adminOnly: true });
+
+// Who this app is, for vendors that identify apps by a web address instead of a registered app ID
+// (OAuth "client ID metadata document", used by ServiceNow, monday.com and others). Only useful when
+// CHAT_PUBLIC_URL is an https:// address the vendor can reach.
+app.get("/oauth/client.json", async (_req, reply) => {
+  const base = String(process.env.CHAT_PUBLIC_URL || "http://localhost:3000").replace(/\/+$/, "");
+  return reply.header("cache-control", "public, max-age=3600").send({
+    client_id: `${base}/oauth/client.json`, client_name: "VariPhi AI Frontline Worker", client_uri: base,
+    redirect_uris: [`${base}/oauth/callback`], grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"], token_endpoint_auth_method: "none"
+  });
+});
 
 // Where a vendor sends the admin back after "Sign in with …". The engine swaps the code for tokens;
 // this small page tells the Integrations screen and closes itself.

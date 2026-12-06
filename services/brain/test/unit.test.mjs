@@ -321,3 +321,67 @@ test("local models: Test explains what to do in plain words", async () => {
   assert.equal(localHelp({ baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3:8b" }, null, ["qwen3:8b"]), "");
   assert.ok(PRESETS.find((p) => p.id === "ollama-host").small);
 });
+
+test("integrations: sign in without app IDs where vendors allow it, app tokens where they don't", async () => {
+  const { createServer } = await import("node:http");
+  const { env } = await import("../src/config.mjs");
+  const { McpSignIn, appToken, clientMetadataUrl, startSignIn } = await import("../src/oauth.mjs");
+  const { CATALOG, authHeaders } = await import("../src/catalog.mjs");
+  // Every card that says "no app ID" signs in; every card that needs one says how.
+  for (const t of CATALOG) {
+    if (t.app_id === "none") assert.equal(t.defaults.auth, "oauth", t.id);
+    if (t.app_id === "required" || (t.connect ?? []).includes("app")) assert.ok(t.app_steps?.length >= 2, t.id);
+  }
+  const store = {}; const ctx = { settings: { get: async () => store, save: async (k, v) => { store[k] = v; } } };
+  const old = env.chatPublicUrl;
+  try {
+    env.chatPublicUrl = "http://10.0.0.5:3000";
+    assert.equal(clientMetadataUrl(), undefined); // plain http: no metadata-document sign-in
+    // Home Assistant: this platform's own address is its app ID.
+    assert.deepEqual(await new McpSignIn(ctx, { id: "ha", template: "home-assistant-mcp" }).clientInformation(), { client_id: "http://10.0.0.5:3000/" });
+    env.chatPublicUrl = "https://afw.example.com";
+    assert.equal(new McpSignIn(ctx, { id: "sn" }).clientMetadataUrl, "https://afw.example.com/oauth/client.json");
+    assert.equal(new McpSignIn(ctx, { id: "sn", client_id: "abc" }).clientMetadataUrl, undefined);
+    // Google: ask for offline access so the sign-in lasts.
+    const g = new McpSignIn(ctx, { id: "g" }); g.redirectToAuthorization(new URL("https://accounts.google.com/o/oauth2/v2/auth?client_id=x"));
+    assert.match(g.authUrl, /access_type=offline/); assert.match(g.authUrl, /prompt=consent/);
+  } finally { env.chatPublicUrl = old; }
+
+  // App ID and secret: Basic header for UPS-style vendors, form fields for FedEx-style ones; cached until near expiry.
+  const seen = [];
+  const srv = createServer((req, res) => {
+    let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
+      seen.push({ auth: req.headers.authorization ?? null, body: Object.fromEntries(new URLSearchParams(b)) });
+      res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ access_token: `t${seen.length}`, expires_in: 3600 }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const tokenUrl = `http://127.0.0.1:${srv.address().port}/token`;
+  try {
+    assert.equal(await appToken({ id: "ups", template: "ups", token_url: tokenUrl, client_id: "id1", client_secret: "s1" }), "t1");
+    assert.equal(seen[0].auth, `Basic ${Buffer.from("id1:s1").toString("base64")}`);
+    assert.equal(seen[0].body.client_secret, undefined);
+    assert.equal(seen[0].body.grant_type, "client_credentials");
+    assert.equal(await appToken({ id: "ups", template: "ups", token_url: tokenUrl, client_id: "id1", client_secret: "s1" }), "t1"); // cached
+    assert.equal(await appToken({ id: "fedex", template: "fedex", token_url: tokenUrl, client_id: "id2", client_secret: "s2" }), "t2");
+    assert.equal(seen[1].auth, null); assert.equal(seen[1].body.client_id, "id2"); assert.equal(seen[1].body.client_secret, "s2");
+    await assert.rejects(appToken({ id: "x", token_url: tokenUrl, client_id: "a" }), /client secret/);
+  } finally { srv.close(); }
+
+  // A vendor with neither automatic registration nor an app ID: a plain next step, not an OAuth error.
+  const as = createServer((req, res) => {
+    const base = `http://127.0.0.1:${as.address().port}`;
+    res.setHeader("content-type", "application/json");
+    if (req.url.startsWith("/.well-known/oauth-protected-resource")) return res.end(JSON.stringify({ resource: `${base}/mcp`, authorization_servers: [base] }));
+    if (req.url.startsWith("/.well-known/oauth-authorization-server")) return res.end(JSON.stringify({ issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, response_types_supported: ["code"], code_challenge_methods_supported: ["S256"] }));
+    res.statusCode = 401; res.setHeader("www-authenticate", `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"`); res.end("{}");
+  });
+  await new Promise((r) => as.listen(0, "127.0.0.1", r));
+  try {
+    await assert.rejects(startSignIn(ctx, { id: "noapp", type: "mcp", url: `http://127.0.0.1:${as.address().port}/mcp` }), /wants an app ID/);
+  } finally { as.close(); }
+
+  // Freshdesk takes its API key as is.
+  assert.equal(authHeaders({ auth: "raw", token: "k123" }).authorization, "k123");
+  assert.equal(authHeaders({ auth: "bearer", token: "k123" }).authorization, "Bearer k123");
+});

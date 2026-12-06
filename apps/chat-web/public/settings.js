@@ -268,57 +268,103 @@
     var idIn = inp(c.id || (tpl.id || "x").replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase(), "short name"); if (cur) idIn.disabled = true;
     var nameIn = inp(c.name, "Name shown to people");
     var inputs = {};
+    var presetRows = [];
     var fields = (tpl.fields || []).map(function (f) {
-      var v = c[f.key]; if (f.key === "env" && v && typeof v === "object") v = Object.keys(v).map(function (k) { return k + "=" + v[k]; }).join("\n");
+      var v = f.header ? (c.headers || {})[f.header] : c[f.key]; if (f.key === "env" && v && typeof v === "object") v = Object.keys(v).map(function (k) { return k + "=" + v[k]; }).join("\n");
       var el = f.key === "env" ? h("textarea", { rows: "3", placeholder: f.placeholder }, v || "") : inp(Array.isArray(v) ? v.join(" ") : v, f.placeholder, f.secret ? "password" : "text");
-      inputs[f.key] = el; return field(f.label, el);
+      inputs[f.key] = el;
+      // Ready-made choices (region, product, live/test) fill the address, and the scopes or token URL that go with it.
+      var chips = f.presets ? h("div", { class: "chips presets" }, f.presets.map(function (p) {
+        var b = h("button", { type: "button", class: el.value === p.value ? "on" : "" }, p.label);
+        b.onclick = function () {
+          el.value = p.value;
+          if (p.scope) oauthIn.scope.value = p.scope;
+          if (p.token_url) appIn.token_url.value = p.token_url;
+          Array.prototype.forEach.call(b.parentNode.children, function (x) { x.className = x === b ? "on" : ""; });
+        };
+        return b;
+      })) : null;
+      if (chips) presetRows.push(chips);
+      return h("div", { class: "stack" }, field(f.label, el), chips);
     });
     var specIn = tpl.type === "openapi" ? h("textarea", { rows: "4", placeholder: "…or paste the OpenAPI file (JSON) here" }) : null;
     var ro = h("input", { type: "checkbox", checked: c.read_only ? "checked" : null }), en = h("input", { type: "checkbox", checked: c.enabled !== false ? "checked" : null });
     var res = h("div", { class: "cs" });
 
-    // How to connect: sign in at the vendor (OAuth), or paste a token / password.
+    // Ways to connect, simplest first:
+    //   Sign in       – log in on the vendor's own page (OAuth). Many vendors need no app ID at all.
+    //   App ID/secret – the app gets its own token from the vendor and renews it (no person signs in).
+    //   Token         – paste a token, key or password.
     var canSignIn = tpl.type === "mcp" || tpl.type === "openapi";
-    var mode = c.auth === "oauth" ? "oauth" : "token";
+    var modes = tpl.connect || (canSignIn ? ["oauth", "token"] : []);
+    var mode = c.auth === "oauth" ? "oauth" : c.auth === "client_credentials" ? "app" : (cur ? "token" : modes[0] || "token");
+    if (modes.indexOf(mode) < 0) mode = modes[0] || "token";
+    // Does sign-in need an app made at the vendor? "https": only when this platform has no public https address.
+    var needsApp = tpl.type === "openapi" || tpl.app_id === "required" || (tpl.app_id === "https" && !I.public_https);
     var oauthIn = {
-      client_id: inp(c.client_id, tpl.type === "openapi" ? "Client ID of the app you made at the vendor" : "Only if the vendor gave you one"),
-      client_secret: inp(c.client_secret, "Only if the vendor gave you one", "password"),
+      client_id: inp(c.client_id, needsApp ? "Client ID of the app you made at the vendor" : "Only if the vendor gave you one"),
+      client_secret: inp(c.client_secret, needsApp ? "Client secret of that app" : "Only if the vendor gave you one", "password"),
       scope: inp(c.scope, "Optional, e.g. read write"),
       authorize_url: inp(c.authorize_url, "e.g. https://accounts.zoho.in/oauth/v2/auth"),
       token_url: inp(c.token_url, "e.g. https://accounts.zoho.in/oauth/v2/token")
     };
-    var copyBtn = h("button", { type: "button", class: "copy", onclick: function () { navigator.clipboard && navigator.clipboard.writeText(I.redirect_url); toast("Copied"); } }, "Copy");
+    var appIn = {
+      token_url: inp(c.token_url, "Token URL from the vendor's docs"),
+      client_id: inp(c.client_id, "Client ID / API key"),
+      client_secret: inp(c.client_secret, "Client secret", "password"),
+      scope: inp(c.scope, "Optional")
+    };
+    function copyBtn() { return h("button", { type: "button", class: "copy", onclick: function () { navigator.clipboard && navigator.clipboard.writeText(I.redirect_url); toast("Copied"); } }, "Copy"); }
+    function returnRow() { return h("div", { class: "rowi" }, h("small", null, "Return address to allow at the vendor: "), h("code", null, I.redirect_url || ""), copyBtn()); }
+    function steps(list) { return list && list.length ? h("ol", { class: "steps" }, list.map(function (t) { return h("li", null, t); })) : null; }
+    var appFields = h("div", { class: "fgrid" }, field("App client ID", oauthIn.client_id), field("App client secret", oauthIn.client_secret), field("Scopes", oauthIn.scope));
     var oauthBox = h("div", { class: "stack" },
-      h("small", { class: "muted" }, tpl.type === "mcp"
-        ? "Paste the server's URL, press Save & sign in, and log in on the vendor's own page. Workers get the same rights as the account you sign in with."
-        : "Make an app at the vendor (their developer or API console), allow the return address below, and fill in its details."),
-      // REST APIs always need the app's details; for MCP servers they are rarely needed, so they sit under Advanced.
-      tpl.type === "openapi" ? h("div", { class: "stack" },
-        h("div", { class: "fgrid" }, field("Sign-in page (authorize URL)", oauthIn.authorize_url), field("Token URL", oauthIn.token_url),
-          field("App client ID", oauthIn.client_id), field("App client secret", oauthIn.client_secret), field("Scopes", oauthIn.scope)),
-        h("div", { class: "rowi" }, h("small", null, "Return address to allow at the vendor: "), h("code", null, I.redirect_url || ""), copyBtn))
-      : h("details", { open: (c.client_id || /slack|google|teams/.test(tpl.id || "")) ? "open" : null },
-          h("summary", null, "Advanced: app ID from the vendor (only if they ask for one)"),
-          h("div", { class: "fgrid" }, field("App client ID", oauthIn.client_id), field("App client secret", oauthIn.client_secret), field("Scopes", oauthIn.scope)),
-          h("div", { class: "rowi" }, h("small", null, "Return address to allow at the vendor: "), h("code", null, I.redirect_url || ""), copyBtn)),
+      tpl.type === "openapi"
+        ? h("div", { class: "stack" },
+            h("small", { class: "muted" }, "Make an app at the vendor (their developer or API console), allow the return address below, and fill in its details."),
+            h("div", { class: "fgrid" }, field("Sign-in page (authorize URL)", oauthIn.authorize_url), field("Token URL", oauthIn.token_url),
+              field("App client ID", oauthIn.client_id), field("App client secret", oauthIn.client_secret), field("Scopes", oauthIn.scope)),
+            returnRow())
+        : needsApp
+          // The vendor wants an app made once: say exactly how, and show its fields.
+          ? h("div", { class: "stack appneed" },
+              h("small", null, h("b", null, "One-time setup at " + (tpl.vendor || "the vendor") + ". "), "After this, anyone only presses Sign in."),
+              steps(tpl.app_steps), returnRow(), appFields)
+          : h("div", { class: "stack" },
+              h("small", { class: "okt" }, "✓ No app ID needed. " + ((tpl.defaults || {}).url ? "Press" : "Paste the server's URL, press") + " Save & sign in, and log in on " + (tpl.vendor && tpl.vendor !== "Any" ? tpl.vendor + "'s" : "the vendor's") + " own page."),
+              h("small", { class: "muted" }, "Workers get the same rights as the account you sign in with."),
+              h("details", { open: c.client_id ? "open" : null },
+                h("summary", null, "App ID from the vendor (only if they ask for one)"), appFields, returnRow())),
       cur && cur.signin ? h("small", { class: cur.signin.signed_in ? "okt" : "muted" }, cur.signin.signed_in
         ? "✓ Signed in" + (cur.signin.at ? " on " + new Date(cur.signin.at).toLocaleString() : "") + (cur.signin.can_renew ? " · renews on its own" : "")
         : "Not signed in yet") : null);
-    var tokenRows = ["token", "header_name"].map(function (k) { return inputs[k] ? inputs[k].parentNode : null; }).filter(Boolean);
-    var tabT = h("button", { type: "button" }, "Token or password"), tabO = h("button", { type: "button" }, "Sign in");
+    var appBox = h("div", { class: "stack" },
+      h("small", { class: "muted" }, "No one signs in: the platform gets its own token with the app's ID and secret, and renews it on its own."),
+      steps(tpl.app_steps),
+      h("div", { class: "fgrid" }, field("Token URL", appIn.token_url), field("Client ID", appIn.client_id), field("Client secret", appIn.client_secret), field("Scopes", appIn.scope)));
+    var tokenRows = ["token", "header_name"].map(function (k) { return inputs[k] ? inputs[k].parentNode.parentNode : null; }).filter(Boolean);
+    var LABEL = { oauth: "Sign in", app: "App ID and secret", token: "Token or password" };
+    var tabs = {}; modes.forEach(function (m) { tabs[m] = h("button", { type: "button", onclick: function () { setMode(m); } }, LABEL[m]); });
     var signBtn = h("button", { class: "btn primary", type: "button" }, "Save & sign in");
     function setMode(m) {
       mode = m;
-      tabT.className = m === "token" ? "on" : ""; tabO.className = m === "oauth" ? "on" : "";
-      oauthBox.hidden = m !== "oauth"; signBtn.hidden = m !== "oauth";
-      tokenRows.forEach(function (r) { r.hidden = m === "oauth"; });
+      Object.keys(tabs).forEach(function (k) { tabs[k].className = k === m ? "on" : ""; });
+      oauthBox.hidden = m !== "oauth"; appBox.hidden = m !== "app"; signBtn.hidden = m !== "oauth";
+      tokenRows.forEach(function (r) { r.hidden = m !== "token"; });
     }
-    tabT.onclick = function () { setMode("token"); }; tabO.onclick = function () { setMode("oauth"); };
 
     function collect() {
-      var o = { id: idIn.value.trim(), name: nameIn.value.trim() || tpl.name, type: tpl.type, template: tpl.id, auth: canSignIn && mode === "oauth" ? "oauth" : (c.auth === "oauth" ? (tpl.defaults || {}).auth_token || "bearer" : c.auth), read_only: ro.checked, enabled: en.checked };
-      Object.keys(inputs).forEach(function (k) { o[k] = inputs[k].value; });
-      if (canSignIn && mode === "oauth") Object.keys(oauthIn).forEach(function (k) { if (oauthIn[k].value.trim()) o[k] = oauthIn[k].value.trim(); });
+      var tokenAuth = c.auth === "oauth" || c.auth === "client_credentials" ? (tpl.defaults || {}).auth_token || "bearer" : c.auth;
+      var o = { id: idIn.value.trim(), name: nameIn.value.trim() || tpl.name, type: tpl.type, template: tpl.id,
+        auth: mode === "oauth" ? "oauth" : mode === "app" ? "client_credentials" : tokenAuth, read_only: ro.checked, enabled: en.checked };
+      var headers = Object.assign({}, c.headers || {});
+      (tpl.fields || []).forEach(function (f) {
+        var v = inputs[f.key].value;
+        if (f.header) { if (v.trim()) headers[f.header] = v.trim(); else delete headers[f.header]; } else o[f.key] = v;
+      });
+      if (Object.keys(headers).length) o.headers = headers;
+      if (mode === "oauth") Object.keys(oauthIn).forEach(function (k) { if (oauthIn[k].value.trim()) o[k] = oauthIn[k].value.trim(); });
+      if (mode === "app") { Object.keys(appIn).forEach(function (k) { if (appIn[k].value.trim()) o[k] = appIn[k].value.trim(); }); if (c.token_auth) o.token_auth = c.token_auth; }
       if (specIn && specIn.value.trim()) o.spec = specIn.value.trim(); else if (cur && cur.spec) o.spec = cur.spec;
       return o;
     }
@@ -342,8 +388,8 @@
 
     var ov = overlay((cur ? "Edit " : "Add ") + tpl.name, tpl.notes, h("div", { class: "stack" },
       h("div", { class: "fgrid" }, field("Short name", idIn, "Used in tool names, e.g. sap"), field("Name", nameIn)),
-      canSignIn ? h("div", { class: "chips" }, h("span", { class: "muted" }, "Connect with: "), tabO, tabT) : null,
-      h("div", { class: "fgrid" }, fields), canSignIn ? oauthBox : null, specIn ? field("OpenAPI file", specIn) : null,
+      modes.length > 1 ? h("div", { class: "chips" }, h("span", { class: "muted" }, "Connect with: "), modes.map(function (m) { return tabs[m]; })) : null,
+      h("div", { class: "fgrid" }, fields), canSignIn ? oauthBox : null, canSignIn ? appBox : null, specIn ? field("OpenAPI file", specIn) : null,
       h("div", { class: "checks" }, h("label", { class: "check" }, ro, h("span", null, "Read-only (workers can look, not change)")), h("label", { class: "check" }, en, h("span", null, "On"))),
       tpl.docs ? h("small", null, "Docs: ", h("a", { href: tpl.docs, target: "_blank", rel: "noopener" }, tpl.docs)) : null,
       res,
@@ -360,7 +406,7 @@
           saveIt().then(function () { toast("Saved · workers can use it now"); ov.remove(); render(); }).catch(function (e) { if (e.message !== "no id") toast(e.message, true); });
         } }, "Save"),
         h("button", { class: "btn", type: "button", onclick: function () { ov.remove(); } }, "Cancel"))));
-    if (canSignIn) setMode(mode);
+    setMode(mode);
   }
 
   var MAP_KEYS = [["alert", "Alert type", "e.g. event.type"], ["zone", "Zone", "e.g. source.zone"], ["camera", "Camera", "e.g. camera.id"], ["confidence", "Confidence (0–1 or %)", "e.g. score"], ["text", "Description", "e.g. message"], ["snapshot_id", "Snapshot", "e.g. image_id"]];

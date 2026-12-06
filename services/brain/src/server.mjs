@@ -3,7 +3,7 @@
 import { Skills, CustomSteps, Usage } from "./extras.mjs";
 import { runCode, fileResponse, health as sandboxHealth, sessionOf } from "./sandbox.mjs";
 import { isLocalUrl } from "./settings.mjs";
-import { startSignIn, finishSignIn, takeState, signOut, status as signInStatus, redirectUrl as oauthRedirect } from "./oauth.mjs";
+import { startSignIn, finishSignIn, takeState, signOut, status as signInStatus, redirectUrl as oauthRedirect, clientMetadataUrl } from "./oauth.mjs";
 import { WorkflowKit } from "./workflow-kit.mjs";
 import Fastify from "fastify";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -297,6 +297,7 @@ export async function buildApp(opts = {}) {
       connectors: await Promise.all((await ctx.tools.connectors.configured()).map(async (c) => ({ ...c, token: masked(c.token), client_secret: masked(c.client_secret), spec: undefined, status: status[c.id] ?? null,
         signin: c.auth === "oauth" ? await signInStatus(ctx, c.id) : null }))),
       redirect_url: oauthRedirect(),
+      public_https: !!clientMetadataUrl(),
       modules: (site.modules ?? []).map((m) => {
         const o = s.modules?.[m.id] ?? {};
         return { id: m.id, name: m.name, role: m.role, connection: m.connection, url: o.url || process.env[m.base_url_env] || "", from: o.url ? "app" : process.env[m.base_url_env] ? ".env" : "none", token: masked(o.token || process.env[`${m.id.toUpperCase()}_TOKEN`]), health_path: m.health_path };
@@ -310,6 +311,7 @@ export async function buildApp(opts = {}) {
     const c = { ...(req.body ?? {}) };
     const stored = ((await ctx.settings.get()).connectors ?? []).find((x) => x.id === c.id);
     c.token = keepSecret(c.token, stored?.token);
+    c.client_secret = keepSecret(c.client_secret, stored?.client_secret);
     c.id ||= "test";
     const conn = new (ctx.tools.connectors.constructor)(ctx);
     const t0 = Date.now();
