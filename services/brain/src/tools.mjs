@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { env, loadConnectors, fillEnv } from "./config.mjs";
 import { el, mod, moduleBase, fetchBytes, httpCall, moduleHeaders } from "./clients.mjs";
+import { authHeaders, parseArgs, parseEnv } from "./catalog.mjs";
 
 const S = (properties = {}, required = []) => ({ type: "object", properties, required });
 const str = (description) => ({ type: "string", description });
@@ -119,7 +120,10 @@ function builtins(ctx) {
       name: "workflow_list", group: "workflows", title: "Workflows",
       description: "All workflows (alert type → steps).",
       input_schema: S(),
-      run: async () => (await el("/api/workflows")).map((w) => ({ workflow_id: w.workflow_id, name: w.name, version: w.version, trigger: w.trigger }))
+      run: async () => Promise.all((await el("/api/workflows")).map(async (w) => {
+        const full = await el(`/api/workflows/${encodeURIComponent(w.workflow_id)}`).catch(() => ({}));
+        return { workflow_id: w.workflow_id, name: w.name, version: w.version, trigger: full.trigger ?? null, steps: (full.steps ?? []).map((s) => s.name ?? s.id) };
+      }))
     },
     {
       name: "workflow_get", group: "workflows", title: "Workflow",
@@ -258,6 +262,7 @@ export function toolsFromOpenApi(spec, { group, prefix, title, baseUrl, headers 
       for (const r of body?.required ?? []) if (!required.includes(r)) required.push(r);
       tools.push({
         name, group, title: `${title}: ${op.summary ?? opId}`, external,
+        short: String(op.summary ?? opId).split(/,| e\.g\.| \(/)[0].trim().slice(0, 48),
         description: `${title} — ${op.summary ?? ""}${op.description ? ". " + op.description : ""} (${method.toUpperCase()} ${path})`.slice(0, 1000),
         input_schema: S(props, required),
         write: method !== "get",
@@ -294,69 +299,102 @@ function moduleTools(ctx) {
   return out;
 }
 
-// ── Outside connectors: OpenAPI services and MCP servers ──
+// ── Outside connectors: OpenAPI services and MCP servers (from Settings → Integrations and config/connectors.json) ──
 export class Connectors {
-  constructor() { this.list = []; this.tools = []; }
+  constructor(ctx) { this.ctx = ctx; this.list = []; this.tools = []; this.clients = new Map(); }
+
+  async configured() {
+    const fromFile = loadConnectors().map(fillEnv).map((c) => ({ ...c, origin: "file" }));
+    const fromSettings = this.ctx?.settings ? ((await this.ctx.settings.get()).connectors ?? []).map((c) => ({ ...c, origin: "app" })) : [];
+    const ids = new Set(fromSettings.map((c) => c.id));
+    return [...fromFile.filter((c) => !ids.has(c.id)), ...fromSettings].filter((c) => c.enabled !== false && c.type !== "inbox");
+  }
+
   async load() {
-    this.list = loadConnectors().map(fillEnv);
+    for (const cl of this.clients.values()) await cl.close().catch(() => {});
+    this.clients.clear();
+    this.list = await this.configured();
     this.tools = [];
     for (const c of this.list) {
-      c.status = { ok: false, tools: 0 };
       try {
-        if (c.type === "openapi") {
-          const spec = c.spec_url ? await httpCall(c.spec_url, "GET", undefined, c.headers ?? {}) : JSON.parse(readFileSync(c.spec_file, "utf8"));
-          const base = (c.base_url ?? spec.servers?.[0]?.url ?? "").replace(/\/$/, "");
-          const t = toolsFromOpenApi(spec, { group: `connector:${c.id}`, prefix: c.id, title: c.name ?? c.id, baseUrl: base, headers: c.headers ?? {}, external: true });
-          for (const x of t) if (c.read_only) x.write = false;
-          this.tools.push(...t);
-          c.status = { ok: true, tools: t.length };
-        } else if (c.type === "mcp") {
-          const t = await mcpTools(c);
-          this.tools.push(...t);
-          c.status = { ok: true, tools: t.length };
-        }
+        const t = await this.toolsFor(c);
+        this.tools.push(...t);
+        c.status = { ok: true, tools: t.length };
       } catch (err) {
         c.status = { ok: false, tools: 0, error: err.message };
       }
     }
     return this.summary();
   }
-  summary() { return this.list.map((c) => ({ id: c.id, name: c.name ?? c.id, type: c.type, url: c.url ?? c.base_url ?? c.spec_url ?? null, ...c.status })); }
-}
 
-async function mcpClient(c) {
-  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
-  const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
-  const client = new Client({ name: "afw-worker-engine", version: "0.3.0" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } }));
-  return client;
-}
+  /** Connects to one connector and lists its tools (also used by the Test button). */
+  async toolsFor(c) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,30}$/i.test(c.id ?? "")) throw new Error("id: letters, digits, - and _ only");
+    if (c.type === "openapi") {
+      const headers = authHeaders(c);
+      const spec = c.spec ? (typeof c.spec === "string" ? JSON.parse(c.spec) : c.spec)
+        : c.spec_url ? await httpCall(c.spec_url, "GET", undefined, headers)
+        : c.spec_file ? JSON.parse(readFileSync(c.spec_file, "utf8")) : null;
+      if (!spec?.paths) throw new Error("no OpenAPI file (give its URL or upload it)");
+      const base = (c.base_url || spec.servers?.[0]?.url || "").replace(/\/$/, "");
+      if (!/^https?:\/\//.test(base)) throw new Error("API address is missing");
+      const t = toolsFromOpenApi(spec, { group: `connector:${c.id}`, prefix: c.id, title: c.name ?? c.id, baseUrl: base, headers, external: true });
+      // Read-only: keep only GET operations.
+      return c.read_only ? t.filter((x) => !x.write) : t;
+    }
+    if (c.type === "mcp" || c.type === "mcp_stdio") return this.mcpTools(c);
+    throw new Error(`unknown connector type ${c.type}`);
+  }
 
-async function mcpTools(c) {
-  const client = await mcpClient(c);
-  const listed = await client.listTools();
-  await client.close().catch(() => {});
-  return listed.tools.map((t) => ({
-    name: `${c.id}__${t.name}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64),
-    group: `connector:${c.id}`, title: `${c.name ?? c.id}: ${t.title ?? t.name}`, external: true,
-    description: `${c.name ?? c.id} — ${t.description ?? t.name}`.slice(0, 1000),
-    input_schema: t.inputSchema ?? S(),
-    write: c.read_only ? false : t.annotations?.readOnlyHint !== true,
-    run: async (input) => {
-      const cl = await mcpClient(c);
-      try {
-        const r = await cl.callTool({ name: t.name, arguments: input ?? {} });
+  async client(c) {
+    const hit = this.clients.get(c.id);
+    if (hit) return hit;
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const client = new Client({ name: "afw-worker-engine", version: "0.4.0" });
+    if (c.type === "mcp_stdio") {
+      const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+      if (!c.command) throw new Error("command is missing");
+      await client.connect(new StdioClientTransport({ command: c.command, args: parseArgs(c.args), env: { ...process.env, ...parseEnv(c.env) }, stderr: "ignore" }));
+    } else {
+      const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+      if (!/^https?:\/\//.test(c.url ?? "")) throw new Error("MCP server URL is missing");
+      await client.connect(new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: authHeaders(c) } }));
+    }
+    this.clients.set(c.id, client);
+    return client;
+  }
+
+  async mcpTools(c) {
+    const listed = await withTimeout(this.client(c).then((cl) => cl.listTools()), 20000, "the MCP server did not answer in 20 s");
+    return listed.tools.map((t) => ({
+      name: `${c.id}__${t.name}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64),
+      group: `connector:${c.id}`, title: `${c.name ?? c.id}: ${t.title ?? t.name}`, short: String(t.title ?? t.name).replace(/_/g, " "), external: true,
+      description: `${c.name ?? c.id} — ${t.description ?? t.name}`.slice(0, 1000),
+      input_schema: t.inputSchema ?? S(),
+      write: c.read_only ? false : t.annotations?.readOnlyHint !== true,
+      // Read-only: drop tools marked as changing things, or named like it when unmarked.
+      hidden: c.read_only && (t.annotations?.readOnlyHint === false || (t.annotations?.readOnlyHint !== true && /(^|_|-)(write|set|update|delete|remove|create|put|post|call|execute|run|insert|drop)/i.test(t.name))),
+      run: async (input) => {
+        let r;
+        try { r = await (await this.client(c)).callTool({ name: t.name, arguments: input ?? {} }); }
+        catch (err) { this.clients.delete(c.id); r = await (await this.client(c)).callTool({ name: t.name, arguments: input ?? {} }); }
         const text = (r.content ?? []).filter((x) => x.type === "text").map((x) => x.text).join("\n");
         if (r.isError) throw new Error(text || "tool failed");
         return r.structuredContent ?? text;
-      } finally { await cl.close().catch(() => {}); }
-    }
-  }));
+      }
+    })).filter((t) => !t.hidden);
+  }
+
+  summary() { return this.list.map((c) => ({ id: c.id, name: c.name ?? c.id, type: c.type, origin: c.origin, template: c.template ?? null, url: c.url ?? c.base_url ?? c.spec_url ?? c.command ?? null, read_only: !!c.read_only, ...c.status })); }
+}
+
+function withTimeout(p, ms, msg) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
 }
 
 // ── Registry ──────────────────────────────────────────────
 export class Tools {
-  constructor(ctx) { this.ctx = ctx; this.connectors = new Connectors(); this.all = []; }
+  constructor(ctx) { this.ctx = ctx; this.connectors = new Connectors(ctx); this.all = []; }
   async load() {
     await this.connectors.load();
     this.all = [...builtins(this.ctx), ...moduleTools(this.ctx), ...this.connectors.tools];

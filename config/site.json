@@ -1,6 +1,16 @@
 {
   "product_name": "AI Frontline Worker",
   "company": "VariPhi",
+  "brand": {
+    "name": "VariPhi",
+    "tagline": "AI Frontline Worker",
+    "logo": "brand/variphi-mark.svg",
+    "colors": {
+      "magenta": "#BE0FCD",
+      "indigo": "#4047EF",
+      "night": "#0E1729"
+    }
+  },
   "site": {
     "id": "site_demo_01",
     "name": "Demo plant",

@@ -6,6 +6,8 @@ import { activity } from "./db.mjs";
 import { anyMatch } from "./guard.mjs";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Default system each step type talks to (the step's own "module" wins). */
+const STEP_SYSTEM = { ai_check: "vms", act: "home_assistant", talk: "sumi", assign: "people", record: "erp", wait_human: "people", decide: "erp", follow_up: "sumi", learn: "training", close: "eventlog" };
 
 export class Runner {
   constructor(ctx) { this.ctx = ctx; this.acks = new Map(); this.active = new Map(); }
@@ -19,6 +21,7 @@ export class Runner {
     }
     const trigger = payload.trigger ?? { module: payload.module ?? "vms", alert: payload.alert, zone: payload.zone, camera: payload.camera, confidence: payload.confidence, snapshot_id: payload.snapshot_id };
     if (payload.text) trigger.text = payload.text;
+    this.ctx.live?.push({ kind: "alert", from: payload.source ? `in:${payload.source}` : (trigger.module === "chat" ? "people" : trigger.module ?? "vms"), worker: "brain", text: payload.text ?? payload.alert ?? payload.rule ?? "Alert", zone: trigger.zone ?? payload.asset ?? null });
     const s = await this.ctx.settings.get();
     if (!s.runner.auto_run) {
       await activity(db, "brain", "alert", `Alert held (auto-run is off): ${payload.text ?? payload.alert ?? payload.rule}`, payload);
@@ -40,6 +43,7 @@ export class Runner {
   async start({ workflow_id, trigger }) {
     const start = await el("/api/runs", "POST", { workflow_id, trigger, actor: `module:${trigger.module ?? "vms"}` });
     await activity(this.ctx.db, "brain", "job", `${start.event_id} started · ${start.name}`, { event_id: start.event_id });
+    this.ctx.live?.push({ kind: "job", worker: "brain", event_id: start.event_id, status: "started", text: start.name });
     const job = this.run(start, trigger).catch((e) => activity(this.ctx.db, "brain", "error", `${start.event_id}: ${e.message}`)).finally(() => this.active.delete(start.event_id));
     this.active.set(start.event_id, job);
     return { event_id: start.event_id, workflow_id: start.workflow_id, version: start.version, name: start.name };
@@ -56,19 +60,30 @@ export class Runner {
       const s = queue.shift();
       await wait(this.ctx.limits.stepPauseMs);
       let r;
+      const live = this.ctx.live;
+      const sys = STEP_SYSTEM[s.type] ? (s.module ?? STEP_SYSTEM[s.type]) : null;
+      const who = s.type === "follow_up" ? "followup" : "brain";
+      live?.setWorker(who, "acting", s.name ?? s.id);
+      if (sys) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "running", device: s.device ?? null });
       try {
         const out = await this.step(s, id, memo, report);
         r = await report({ step_id: s.id, status: "done", ...out });
+        if (sys) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "done", result: out.result ?? out.outcome ?? null });
       } catch (err) {
+        if (err.status === 403) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "refused", reason: "A person must do this" });
         if (err.status === 403 || err.status === 409) continue; // blocked by the event log, or already reported
+        live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "failed", reason: err.message.slice(0, 120) });
         r = await report({ step_id: s.id, status: "failed", outcome: "failed", result: err.message.slice(0, 200), actor: "ai:brain" }).catch(() => null);
         await activity(this.ctx.db, "brain", "error", `${id} · ${s.name ?? s.id} failed: ${err.message}`, { event_id: id, step: s.id });
       }
+      live?.setWorker(who, "done");
       if (!r) continue;
+      for (const b of r.blocked ?? []) live?.push({ kind: "step", worker: "brain", system: "home_assistant", event_id: id, step: b.step_id, title: b.step_id, status: "refused", reason: b.reason });
       for (const n of r.next ?? []) if (!queue.some((q) => q.id === n.id)) queue.push(n);
       if (r.closed) break;
     }
     await activity(this.ctx.db, "brain", "job", `${id} finished`, { event_id: id });
+    this.ctx.live?.push({ kind: "job", worker: "brain", event_id: id, status: "closed" });
     const s = await this.ctx.settings.get();
     if (s.runner.after_action_review) this.review(id).catch(() => {});
   }
@@ -219,10 +234,12 @@ export class Runner {
           await this.ctx.channels.send({ channel: "whatsapp", to: p.name, text: `${f.person} has not answered after ${f.tries} tries about: ${f.reason}`, language: p.language, event_id: f.event_id }).catch(() => {});
           await el(`/api/followups/${f.followup_id}/log`, "POST", { channel: "note", outcome: "escalated", summary: `Told ${p.name}` });
           await el(`/api/followups/${f.followup_id}`, "PATCH", { status: "escalated" });
+          this.ctx.live?.push({ kind: "tool", worker: "followup", system: "sumi", title: `Escalated to ${p.name}`, status: "done", write: true });
           await activity(this.ctx.db, "followup", "followup", `${f.followup_id} escalated to ${p.name}`, { followup_id: f.followup_id });
           continue;
         }
         const text = `Follow-up ${f.followup_id}${f.event_id ? ` on ${f.event_id}` : ""}: ${f.reason}`;
+        this.ctx.live?.push({ kind: "tool", worker: "followup", system: f.channel_now === "whatsapp" && (await this.ctx.settings.get()).channels?.whatsapp?.token ? "whatsapp" : "sumi", title: `${f.channel_now === "call" ? "Call" : f.channel_now === "email" ? "Email" : "WhatsApp"} to ${f.person} (try ${f.tries + 1}/${f.max_tries})`, status: "done", write: true });
         const sent = await this.ctx.channels.send({ channel: f.channel_now, to: f.person, text, language: f.language, event_id: f.event_id, followup_id: f.followup_id });
         await el(`/api/followups/${f.followup_id}/log`, "POST", { channel: f.channel_now, outcome: "sent", language: f.language, message: text, summary: `Sent via ${sent.via}` });
         await activity(this.ctx.db, "followup", "followup", `${f.followup_id}: ${f.channel_now} to ${f.person} (try ${f.tries + 1}/${f.max_tries})`, { followup_id: f.followup_id });
@@ -235,6 +252,7 @@ export class Runner {
 
   /** A Sumi call/WhatsApp result came back. With a model, the Follow-up Agent reads it and decides. */
   async followupResult(b) {
+    this.ctx.live?.push({ kind: "message", worker: "followup", from: "sumi", channel: b.channel, text: `${b.channel} ${b.outcome}${b.summary ? ": " + b.summary : ""}`.slice(0, 160) });
     await activity(this.ctx.db, "followup", "followup", `${b.followup_id ?? b.conversation_id}: ${b.channel} ${b.outcome}${b.summary ? ` — ${b.summary}` : ""}`, b);
     if (!b.followup_id) return;
     const w = await this.ctx.agent.worker("followup").catch(() => null);

@@ -26,11 +26,15 @@ The idea is AI teammates for plants, built like Grok Bot. Each worker is a persi
 | 14 | **Sign-in**: admin and operator roles | Built |
 | 15 | **AWS deploy**: one script, HTTPS, nightly backups | Built; needs a server and a domain |
 | 16 | **Fully on-prem**: air-gapped check covering everything | Passed 33/33 |
+| 17 | **VariPhi branding**: logo with the AI Frontline Worker tagline on the app, sign-in page, dashboards and Live view | Built |
+| 18 | **Live view for clients**: workers and systems on one screen, moving with real events; TV link without sign-in | Built and tested |
+| 19 | **Integrations catalog**: Home Assistant MCP, SAP (OData / MCP gateway), Oracle (ORDS / SQLcl), Dynamics 365 ERP, OPC UA, any MCP or OpenAPI; Test button | Built; tested with stand-in MCP and OpenAPI servers |
+| 20 | **Any VMS via alert inbox**: paste a sample event, map fields, get a link; alerts start workflows | Built and tested (Milestone-style sample) |
 
 ## Next (after the stall)
 
 1. **Voice:** turn a WhatsApp voice note into text, and spoken replies on the PA. This needs a speech service (cloud, or local Whisper).
-2. **PLC/SCADA tags:** read-only, through a small edge gateway that serves MCP. A connector example is in place; the gateway still has to be built.
+2. **PLC/SCADA tags:** connect an OPC UA MCP server from the Integrations catalog (read-only) at a pilot site and tune which tags the workers see.
 3. **Trend warnings:** predict that a limit will be crossed before it is (today: threshold, rate and state rules).
 4. **Shift handover pack:** a PDF in the morning briefing.
 5. **Multi-plant:** one server, several sites, each with its own workers and keys.
@@ -38,6 +42,7 @@ The idea is AI teammates for plants, built like Grok Bot. Each worker is a persi
 ## Build week checklist (6–11 Dec)
 
 - [ ] Add the Claude key in Settings, then test each worker by chat
+- [ ] Put the Live view on the stall TV (Control panel → Copy TV link)
 - [ ] Rehearse the stall script: conveyor alert → siren → WhatsApp → nobody acknowledges → follow-up call → escalation → after-action review
 - [ ] Decide AWS or laptop for the stall; if AWS, launch m7g.large in Mumbai and point a domain at it
 - [ ] Optional: connect a demo WhatsApp number (Meta test number) so visitors can message a worker

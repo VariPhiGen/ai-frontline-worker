@@ -50,7 +50,7 @@ function escapeHtml(s: string) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&am
 
 export async function pageData(svc: Service, page: PageName, opts: { event_id?: string; mode?: "live" | "replay" } = {}) {
   const site = svc.site;
-  const base = { page, product: site.product_name, site: site.site, theme: site.theme, saved_at: new Date().toISOString() };
+  const base = { page, product: site.product_name, brand: site.brand ? { name: site.brand.name, tagline: site.brand.tagline, logo_svg: site.brand.logo_svg } : null, site: site.site, theme: site.theme, saved_at: new Date().toISOString() };
   switch (page) {
     case "control_room": {
       const today = await svc.statsToday();

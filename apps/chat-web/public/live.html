@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live · AI Frontline Worker</title>
+<link rel="icon" href="/brand/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/live.css">
+</head>
+<body>
+<div class="stage">
+  <header class="bar">
+    <img class="logo" src="/brand/logo.svg" alt="">
+    <div class="brand"><b id="bname">VariPhi</b><small id="btag">AI Frontline Worker</small></div>
+    <span class="sep"></span>
+    <span class="site" id="site">Plant</span>
+    <span class="live-pill"><i></i>LIVE</span>
+    <div class="kpis" id="kpis"></div>
+    <span class="clock" id="clock"></span>
+  </header>
+  <main class="grid">
+    <section class="net">
+      <svg id="net" viewBox="0 0 1200 860" preserveAspectRatio="xMidYMid meet" role="img" aria-label="AI workers and the plant systems they work through">
+        <defs>
+          <radialGradient id="glowM"><stop offset="0" stop-color="#E35BF0" stop-opacity=".9"/><stop offset="1" stop-color="#BE0FCD" stop-opacity="0"/></radialGradient>
+          <radialGradient id="glowI"><stop offset="0" stop-color="#8F94FF" stop-opacity=".9"/><stop offset="1" stop-color="#4047EF" stop-opacity="0"/></radialGradient>
+          <radialGradient id="glowR"><stop offset="0" stop-color="#FF6B6B" stop-opacity=".95"/><stop offset="1" stop-color="#E5484D" stop-opacity="0"/></radialGradient>
+          <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+        </defs>
+        <g id="rings"></g>
+        <g id="links"></g>
+        <g id="packets"></g>
+        <g id="nodes"></g>
+      </svg>
+      <div class="caption" id="caption">Waiting for the next alert…</div>
+      <div class="legend">
+        <span><i class="lw"></i>AI worker</span><span><i class="ls"></i>Plant system</span>
+        <span><i class="lp m"></i>Action</span><span><i class="lp i"></i>Reading / message</span><span><i class="lp r"></i>Blocked · a person must do it</span>
+      </div>
+    </section>
+    <aside class="side">
+      <div class="card job" id="job"><div class="muted">No job running.</div></div>
+      <div class="card appr" id="appr" hidden></div>
+      <div class="card feed"><h3>What the workers are doing</h3><div id="feed"></div></div>
+    </aside>
+  </main>
+</div>
+<div class="toolbar" id="toolbar" hidden>
+  <button id="demo">Fire a test alert</button>
+  <button id="full">Full screen</button>
+</div>
+<script src="/static/live.js"></script>
+</body>
+</html>

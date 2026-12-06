@@ -117,3 +117,32 @@ test("offline provider picks a tool, then summarises", async () => {
   const r2 = await p.create({ messages: [{ role: "user", content: [{ type: "text", text: "x" }] }, { role: "assistant", content: r1.content }, { role: "user", content: [{ type: "tool_result", tool_use_id: r1.content[0].id, content: JSON.stringify([{ name: "Ravi K.", role: "supervisor", zone: "conveyor-2" }]) }] }], tools });
   assert.match(r2.content[0].text, /Ravi K\./);
 });
+
+import { mapEvent, pick, authHeaders, parseArgs, parseEnv } from "../src/catalog.mjs";
+import { systemOf } from "../src/live.mjs";
+
+test("VMS event mapping", () => {
+  const ev = { EventHeader: { Name: "Person in danger zone", Source: { FQID: { ObjectId: 14 } } }, Location: "Conveyor 2", Score: 91, objects: [{ label: "person" }] };
+  assert.equal(pick(ev, "$.EventHeader.Source.FQID.ObjectId"), 14);
+  assert.equal(pick(ev, "objects[0].label"), "person");
+  const a = mapEvent({ id: "ms", mapping: { alert: "EventHeader.Name", zone: "Location", camera: "EventHeader.Source.FQID.ObjectId", confidence: "Score" }, alert_values: { "Person in danger zone": "person_in_zone" }, zone_values: { "Conveyor 2": "conveyor-2" } }, ev);
+  assert.deepEqual([a.alert, a.zone, a.camera, a.confidence, a.source], ["person_in_zone", "conveyor-2", "14", 0.91, "ms"]);
+  const d = mapEvent({ id: "x", mapping: {}, defaults: { alert: "no_motion", zone: "yard" } }, {});
+  assert.deepEqual([d.alert, d.zone], ["no_motion", "yard"]);
+});
+
+test("connector auth and command parsing", () => {
+  assert.equal(authHeaders({ token: "abc" }).authorization, "Bearer abc");
+  assert.equal(authHeaders({ token: "u:p", auth: "basic" }).authorization, "Basic " + Buffer.from("u:p").toString("base64"));
+  assert.equal(authHeaders({ token: "k", header_name: "apikey" }).apikey, "k");
+  assert.deepEqual(parseArgs('-y "@scope/server name" --ro'), ["-y", "@scope/server name", "--ro"]);
+  assert.deepEqual(parseEnv("A=1\nB = two"), { A: "1", B: "two" });
+});
+
+test("live view knows which system a tool touches", () => {
+  assert.equal(systemOf({ group: "connector:sap" }), "sap");
+  assert.equal(systemOf({ group: "vision" }), "vms");
+  assert.equal(systemOf({ group: "channels" }, { channel: "whatsapp" }), "whatsapp");
+  assert.equal(systemOf({ group: "channels" }, { channel: "call" }), "sumi");
+  assert.equal(systemOf({ group: "home_assistant" }), "home_assistant");
+});

@@ -27,17 +27,21 @@ export function el(path, method = "GET", body) {
   return call(env.eventLogUrl + path, method, body, headers);
 }
 
-/** Base URL of a plant module, from its *_URL variable. */
+// Module addresses and tokens set in Settings → Integrations win over .env.
+let overrides = {};
+export function setModuleOverrides(o) { overrides = o ?? {}; }
+
+/** Base URL of a plant module: Settings first, then its *_URL variable. */
 export function moduleBase(site, moduleId) {
   const m = (site.modules ?? []).find((x) => x.id === moduleId);
   const key = m?.base_url_env ?? `${moduleId.toUpperCase()}_URL`;
-  const url = process.env[key];
+  const url = overrides[moduleId]?.url || process.env[key];
   if (!url) throw new HttpError(503, `${m?.name ?? moduleId} is not connected (set ${key})`);
   return url.replace(/\/$/, "");
 }
 
 function moduleHeaders(moduleId) {
-  const token = process.env[`${moduleId.toUpperCase()}_TOKEN`];
+  const token = overrides[moduleId]?.token || process.env[`${moduleId.toUpperCase()}_TOKEN`];
   return token ? { authorization: `Bearer ${token}` } : {};
 }
 

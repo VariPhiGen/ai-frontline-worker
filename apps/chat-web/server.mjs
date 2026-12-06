@@ -47,7 +47,7 @@ function readSession(req) {
 }
 const cookie = (v, maxAge) => `afw_s=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${SECURE_COOKIE ? "; Secure" : ""}`;
 
-const OPEN = new Set(["/healthz", "/login", "/api/auth/login", "/api/auth/state", "/api/auth/first-admin", "/static/app.css", "/static/login.js"]);
+const OPEN = new Set(["/healthz", "/login", "/live", "/api/live/state", "/api/live/stream", "/static/live.js", "/static/live.css", "/brand/logo.svg", "/api/brand", "/api/auth/login", "/api/auth/state", "/api/auth/first-admin", "/static/app.css", "/static/login.js"]);
 app.addHook("onRequest", async (req, reply) => {
   const path = req.url.split("?")[0];
   if (OPEN.has(path)) return;
@@ -89,6 +89,14 @@ app.get("/static/:file", async (req, reply) => {
   return reply.type(TYPES[extname(f)] ?? "application/octet-stream").header("cache-control", "no-cache").send(readFileSync(f));
 });
 app.get("/healthz", async () => ({ ok: true }));
+// Brand: logo file from config/ (site.json "brand.logo"), name and tagline.
+const brand = { name: site.brand?.name ?? site.company ?? "VariPhi", tagline: site.brand?.tagline ?? site.product_name ?? "AI Frontline Worker" };
+const logoFile = site.brand?.logo ? join(dirname(SITE_CONFIG), site.brand.logo) : null;
+app.get("/brand/logo.svg", async (_q, reply) => {
+  if (!logoFile || !existsSync(logoFile)) return reply.code(404).send("no logo");
+  return reply.type("image/svg+xml").header("cache-control", "public, max-age=3600").send(readFileSync(logoFile));
+});
+app.get("/api/brand", async () => ({ ...brand, logo: logoFile && existsSync(logoFile) ? "/brand/logo.svg" : null }));
 
 // ── Login ─────────────────────────────────────────────────
 app.get("/api/auth/state", async (req) => {
@@ -123,7 +131,7 @@ async function loadWorkers() {
 app.get("/api/config", async (req) => {
   const status = await brain("/api/brain/status", { req }).catch(() => null);
   return {
-    product: site.product_name, company: site.company, site: site.site, theme: site.theme, pages: site.pages ?? {},
+    product: site.product_name, company: site.company, brand: { ...brand, logo: logoFile && existsSync(logoFile) ? "/brand/logo.svg" : null }, site: site.site, theme: site.theme, pages: site.pages ?? {},
     workers: (await loadWorkers()).map((w) => ({ id: w.id, name: w.name, code: w.code, initials: w.initials, about: w.about, status: w.status, kind: w.kind, core: w.core, model: w.model })),
     user: { username: req.session.u, name: req.session.n, role: req.session.r }, login: LOGIN,
     engine: status ? { ok: true, model: status.model, pending_approvals: status.pending_approvals, open_proposals: status.open_proposals } : { ok: false }
@@ -173,6 +181,39 @@ function followUpCard(f) {
   };
 }
 
+// ── Live view: signed-in users, or anyone with the screen link (?t=…) ──
+const liveTokens = new Map();
+async function liveAllowed(req) {
+  if (readSession(req)) return true;
+  const t = String(req.query?.t ?? "");
+  if (!t) return false;
+  const hit = liveTokens.get(t);
+  if (hit && hit.until > Date.now()) return hit.ok;
+  const ok = await brain("/api/live/check", { method: "POST", body: { token: t } }).then((r) => !!r.ok).catch(() => false);
+  liveTokens.set(t, { ok, until: Date.now() + 30000 });
+  return ok;
+}
+app.get("/live", async (req, reply) => {
+  if (!(await liveAllowed(req))) return reply.redirect("/login");
+  return reply.type(TYPES[".html"]).header("cache-control", "no-store").send(file("live.html"));
+});
+app.get("/api/live/state", async (req, reply) => {
+  if (!(await liveAllowed(req))) return reply.code(401).send({ error: "please sign in" });
+  try { return await brain("/api/live/state", { timeout: 20000 }); } catch (e) { return reply.code(502).send({ error: e.message }); }
+});
+app.get("/api/live/stream", async (req, reply) => {
+  if (!(await liveAllowed(req))) return reply.code(401).send({ error: "please sign in" });
+  let res;
+  const ac = new AbortController();
+  try { res = await fetch(`${BRAIN_URL}/api/live/stream`, { headers: headersFor(null), signal: ac.signal }); }
+  catch (e) { return reply.code(502).send({ error: e.message }); }
+  reply.hijack();
+  reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "x-accel-buffering": "no" });
+  req.raw.on("close", () => ac.abort());
+  try { for await (const chunk of res.body) reply.raw.write(chunk); } catch { /* closed */ }
+  reply.raw.end();
+});
+
 // ── Engine passthrough (threads, approvals, routines, memory, settings…) ──
 const pass = (method, path, { adminOnly = false, target = (req) => path.replace(/:(\w+)/g, (_, k) => encodeURIComponent(req.params[k])) } = {}) => {
   app.route({
@@ -197,6 +238,11 @@ pass("GET", "/contacts", { adminOnly: true }); pass("PATCH", "/contacts/:channel
 pass("POST", "/channels/telegram/setup", { adminOnly: true });
 pass("POST", "/connectors/reload", { adminOnly: true });
 pass("POST", "/runs/:id/ack");
+pass("GET", "/live/link", { adminOnly: true });
+pass("GET", "/integrations", { adminOnly: true }); pass("POST", "/integrations/test", { adminOnly: true });
+pass("PUT", "/integrations/connectors/:id", { adminOnly: true }); pass("DELETE", "/integrations/connectors/:id", { adminOnly: true });
+pass("PUT", "/integrations/modules/:id", { adminOnly: true });
+pass("PUT", "/integrations/inboxes/:id", { adminOnly: true }); pass("DELETE", "/integrations/inboxes/:id", { adminOnly: true }); pass("POST", "/integrations/inboxes/test", { adminOnly: true }); pass("POST", "/live/link", { adminOnly: true });
 
 // ── Workers (records live in the event log; memory and routines in the engine) ──
 const wrap = (fn) => async (req, reply) => { try { return await fn(req); } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); } };

@@ -43,6 +43,13 @@
             h("div", { class: "cb" }, h("div", { class: "ct sm" }, p.title), h("div", { class: "cs pre" }, p.detail), p.spec ? h("div", { class: "cs" }, "Includes a new workflow version.") : h("div", { class: "cs" }, "Accepting saves it as a lesson every worker remembers.")),
             admin ? h("div", { class: "cf" }, act("Accept", function () { decideP(p.id, "accept"); }, "primary"), act("Reject", function () { decideP(p.id, "reject"); })) : null);
         })) : null,
+      h("div", { class: "panel showcase" },
+        h("div", { class: "row-h" }, h("div", null, h("h2", null, "Live view for clients"), h("div", { class: "sub" }, "A full-screen view of the workers and the systems they work through, moving as things happen. Put it on a TV.")),
+          h("div", { class: "btns" },
+            h("a", { class: "btn primary", href: "/live", target: "_blank", rel: "noopener" }, "Open Live view ↗"),
+            admin ? act("Copy TV link", function () {
+              api("POST", "/api/live/link", {}).then(function (r) { copy(location.origin + "/live?kiosk=1&t=" + r.token); toast("TV link copied. It shows the Live view without signing in; make a new one to turn the old one off."); }).catch(function (e) { toast(e.message, true); });
+            }) : null))),
       h("div", { class: "grid2" },
         h("div", { class: "panel" },
           h("h2", null, "Simulate the plant"), h("div", { class: "sub" }, "Sends a real alert. The Brain runs the workflow through the modules — sirens, PA, WhatsApp, follow-ups."),

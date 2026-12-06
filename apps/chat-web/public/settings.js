@@ -6,7 +6,7 @@
   var toast = function (m, b) { return U().toast(m, b); };
   var root = document.getElementById("settings");
   var tab = "model", S = null;
-  var TABS = [["model", "Model"], ["channels", "Channels"], ["safety", "Safety & runner"], ["connectors", "Connected systems"], ["knowledge", "Plant knowledge"], ["users", "Users"]];
+  var TABS = [["model", "Model"], ["channels", "Channels"], ["safety", "Safety & runner"], ["integrations", "Integrations"], ["knowledge", "Plant knowledge"], ["users", "Users"]];
 
   function field(label, input, hint) { return h("label", { class: "fld" }, h("span", null, label), input, hint ? h("small", null, hint) : null); }
   function inp(value, ph, type) { return h("input", { type: type || "text", value: value == null ? "" : value, placeholder: ph || "" }); }
@@ -22,7 +22,7 @@
     root.textContent = "";
     root.append(h("div", null, h("h1", null, "Settings"), h("p", { class: "lead" }, "Saved on the server. Keys are stored encrypted and only shown masked.")),
       h("div", { class: "tabs" }, TABS.map(function (t) { return h("button", { class: "tab" + (tab === t[0] ? " on" : ""), onclick: function () { tab = t[0]; render(); } }, t[1]); })),
-      ({ model: model, channels: channels, safety: safety, connectors: connectors, knowledge: knowledge, users: users })[tab]());
+      ({ model: model, channels: channels, safety: safety, integrations: integrations, knowledge: knowledge, users: users })[tab]());
   }
 
   // ── Model ──
@@ -138,23 +138,173 @@
       } }, "Save")));
   }
 
-  // ── Connected systems ──
-  function connectors() {
+  // ── Integrations ──
+  function integrations() {
     var box = h("div", { class: "stack" }, "Loading…");
-    api("GET", "/api/brain/status").then(function (st) {
+    var cat = "All";
+    api("GET", "/api/integrations").then(draw).catch(function (e) { box.textContent = e.message; });
+    function draw(I) {
       box.textContent = "";
+      var cats = ["All"].concat(I.catalog.map(function (c) { return c.category; }).filter(function (c, i, a) { return a.indexOf(c) === i; }));
+      var grid = h("div", { class: "catalog" });
+      function drawGrid() {
+        grid.textContent = "";
+        I.catalog.filter(function (c) { return cat === "All" || c.category === cat; }).forEach(function (c) {
+          grid.append(h("button", { class: "ccard", type: "button", onclick: function () { c.type === "inbox" ? inboxForm(null, I) : connectorForm(c, null, I); } },
+            h("div", { class: "ctop" }, h("span", { class: "vendor" }, c.vendor), h("span", { class: "badge " + c.status }, c.status)),
+            h("b", null, c.name), h("span", { class: "csum" }, c.summary),
+            h("span", { class: "ctype" }, c.type === "mcp" ? "MCP · link" : c.type === "mcp_stdio" ? "MCP · command" : c.type === "openapi" ? "OpenAPI" : "Webhook in")));
+        });
+      }
+      drawGrid();
       box.append(
-        h("div", { class: "panel" }, h("h2", null, "Plant modules"), h("div", { class: "sub" }, "Built in. Point each at your real system with its *_URL setting in .env (VMS_URL, HOME_ASSISTANT_URL, ERP_URL, PEOPLE_URL, SUMI_URL, TRAINING_URL)."),
-          h("div", { class: "rows" }, st.groups.filter(function (g) { return g.id.indexOf("connector:") < 0; }).map(function (g) { return h("div", { class: "rowi" }, h("div", { class: "grow" }, h("b", null, g.label)), h("small", null, g.tools + " tools" + (g.writes ? " · " + g.writes + " change things" : ""))); }))),
-        h("div", { class: "panel" }, h("h2", null, "Other systems (OpenAPI or MCP)"),
-          h("div", { class: "sub" }, "SAP, Maximo, HRMS, access control, any REST API with an OpenAPI file, or any MCP server. Add them in config/connectors.json on the server, then press Reload. Changes in outside systems always need approval."),
-          h("div", { class: "rows" }, st.connectors.length ? st.connectors.map(function (c) {
-            return h("div", { class: "rowi" }, h("span", { class: "dot " + (c.ok ? "ok" : "bad") }), h("div", { class: "grow" }, h("b", null, c.name + " "), h("small", { class: "mono" }, c.type + " · " + (c.url || "")), h("br"), h("small", null, c.ok ? c.tools + " tools" : c.error || "not connected")));
-          }) : h("small", { class: "muted" }, "None yet. See config/connectors.example.json.")),
-          h("div", { class: "btns" }, h("button", { class: "btn", onclick: function () { api("POST", "/api/connectors/reload", {}).then(function () { toast("Reloaded"); render(); }).catch(function (e) { toast(e.message, true); }); } }, "Reload connectors"))));
-    }).catch(function (e) { box.textContent = e.message; });
+        h("div", { class: "panel" }, h("h2", null, "Plant modules"),
+          h("div", { class: "sub" }, "Where each built-in module lives. Point them at your real systems here (or in .env). Leave the sample plant addresses for demos."),
+          h("div", { class: "rows" }, I.modules.map(moduleRow))),
+        h("div", { class: "panel" }, h("h2", null, "Connected"),
+          h("div", { class: "rows" }, I.connectors.length ? I.connectors.map(function (c) {
+            var st = c.status || {};
+            return h("div", { class: "rowi" }, h("span", { class: "dot " + (st.ok ? "ok" : "bad") }),
+              h("div", { class: "grow" }, h("b", null, (c.name || c.id) + " "), h("small", { class: "mono" }, c.id + " · " + (c.type === "mcp_stdio" ? "command" : c.type) + (c.read_only ? " · read-only" : "")), h("br"),
+                h("small", null, st.ok ? st.tools + " tools" : (st.error || "not connected"))),
+              c.origin === "app" ? h("button", { class: "copy", onclick: function () { connectorForm(I.catalog.filter(function (t) { return t.id === c.template; })[0] || { type: c.type, name: c.name, fields: [] }, c, I); } }, "Edit") : h("small", { class: "muted" }, "from connectors.json"),
+              c.origin === "app" ? h("button", { class: "copy danger-t", onclick: function () { if (confirm("Remove " + (c.name || c.id) + "?")) api("DELETE", "/api/integrations/connectors/" + c.id).then(draw).catch(function (e) { toast(e.message, true); }); } }, "Remove") : null);
+          }) : h("small", { class: "muted" }, "Nothing yet. Add one below."))),
+        h("div", { class: "panel" }, h("h2", null, "Camera and VMS alerts"),
+          h("div", { class: "sub" }, "An inbox gives your VMS a link to send events to. Map its fields once; its alerts start the workflows."),
+          h("div", { class: "rows" }, (I.inboxes || []).length ? I.inboxes.map(function (x) {
+            return h("div", { class: "rowi" }, h("span", { class: "dot ok" }), h("div", { class: "grow" }, h("b", null, x.name + " "), h("small", { class: "mono" }, x.url)),
+              h("button", { class: "copy", onclick: function () { inboxForm(x, I); } }, "Edit"),
+              h("button", { class: "copy danger-t", onclick: function () { if (confirm("Remove inbox " + x.name + "?")) api("DELETE", "/api/integrations/inboxes/" + x.id).then(draw); } }, "Remove"));
+          }) : h("small", { class: "muted" }, "No inbox yet.")),
+          h("div", { class: "btns" }, h("button", { class: "btn", onclick: function () { inboxForm(null, I); } }, "+ New alert inbox"))),
+        h("div", { class: "panel" }, h("h2", null, "Add an integration"),
+          h("div", { class: "sub" }, "Ready-made connections to systems plants already use. Changes in outside systems always wait for a person to approve."),
+          h("div", { class: "chips" }, cats.map(function (c) { return h("button", { type: "button", class: cat === c ? "on" : "", onclick: function (e) { cat = c; Array.prototype.forEach.call(e.target.parentNode.children, function (b) { b.classList.toggle("on", b === e.target); }); drawGrid(); } }, c); })),
+          grid));
+    }
+    function moduleRow(m) {
+      var u = inp(m.url, "http://…"), t = inp(m.token, "Token (optional)", "password"), res = h("small", { class: "muted" }, m.from === "none" ? "Not set" : "From " + m.from);
+      return h("div", { class: "rowi modrow" }, h("div", { class: "mname" }, h("b", null, m.name), h("br"), h("small", null, m.role || "")), u, t,
+        h("button", { class: "copy", onclick: function () {
+          res.textContent = "Checking…";
+          api("PUT", "/api/integrations/modules/" + m.id, { url: u.value.trim(), token: t.value }).then(function (r) { res.textContent = r.check ? (r.check.ok ? "✓ Reachable" : "✗ " + r.check.error) : "Saved"; res.className = r.check && r.check.ok ? "okt" : r.check ? "errt" : "muted"; }).catch(function (e) { res.textContent = e.message; res.className = "errt"; });
+        } }, "Save & check"), res);
+    }
     return box;
   }
+
+  function overlay(title, lead, body) {
+    var ov, box = h("div", { class: "wform" }, h("h2", null, title), lead ? h("p", { class: "muted" }, lead) : null, body);
+    ov = h("div", { class: "overlay", onclick: function (e) { if (e.target === ov) ov.remove(); } }, box);
+    document.body.append(ov);
+    return ov;
+  }
+
+  function connectorForm(tpl, cur, I) {
+    var c = Object.assign({ type: tpl.type, template: tpl.id, name: tpl.name, enabled: true }, tpl.defaults || {}, cur || {});
+    var idIn = inp(c.id || (tpl.id || "x").replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase(), "short name"); if (cur) idIn.disabled = true;
+    var nameIn = inp(c.name, "Name shown to people");
+    var inputs = {};
+    var fields = (tpl.fields || []).map(function (f) {
+      var v = c[f.key]; if (f.key === "env" && v && typeof v === "object") v = Object.keys(v).map(function (k) { return k + "=" + v[k]; }).join("\n");
+      var el = f.key === "env" ? h("textarea", { rows: "3", placeholder: f.placeholder }, v || "") : inp(Array.isArray(v) ? v.join(" ") : v, f.placeholder, f.secret ? "password" : "text");
+      inputs[f.key] = el; return field(f.label, el);
+    });
+    var specIn = tpl.type === "openapi" ? h("textarea", { rows: "4", placeholder: "…or paste the OpenAPI file (JSON) here" }) : null;
+    var ro = h("input", { type: "checkbox", checked: c.read_only ? "checked" : null }), en = h("input", { type: "checkbox", checked: c.enabled !== false ? "checked" : null });
+    var res = h("div", { class: "cs" });
+    function collect() {
+      var o = { id: idIn.value.trim(), name: nameIn.value.trim() || tpl.name, type: tpl.type, template: tpl.id, auth: c.auth, read_only: ro.checked, enabled: en.checked };
+      Object.keys(inputs).forEach(function (k) { o[k] = inputs[k].value; });
+      if (specIn && specIn.value.trim()) o.spec = specIn.value.trim(); else if (cur && cur.spec) o.spec = cur.spec;
+      return o;
+    }
+    var ov = overlay((cur ? "Edit " : "Add ") + tpl.name, tpl.notes, h("div", { class: "stack" },
+      h("div", { class: "fgrid" }, field("Short name", idIn, "Used in tool names, e.g. sap"), field("Name", nameIn)),
+      h("div", { class: "fgrid" }, fields), specIn ? field("OpenAPI file", specIn) : null,
+      h("div", { class: "checks" }, h("label", { class: "check" }, ro, h("span", null, "Read-only (workers can look, not change)")), h("label", { class: "check" }, en, h("span", null, "On"))),
+      tpl.docs ? h("small", null, "Docs: ", h("a", { href: tpl.docs, target: "_blank", rel: "noopener" }, tpl.docs)) : null,
+      res,
+      h("div", { class: "factions" },
+        h("button", { class: "btn", type: "button", onclick: function () {
+          res.textContent = "Connecting…"; res.className = "cs";
+          api("POST", "/api/integrations/test", collect()).then(function (r) {
+            res.className = "cs " + (r.ok ? "okt" : "errt");
+            res.textContent = r.ok ? "✓ Connected in " + r.ms + " ms · " + r.tools + " tools" + (r.writes ? " (" + r.writes + " can change things — they need approval)" : "") + (r.sample.length ? ": " + r.sample.join(", ") : "") : "✗ " + r.error;
+          });
+        } }, "Test"),
+        h("button", { class: "btn primary", type: "button", onclick: function () {
+          var o = collect(); if (!o.id) return toast("Give it a short name", true);
+          api("PUT", "/api/integrations/connectors/" + encodeURIComponent(o.id), o).then(function () { toast("Saved · workers can use it now"); ov.remove(); render(); }).catch(function (e) { toast(e.message, true); });
+        } }, "Save"),
+        h("button", { class: "btn", type: "button", onclick: function () { ov.remove(); } }, "Cancel"))));
+  }
+
+  var MAP_KEYS = [["alert", "Alert type", "e.g. event.type"], ["zone", "Zone", "e.g. source.zone"], ["camera", "Camera", "e.g. camera.id"], ["confidence", "Confidence (0–1 or %)", "e.g. score"], ["text", "Description", "e.g. message"], ["snapshot_id", "Snapshot", "e.g. image_id"]];
+  var GUESS = { alert: ["alert", "event", "type", "eventType", "event_type", "eventName", "rule", "label", "ruleName", "analyticsType", "name"], zone: ["zone", "area", "region", "location", "site", "zoneName"], camera: ["camera", "cameraId", "camera_id", "cameraName", "channel", "channelID", "objectId", "deviceId", "source", "device"], confidence: ["confidence", "score", "probability", "certainty"], text: ["text", "message", "description", "name", "title"], snapshot_id: ["snapshot", "snapshot_id", "image", "imageId", "thumbnail"] };
+  function guessPaths(obj) {
+    var found = {};
+    (function walk(o, path, depth) {
+      if (!o || typeof o !== "object" || depth > 4) return;
+      Object.keys(o).forEach(function (k) {
+        var p = path ? path + "." + k : k, v = o[k];
+        Object.keys(GUESS).forEach(function (field) { if (!found[field] && GUESS[field].some(function (g) { return g.toLowerCase() === k.toLowerCase(); }) && (typeof v !== "object" || v === null)) found[field] = p; });
+        if (Array.isArray(v)) walk(v[0], p + "[0]", depth + 1); else walk(v, p, depth + 1);
+      });
+    })(obj, "", 0);
+    return found;
+  }
+  // Prefer the event's name for both its type and its description.
+
+  function inboxForm(cur, I) {
+    var x = Object.assign({ id: "", name: "", mapping: {}, defaults: { module: "vms" }, enabled: true }, cur || {});
+    var idIn = inp(x.id, "e.g. milestone"); if (cur) idIn.disabled = true;
+    var nameIn = inp(x.name, "e.g. Milestone XProtect");
+    var sample = h("textarea", { rows: "7", class: "mono-ta", placeholder: '{"event":{"type":"Person in zone","zone":"Conveyor 2"},"camera":{"id":"14"},"score":94}' }, x.sample || "");
+    var map = {};
+    var mapRows = MAP_KEYS.map(function (k) { map[k[0]] = inp((x.mapping || {})[k[0]], k[2]); return field(k[1], map[k[0]]); });
+    var defAlert = inp((x.defaults || {}).alert, "If the event has no type, e.g. person_in_zone");
+    var defZone = inp((x.defaults || {}).zone, "If the event has no zone, e.g. conveyor-2");
+    var values = h("textarea", { rows: "3", placeholder: "Their value = our value, one per line\nPerson in zone = person_in_zone\nConveyor 2 = conveyor-2" }, toLines(Object.assign({}, x.alert_values || {}, x.zone_values || {})));
+    var res = h("div", { class: "cs" });
+    function collect() {
+      var m = {}; Object.keys(map).forEach(function (k) { if (map[k].value.trim()) m[k] = map[k].value.trim(); });
+      var pairs = fromLines(values.value);
+      return { id: idIn.value.trim(), name: nameIn.value.trim() || idIn.value.trim(), enabled: true, mapping: m, defaults: { module: "vms", alert: defAlert.value.trim() || undefined, zone: defZone.value.trim() || undefined }, alert_values: pairs, zone_values: pairs, sample: sample.value.trim() || undefined, token: x.token };
+    }
+    var ov = overlay(cur ? "Edit alert inbox" : "New alert inbox", "1. Paste one event your VMS sends (JSON). 2. Press Find fields, check them. 3. Test. 4. Save, then paste the link into your VMS's HTTP/webhook action.", h("div", { class: "stack" },
+      h("div", { class: "fgrid" }, field("Short name", idIn), field("Name", nameIn)),
+      field("Sample event from your VMS", sample),
+      h("div", { class: "btns" }, h("button", { class: "btn", type: "button", onclick: function () {
+        var o; try { o = JSON.parse(sample.value); } catch (e) { return toast("The sample is not valid JSON", true); }
+        var g = guessPaths(o); Object.keys(g).forEach(function (k) { if (!map[k].value) map[k].value = g[k]; }); toast("Filled " + Object.keys(g).length + " fields; check them");
+      } }, "Find fields")),
+      h("div", { class: "fgrid" }, mapRows, field("Default alert type", defAlert), field("Default zone", defZone)),
+      field("Translate values", values, "So their words match our workflows (alert types and zone ids)."),
+      res,
+      h("div", { class: "factions" },
+        h("button", { class: "btn", type: "button", onclick: function () {
+          api("POST", "/api/integrations/inboxes/test", { inbox: collect(), sample: sample.value || "{}" }).then(function (r) {
+            res.className = "cs " + (r.workflow ? "okt" : "");
+            res.innerHTML = "";
+            res.append(h("div", null, "Becomes: ", h("code", null, JSON.stringify({ alert: r.alert.alert, zone: r.alert.zone, camera: r.alert.camera, confidence: r.alert.confidence }))),
+              h("div", null, r.workflow ? "✓ Starts workflow: " + r.workflow.name : r.note));
+          }).catch(function (e) { res.className = "cs errt"; res.textContent = e.message; });
+        } }, "Test mapping"),
+        h("button", { class: "btn primary", type: "button", onclick: function () {
+          var o = collect(); if (!o.id) return toast("Give it a short name", true);
+          api("PUT", "/api/integrations/inboxes/" + encodeURIComponent(o.id), o).then(function (r) {
+            ov.remove();
+            overlay("Inbox ready", "In your VMS, add an HTTP request (webhook) action on the events you want, with method POST, JSON body, to this link:", h("div", { class: "stack" },
+              h("code", { class: "bigcode" }, r.url),
+              h("div", { class: "factions" }, h("button", { class: "btn primary", onclick: function () { navigator.clipboard && navigator.clipboard.writeText(r.url); toast("Copied"); } }, "Copy link"), h("button", { class: "btn", onclick: function () { document.querySelectorAll(".overlay").forEach(function (o) { o.remove(); }); render(); } }, "Done"))));
+          }).catch(function (e) { toast(e.message, true); });
+        } }, "Save"),
+        h("button", { class: "btn", type: "button", onclick: function () { ov.remove(); } }, "Cancel"))));
+  }
+  function toLines(o) { return Object.keys(o || {}).map(function (k) { return k + " = " + o[k]; }).join("\n"); }
+  function fromLines(t) { var o = {}; String(t || "").split("\n").forEach(function (l) { var i = l.indexOf("="); if (i > 0) o[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }); return o; }
 
   // ── Plant knowledge (shared memory) ──
   function knowledge() {

@@ -5,14 +5,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AI Frontline Worker</title>
 <link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/brand/logo.svg" type="image/svg+xml">
 </head>
 <body>
 <div class="shell">
   <aside class="side" id="side">
-    <div class="logo"><span class="mark"><i></i></span><span id="product">AI Frontline Worker</span></div>
+    <div class="logo"><img class="blogo" src="/brand/logo.svg" alt="" id="blogo"><span class="bname"><b id="bname">VariPhi</b><small id="btag">AI Frontline Worker</small></span></div>
     <nav>
       <button class="item ctl" id="nav-control"><span class="av">⌂</span>Control panel<span class="badge" id="badge" hidden></span></button>
       <button class="item ctl" id="nav-team"><span class="av">◎</span>Team live</button>
+      <a class="item ctl" id="nav-live" href="/live" target="_blank" rel="noopener"><span class="av">▶</span>Live view<span class="ext">↗</span></a>
       <button class="item ctl admin-only" id="nav-settings"><span class="av">⚙</span>Settings</button>
       <div class="sec">Workers</div>
       <div id="workers"></div>

@@ -2,6 +2,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { env } from "./config.mjs";
 import { PRESETS } from "./llm.mjs";
+import { setModuleOverrides } from "./clients.mjs";
 
 const SECRET_FIELDS = new Set(["api_key", "token", "app_secret", "secret", "verify_token"]);
 const KEY = createHash("sha256").update(process.env.SETTINGS_KEY || process.env.EVENT_LOG_TOKEN || "afw-dev-only-key").digest();
@@ -50,7 +51,11 @@ export function defaults() {
       whatsapp: { token: env.waToken, phone_id: env.waPhoneId, app_secret: env.waAppSecret, verify_token: env.waVerifyToken, graph_version: env.waGraphVersion, default_worker: env.waWorker }
     },
     safety: { extra_blocked_devices: [], approvals: { tools: null, devices: null } },
-    runner: { auto_run: env.autoRun, after_action_review: env.reviewAfterClose }
+    runner: { auto_run: env.autoRun, after_action_review: env.reviewAfterClose },
+    live: { token: null },
+    modules: {},
+    connectors: [],
+    inboxes: []
   };
 }
 
@@ -72,6 +77,7 @@ export class Settings {
     let s = defaults();
     for (const row of r.rows) s = { ...s, [row.key]: merge(s[row.key], row.value) };
     this.cache = walk(s, (k, v) => (SECRET_FIELDS.has(k) ? decrypt(v) : v));
+    setModuleOverrides(this.cache.modules);
     return this.cache;
   }
   async get() { return this.cache ?? this.load(); }
@@ -84,14 +90,14 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
     const stored = walk(next, (k, v) => (SECRET_FIELDS.has(k) && v ? encrypt(v) : v));
     await this.db.query(
       `INSERT INTO brain_settings (key, value, updated_by) VALUES ($1,$2,$3)
        ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
-      [section, stored, by ?? null]);
+      [section, JSON.stringify(stored), by ?? null]);
     this.cache = null;
     return this.publicView();
   }

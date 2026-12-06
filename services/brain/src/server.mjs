@@ -12,6 +12,10 @@ import { Approvals, Routines, Proposals } from "./services.mjs";
 import { Channels } from "./channels.mjs";
 import { Runner } from "./runner.mjs";
 import { Settings, Users } from "./settings.mjs";
+import { Live } from "./live.mjs";
+import { CATALOG, mapEvent } from "./catalog.mjs";
+import { httpCall } from "./clients.mjs";
+import { randomBytes } from "node:crypto";
 
 export async function buildApp(opts = {}) {
   const site = opts.site ?? loadSite();
@@ -43,6 +47,7 @@ export async function buildApp(opts = {}) {
   ctx.proposals = new Proposals(ctx);
   ctx.channels = new Channels(ctx);
   ctx.runner = new Runner(ctx);
+  ctx.live = new Live(ctx);
   await ctx.tools.load();
   await ctx.users.seed();
   if (!opts.noSeed) await ctx.routines.seed();
@@ -181,6 +186,130 @@ export async function buildApp(opts = {}) {
   });
   app.get("/api/tool-groups", R, async () => ctx.tools.groups());
   app.post("/api/connectors/reload", A, async () => { await ctx.tools.load(); return ctx.tools.connectors.summary(); });
+
+  // ── Live view ───────────────────────────────────────────
+  app.get("/api/live/state", R, async () => ctx.live.state());
+  app.get("/api/live/stream", R, async (req, reply) => {
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
+    const send = (e) => { try { raw.write(`data: ${JSON.stringify(e)}\n\n`); } catch { /* gone */ } };
+    ctx.live.on("event", send);
+    const ping = setInterval(() => { try { raw.write(": ping\n\n"); } catch { /* gone */ } }, 15000);
+    req.raw.on("close", () => { clearInterval(ping); ctx.live.off("event", send); });
+  });
+  // A link for a TV or a client screen: read-only Live view without signing in.
+  app.get("/api/live/link", A, async () => ({ token: (await ctx.settings.get()).live?.token ?? null }));
+  app.post("/api/live/link", A, async (req) => {
+    const token = req.body?.off ? null : randomBytes(18).toString("base64url");
+    await ctx.settings.save("live", { token }, who(req).user);
+    return { token };
+  });
+  app.post("/api/live/check", W, async (req) => ({ ok: !!req.body?.token && (await ctx.settings.get()).live?.token === req.body.token }));
+
+  // ── Integrations: catalog, connectors, plant module addresses, alert inboxes ──
+  const masked = (v) => (v ? "••••" + String(v).slice(-4) : "");
+  const hookUrl = (id) => `${env.publicUrl || "http://localhost:8070"}/hooks/in/${encodeURIComponent(id)}`;
+  async function integrations() {
+    const s = await ctx.settings.get();
+    const site = ctx.site;
+    const status = Object.fromEntries(ctx.tools.connectors.summary().map((c) => [c.id, c]));
+    return {
+      catalog: CATALOG,
+      connectors: (await ctx.tools.connectors.configured()).map((c) => ({ ...c, token: masked(c.token), spec: undefined, status: status[c.id] ?? null })),
+      modules: (site.modules ?? []).map((m) => {
+        const o = s.modules?.[m.id] ?? {};
+        return { id: m.id, name: m.name, role: m.role, connection: m.connection, url: o.url || process.env[m.base_url_env] || "", from: o.url ? "app" : process.env[m.base_url_env] ? ".env" : "none", token: masked(o.token || process.env[`${m.id.toUpperCase()}_TOKEN`]), health_path: m.health_path };
+      }),
+      inboxes: (s.inboxes ?? []).map((x) => ({ ...x, token: masked(x.token), url: hookUrl(x.id) }))
+    };
+  }
+  const keepSecret = (incoming, stored) => (!incoming || String(incoming).startsWith("••••") ? stored ?? "" : incoming);
+  app.get("/api/integrations", A, async () => integrations());
+  app.post("/api/integrations/test", A, async (req) => {
+    const c = { ...(req.body ?? {}) };
+    const stored = ((await ctx.settings.get()).connectors ?? []).find((x) => x.id === c.id);
+    c.token = keepSecret(c.token, stored?.token);
+    c.id ||= "test";
+    const conn = new (ctx.tools.connectors.constructor)(ctx);
+    const t0 = Date.now();
+    try {
+      const tools = await conn.toolsFor(c);
+      return { ok: true, ms: Date.now() - t0, tools: tools.length, sample: tools.slice(0, 8).map((t) => t.short ?? t.title), writes: tools.filter((t) => t.write).length };
+    } catch (err) { return { ok: false, ms: Date.now() - t0, error: err.message }; }
+    finally { for (const cl of conn.clients.values()) await cl.close().catch(() => {}); }
+  });
+  app.put("/api/integrations/connectors/:id", A, async (req) => {
+    const s = await ctx.settings.get();
+    const list = [...(s.connectors ?? [])];
+    const body = { ...(req.body ?? {}), id: req.params.id };
+    if (!/^[a-z0-9][a-z0-9_-]{0,30}$/i.test(body.id)) throw Object.assign(new Error("Short name: letters, digits, - and _ only"), { status: 422 });
+    const i = list.findIndex((x) => x.id === body.id);
+    body.token = keepSecret(body.token, i >= 0 ? list[i].token : "");
+    if (i >= 0) list[i] = body; else list.push(body);
+    await ctx.settings.save("connectors", list, who(req).user);
+    await ctx.tools.load();
+    await activity(db, null, "settings", `${who(req).user} saved integration ${body.name ?? body.id}`);
+    return integrations();
+  });
+  app.delete("/api/integrations/connectors/:id", A, async (req) => {
+    const s = await ctx.settings.get();
+    await ctx.settings.save("connectors", (s.connectors ?? []).filter((x) => x.id !== req.params.id), who(req).user);
+    await ctx.tools.load();
+    return integrations();
+  });
+  app.put("/api/integrations/modules/:id", A, async (req) => {
+    const s = await ctx.settings.get();
+    const m = (ctx.site.modules ?? []).find((x) => x.id === req.params.id);
+    if (!m) throw Object.assign(new Error("unknown module"), { status: 404 });
+    const cur = s.modules?.[m.id] ?? {};
+    const next = { ...(s.modules ?? {}), [m.id]: { url: String(req.body?.url ?? "").replace(/\/$/, ""), token: keepSecret(req.body?.token, cur.token) } };
+    await ctx.settings.save("modules", next, who(req).user);
+    let check = null;
+    const base = next[m.id].url || process.env[m.base_url_env];
+    if (base) {
+      try { await httpCall(base + (m.health_path ?? "/health"), "GET", undefined, next[m.id].token ? { authorization: `Bearer ${next[m.id].token}` } : {}, 8000); check = { ok: true }; }
+      catch (err) { check = { ok: false, error: err.message }; }
+    }
+    return { ...(await integrations()), check };
+  });
+  app.put("/api/integrations/inboxes/:id", A, async (req) => {
+    const s = await ctx.settings.get();
+    const list = [...(s.inboxes ?? [])];
+    const body = { ...(req.body ?? {}), id: req.params.id };
+    if (!/^[a-z0-9][a-z0-9_-]{0,30}$/i.test(body.id)) throw Object.assign(new Error("Short name: letters, digits, - and _ only"), { status: 422 });
+    const i = list.findIndex((x) => x.id === body.id);
+    body.token = keepSecret(body.token, i >= 0 ? list[i].token : "") || randomBytes(18).toString("base64url");
+    if (i >= 0) list[i] = body; else list.push(body);
+    await ctx.settings.save("inboxes", list, who(req).user);
+    return { ...(await integrations()), token: body.token, url: `${hookUrl(body.id)}?token=${body.token}` };
+  });
+  app.delete("/api/integrations/inboxes/:id", A, async (req) => {
+    const s = await ctx.settings.get();
+    await ctx.settings.save("inboxes", (s.inboxes ?? []).filter((x) => x.id !== req.params.id), who(req).user);
+    return integrations();
+  });
+  app.post("/api/integrations/inboxes/test", A, async (req) => {
+    let sample = req.body?.sample;
+    if (typeof sample === "string") { try { sample = JSON.parse(sample); } catch { throw Object.assign(new Error("The sample is not valid JSON"), { status: 422 }); } }
+    const alert = mapEvent({ id: req.body?.inbox?.id ?? "test", ...(req.body?.inbox ?? {}) }, sample ?? {});
+    const list = await el("/api/workflows").catch(() => []);
+    const flows = await Promise.all(list.map((w) => el(`/api/workflows/${encodeURIComponent(w.workflow_id)}`).catch(() => null)));
+    const match = flows.filter(Boolean).find((w) => alert.workflow_id ? w.workflow_id === alert.workflow_id : w.trigger && Object.keys(w.trigger).length && Object.entries(w.trigger).every(([k, v]) => String(alert[k] ?? "") === String(v)));
+    return { alert, workflow: match ? { id: match.workflow_id, name: match.name } : null, note: match ? null : "No workflow matches yet: the Brain will decide what to do with this alert." };
+  });
+  // The inbox itself: any VMS posts its events here.
+  app.post("/hooks/in/:id", async (req, reply) => {
+    const inbox = ((await ctx.settings.get()).inboxes ?? []).find((x) => x.id === req.params.id && x.enabled !== false);
+    if (!inbox) return reply.code(404).send({ error: "no such inbox" });
+    const given = req.query?.token ?? req.headers["x-afw-token"] ?? String(req.headers.authorization ?? "").replace(/^Bearer /, "");
+    const a = Buffer.from(String(given ?? "")), b = Buffer.from(String(inbox.token ?? ""));
+    if (!b.length || a.length !== b.length || !timingSafeEqual(a, b)) return reply.code(401).send({ error: "bad token" });
+    const events = Array.isArray(req.body) ? req.body : [req.body ?? {}];
+    const out = [];
+    for (const ev of events.slice(0, 20)) out.push(await ctx.runner.handleAlert(mapEvent(inbox, ev)).catch((e) => ({ error: e.message })));
+    return { accepted: out.length, results: out };
+  });
 
   // ── Settings and users ─────────────────────────────────
   app.get("/api/settings", A, async () => ctx.settings.publicView());

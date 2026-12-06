@@ -1,4 +1,5 @@
 import { readFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 export interface Lane { id: string; name: string }
 export interface ModuleDef {
@@ -23,6 +24,7 @@ export interface SiteConfig {
   telemetry_rules: TelemetryRule[];
   workers: { id: string; name: string; code: string; initials: string; bot: string; about: string; kind?: string; zones?: string[]; languages?: string[]; may_control?: string[]; learns_from?: string }[];
   pages: Record<string, string>;
+  brand?: { name?: string; tagline?: string; logo?: string; logo_svg?: string; colors?: Record<string, string> };
 }
 
 const DEFAULT_SITE: SiteConfig = {
@@ -45,7 +47,13 @@ const DEFAULT_SITE: SiteConfig = {
 export function loadSite(path = process.env.SITE_CONFIG ?? "../../config/site.json"): SiteConfig {
   if (!existsSync(path)) return DEFAULT_SITE;
   const raw = JSON.parse(readFileSync(path, "utf8"));
-  return { ...DEFAULT_SITE, ...raw, safety: { ...DEFAULT_SITE.safety, ...(raw.safety ?? {}) } };
+  const site: SiteConfig = { ...DEFAULT_SITE, ...raw, safety: { ...DEFAULT_SITE.safety, ...(raw.safety ?? {}) } };
+  // The logo is inlined into every page, so pages stay self-contained (nothing loaded from outside).
+  if (site.brand?.logo) {
+    const file = join(dirname(path), site.brand.logo);
+    if (existsSync(file)) site.brand = { ...site.brand, logo_svg: readFileSync(file, "utf8").replace(/<\?xml[^>]*>/, "").trim() };
+  }
+  return site;
 }
 
 export const env = {

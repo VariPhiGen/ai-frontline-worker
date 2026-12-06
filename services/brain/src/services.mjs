@@ -15,6 +15,7 @@ export class Approvals {
       `INSERT INTO brain_approvals (id, worker_id, thread_id, tool, input, reason, asked_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [id, worker.id, threadId ?? null, tool.name, JSON.stringify(input ?? {}), reason, askedBy ?? null]);
     await activity(this.ctx.db, worker.id, "approval", `${worker.name} asks to ${tool.title} (${id})`, { id, input });
+    this.ctx.live?.push({ kind: "approval", worker: worker.id, status: "pending", title: tool.title, reason });
     return { id, worker_id: worker.id, worker: worker.name, tool: tool.name, title: tool.title, input, reason, status: "pending" };
   }
 
@@ -50,6 +51,7 @@ export class Approvals {
       : status === "declined" ? `${title} — declined by ${by}. I did not do it.`
       : `${title} — approved by ${by} but it failed: ${result?.error ?? "unknown error"}`;
     await activity(db, a.worker_id, "approval", `${id}: ${note}`, { id, status });
+    this.ctx.live?.push({ kind: "approval", worker: a.worker_id, status, title: title, by });
     if (a.thread_id) {
       await this.ctx.agent.save(a.thread_id, "assistant", [{ type: "text", text: note }], a.worker_id).catch(() => {});
       const th = (await db.query(`SELECT channel, external_id FROM brain_threads WHERE id=$1`, [a.thread_id])).rows[0];

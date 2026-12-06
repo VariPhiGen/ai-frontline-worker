@@ -51,8 +51,11 @@
     cfg = c;
     var t = c.theme || {}, map = { accent: "--accent", accent_text: "--accent-text", accent_soft: "--accent-soft", blue: "--blue", green: "--green", page: "--page", sidebar: "--sidebar", border: "--border", text: "--text", muted: "--muted", font: "--font", mono: "--mono" };
     for (var k in t) if (map[k]) document.documentElement.style.setProperty(map[k], t[k]);
-    $("product").textContent = c.product || "AI Frontline Worker";
-    document.title = c.product || document.title;
+    var b = c.brand || {};
+    $("bname").textContent = b.name || c.company || "VariPhi";
+    $("btag").textContent = b.tagline || c.product || "AI Frontline Worker";
+    if (!b.logo) $("blogo").hidden = true;
+    document.title = (b.name ? b.name + " · " : "") + (b.tagline || c.product || document.title);
     $("company").textContent = c.company || "";
     $("site").textContent = (c.site && c.site.name) || "";
     $("me-name").textContent = c.user.name || c.user.username; $("me-role").textContent = c.user.role === "admin" ? "Admin" : "Operator";

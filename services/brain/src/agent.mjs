@@ -4,6 +4,7 @@ import { el } from "./clients.mjs";
 import { checkTool } from "./guard.mjs";
 import { shapeResult, searchMemory } from "./tools.mjs";
 import { activity, nextId } from "./db.mjs";
+import { systemOf } from "./live.mjs";
 
 const workerCache = new Map();
 
@@ -97,6 +98,10 @@ export class Agent {
     const userContent = [...images.map((im) => ({ type: "image", source: im })), { type: "text", text: String(text) }];
     await this.save(threadId, "user", userContent, author);
     if (channel !== "team") await activity(ctx.db, worker.id, "message", `${author ?? "someone"} → ${worker.name}: ${String(text).slice(0, 140)}`, { thread_id: threadId, channel });
+    const live = ctx.live;
+    if (live && channel !== "team" && channel !== "runner") live.push({ kind: "message", worker: worker.id, from: ["whatsapp", "telegram"].includes(channel) ? channel : channel === "routine" ? "memory" : "people", channel, author, text: String(text).slice(0, 160) });
+    live?.setWorker(worker.id, "thinking", String(text).slice(0, 90));
+    try {
 
     const tools = ctx.tools.forWorker(worker);
     const model = await ctx.settings.modelFor(worker);
@@ -135,7 +140,9 @@ export class Agent {
       await this.save(threadId, "user", results, "tools");
       if (step === maxSteps - 1) finalText ||= "I stopped after many steps. Ask me to continue if needed.";
     }
+    if (live && channel !== "team" && channel !== "runner" && finalText) live.push({ kind: "reply", worker: worker.id, to: ["whatsapp", "telegram"].includes(channel) ? channel : "people", channel, text: finalText.slice(0, 200) });
     return { thread_id: threadId, text: finalText, cards, approvals };
+    } finally { live?.setWorker(worker.id, "done"); }
   }
 
   async useTool(worker, u, call) {
@@ -147,7 +154,14 @@ export class Agent {
     }
     const site = await ctx.effectiveSite();
     const verdict = checkTool({ worker, tool, input: u.input, site, caller: call });
-    emit({ type: "tool", id: u.id, name: u.name, title: tool.title, input: u.input, status: verdict.allow === false ? "refused" : verdict.approval ? "approval" : "running", worker: worker.id, depth: call.depth });
+    const status0 = verdict.allow === false ? "refused" : verdict.approval ? "approval" : "running";
+    emit({ type: "tool", id: u.id, name: u.name, title: tool.title, input: u.input, status: status0, worker: worker.id, depth: call.depth });
+    const sys = systemOf(tool, u.input);
+    if (ctx.live) {
+      if (tool.name === "handoff") ctx.live.push({ kind: "handoff", worker: worker.id, to: u.input?.worker_id, text: String(u.input?.message ?? "").slice(0, 140) });
+      else ctx.live.push({ kind: "tool", worker: worker.id, system: sys, title: liveTitle(tool, u.input), status: status0, write: !!tool.write, device: u.input?.device ?? u.input?.entity_id ?? null, reason: verdict.reason ?? null });
+      if (status0 === "running") ctx.live.setWorker(worker.id, "acting", liveTitle(tool, u.input));
+    }
     if (verdict.allow === false) {
       await activity(ctx.db, worker.id, "refused", `${tool.title}: ${verdict.reason}`, { tool: u.name, input: u.input });
       return { content: `Refused: ${verdict.reason}`, is_error: true };
@@ -160,13 +174,23 @@ export class Agent {
     try {
       const out = shapeResult(await tool.run(u.input ?? {}, call));
       emit({ type: "tool", id: u.id, name: u.name, title: tool.title, status: "done", worker: worker.id, depth: call.depth });
+      if (ctx.live && tool.name !== "handoff") ctx.live.push({ kind: "tool", worker: worker.id, system: sys, title: liveTitle(tool, u.input), status: "done", write: !!tool.write });
       if (tool.write) await activity(ctx.db, worker.id, "action", `${worker.name}: ${tool.title}`, { tool: u.name, input: u.input });
       return out;
     } catch (err) {
       emit({ type: "tool", id: u.id, name: u.name, title: tool.title, status: "failed", error: err.message, worker: worker.id, depth: call.depth });
+      ctx.live?.push({ kind: "tool", worker: worker.id, system: sys, title: liveTitle(tool, u.input), status: "failed", reason: err.message.slice(0, 120) });
       return { content: `Failed: ${err.message}`, is_error: true };
     }
   }
+}
+
+/** Short words for the Live view: "Switch device · conveyor.belt_2". */
+function liveTitle(tool, input = {}) {
+  const dev = input?.device ?? input?.entity_id;
+  const base = tool.short ?? String(tool.title ?? tool.name).replace(/^[^:]+:\s*/, "");
+  const extra = dev ? ` · ${dev}` : input?.camera ? ` · camera ${input.camera}` : input?.channel && input?.to ? ` · ${input.channel} to ${input.to}` : "";
+  return (base + extra).slice(0, 80);
 }
 
 /** Makes stored messages a valid conversation: starts with a user text turn, roles alternate, tool pairs intact. */

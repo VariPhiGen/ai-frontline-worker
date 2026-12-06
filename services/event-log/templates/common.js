@@ -53,9 +53,11 @@ AFW.toast = function (msg) {
 };
 AFW.topbar = function (pageName, right) {
   var d = AFW.data;
+  var b = d.brand, logo;
+  if (b && b.logo_svg) { logo = AFW.h("div", { class: "logo-svg" }); logo.innerHTML = b.logo_svg; }
   return AFW.h("div", { class: "top" },
-    AFW.h("div", { class: "mark" }, AFW.h("i")),
-    AFW.h("span", { class: "brand" }, d.product || "AI Frontline Worker"),
+    logo || AFW.h("div", { class: "mark" }, AFW.h("i")),
+    b && b.name ? AFW.h("span", { class: "brand2" }, AFW.h("b", null, b.name), AFW.h("small", null, b.tagline || d.product || "")) : AFW.h("span", { class: "brand" }, d.product || "AI Frontline Worker"),
     AFW.h("span", { class: "crumb" }, "/ ", AFW.h("b", null, (d.site && d.site.name) || ""), " / ", pageName),
     AFW.h("div", { class: "live" }, right || [AFW.h("span", { class: "dot" }), "Saved " + AFW.time(d.saved_at)]));
 };

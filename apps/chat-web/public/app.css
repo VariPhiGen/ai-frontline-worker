@@ -124,3 +124,22 @@ body:not(.is-admin) .admin-only{display:none!important}
 .login-page{display:flex;align-items:center;justify-content:center;min-height:100vh;background:var(--sidebar)}
 .login{width:min(440px,92vw);display:flex;flex-direction:column;gap:18px}.logo-l{display:flex;align-items:center;gap:12px;font-size:20px;justify-content:center}
 .login .fld input{height:46px}.err{color:#B42318;margin:0;min-height:1em}
+
+/* ── Brand ── */
+.blogo{width:34px;height:36px;flex:none}.blogo.lg{width:56px;height:58px}
+.bname{display:flex;flex-direction:column;line-height:1.1}.bname b{font-size:21px;letter-spacing:-.01em}.bname small{font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:3px}
+.logo-l .bname b{font-size:28px}.logo-l .bname small{font-size:13px}
+a.item{text-decoration:none}.item .ext{margin-left:auto;color:var(--muted);font-size:14px}.panel.showcase{background:linear-gradient(100deg,#0E1729,#2A1550);color:#fff;border:0}.panel.showcase .sub{color:#B8BFD9}a.btn{display:inline-flex;align-items:center;text-decoration:none}
+
+/* ── Integrations ── */
+.catalog{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.ccard{text-align:left;display:flex;flex-direction:column;gap:6px;padding:14px 16px;border:1px solid var(--border);border-radius:14px;background:#fff;cursor:pointer;font:inherit;color:var(--text)}
+.ccard:hover{border-color:var(--accent);box-shadow:0 4px 18px rgba(0,0,0,.06)}
+.ccard b{font-size:17px}.csum{font-size:14px;color:var(--muted)}.ctop{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.vendor{font-size:12px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctype{font-size:12px;font-family:var(--mono);color:#55534E;margin-top:auto}
+.badge{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;padding:2px 8px;border-radius:8px}
+.badge.official{background:#E7F6EE;color:#14774A}.badge.community{background:#EEF0FF;color:#3D43C9}.badge.generic{background:#F3F2EF;color:#55534E}
+.chips button.on{background:var(--accent-soft);border-color:#F1C9B9;color:var(--accent-text);font-weight:600}
+.modrow{flex-wrap:wrap}.modrow .mname{width:200px}.modrow input{height:38px;border:1px solid var(--strong);border-radius:8px;padding:0 10px;font:inherit;font-size:14px;flex:1;min-width:150px}
+.mono-ta{font-family:var(--mono);font-size:13px}.bigcode{display:block;font-family:var(--mono);font-size:14px;background:#F6F5F2;padding:12px;border-radius:10px;word-break:break-all}

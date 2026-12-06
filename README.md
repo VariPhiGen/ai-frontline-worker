@@ -58,10 +58,32 @@ message / alert / schedule / WhatsApp / API
 - **Learning with a person in charge:** after a job, the Brain saves a lesson and can propose a workflow change. Nothing changes until an admin accepts it (Control panel → Needs you).
 - **Team:** workers hand work to each other (`handoff`). **Team live** shows everything they do.
 
+## Live view (show it to clients)
+
+Open **Live view** from the sidebar (or `/live`). It's a full-screen view of every worker and every system it works through, driven by real engine events:
+
+- alerts arriving, sirens and PA through Home Assistant/VMS, WhatsApp and calls through Sumi, ERP/SAP updates, hand-offs between workers;
+- blocked actions flashing red ("a person must do this");
+- the live job's steps, today's numbers and what needs a person.
+
+For a TV at a stall or in a control room, use **Control panel → Copy TV link**. It opens `/live?kiosk=1&t=…` without signing in, and it's read-only. Making a new link turns off the old one. Add `&loop=5` to the normal `/live` (signed in as admin) to fire a sample alert every 5 minutes.
+
 ## Connect other systems
 
 - **Plant modules:** set `VMS_URL`, `HOME_ASSISTANT_URL` (+ `HOME_ASSISTANT_TOKEN`), `ERP_URL`, `PEOPLE_URL`, `SUMI_URL` and `TRAINING_URL` in `.env`. The module APIs are described in `tools/openapi/`.
-- **Any other system:** copy `config/connectors.example.json` to `config/connectors.json` and add OpenAPI services (SAP, Maximo, HRMS…) or MCP servers (for example a read-only SCADA gateway). Then go to **Settings → Connected systems → Reload**. Changes made in outside systems always need approval.
+- **Settings → Integrations** has a catalog of ready-made connections, each with a form and a **Test** button:
+  - Home Assistant (its built-in MCP server)
+  - SAP S/4HANA (OData/OpenAPI, or an MCP gateway: SAP Integration Suite, AWS for SAP)
+  - Oracle Database (ORDS `/mcp` or SQLcl)
+  - Microsoft Dynamics 365 ERP (MCP)
+  - OPC UA for PLC/SCADA (community MCP servers, read-only)
+  - any MCP server (link or command)
+  - any REST API with an OpenAPI file
+  
+  Keys are stored encrypted. Changes in outside systems always need approval; read-only integrations only get the tools that look.
+- **Any VMS or camera AI, without knowing its API:** go to Settings → Integrations → **Any VMS or camera AI** and paste one sample event. Press **Find fields**, check the mapping and translate their words to ours (for example "Person in danger zone" = `person_in_zone`), then **Test** and **Save**. Then put the link it gives you in the VMS's HTTP/webhook action (Milestone rules, Genetec, Hikvision, Axis, Frigate and others can send one). Its alerts then start the matching workflow.
+- The plant module addresses (VMS, Home Assistant, ERP, People, Sumi, training) can also be set in Settings → Integrations instead of `.env`.
+- `config/connectors.json` still works for setups you keep in files.
 - **WhatsApp:** go to Settings → Channels and enter the Meta Cloud API token, phone number ID, app secret and verify token. The webhook is `https://<domain>/channels/whatsapp`.
 - **Telegram:** go to Settings → Channels, enter the bot token from @BotFather, then press **Connect** (this needs https).
 
