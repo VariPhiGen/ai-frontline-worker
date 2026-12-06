@@ -5,7 +5,7 @@
 
 export const STEP_TYPES = [
   "trigger", "ai_check", "decide", "act", "talk", "assign",
-  "record", "wait_human", "learn", "close", "follow_up"
+  "record", "wait_human", "learn", "close", "follow_up", "human_review"
 ] as const;
 export type StepType = (typeof STEP_TYPES)[number];
 
@@ -35,6 +35,7 @@ export function outcomesFor(step: Step): string[] {
   switch (step.type) {
     case "ai_check": return ["pass", "low_confidence", "failed"];
     case "wait_human": return ["acknowledged", "timeout"];
+    case "human_review": return ["confirmed", "rejected", "timeout"];
     case "decide": return [...(step.options ?? ["yes", "no"]), "failed"];
     default: return ["done", "failed"];
   }
@@ -96,6 +97,8 @@ export function resolveOutcome(step: Step, report: { status: Status; outcome?: s
   if (report.status === "failed") return "failed";
   if (report.status !== "done") return null;
   if (step.type === "ai_check") {
+    // An adaptive check sends its own outcome (its threshold moves with human feedback).
+    if (report.outcome && outcomesFor(step).includes(report.outcome)) return report.outcome;
     if (typeof report.confidence === "number") {
       return report.confidence >= (step.min_confidence ?? 0.85) ? "pass" : "low_confidence";
     }
@@ -172,6 +175,12 @@ export function deviceBlocked(device: string | undefined, patterns: string[]): b
     const re = new RegExp("^" + p.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");
     return re.test(device);
   });
+}
+
+/** A step that only STOPS or switches OFF a device (never starts it). */
+export function isStopAction(x: { service?: unknown; action?: unknown } | undefined): boolean {
+  const v = String(x?.service ?? x?.action ?? "").toLowerCase();
+  return ["stop", "turn_off", "off", "emergency_stop", "halt"].includes(v);
 }
 
 /** Builds the per-step state from event rows (rows in insert order). */

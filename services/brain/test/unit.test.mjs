@@ -146,3 +146,24 @@ test("live view knows which system a tool touches", () => {
   assert.equal(systemOf({ group: "channels" }, { channel: "call" }), "sumi");
   assert.equal(systemOf({ group: "home_assistant" }), "home_assistant");
 });
+
+test("stop-only unlock and per-action policy", () => {
+  const s2 = { ...site, safety: { ...site.safety, allow_stop: ["conveyor.*"] }, brain: { policy: { send_message: "ask", "vms__vmsGate": "auto", memory_save: "never" } } };
+  const brain = { id: "brain", name: "Brain", kind: "brain", may_control: ["siren.*"] };
+  assert.equal(checkTool({ worker: brain, tool: ha, input: { domain: "switch", service: "turn_off", entity_id: "conveyor.belt_2" }, site: s2 }).allow, true, "brain may stop");
+  assert.equal(checkTool({ worker: brain, tool: ha, input: { domain: "switch", service: "turn_on", entity_id: "conveyor.belt_2" }, site: s2 }).allow, false, "never start");
+  assert.equal(checkTool({ worker: conveyorWorker, tool: ha, input: { service: "turn_off", entity_id: "conveyor.belt_2" }, site: s2 }).allow, false, "only the brain");
+  assert.equal(checkTool({ worker: brain, tool: ha, input: { service: "turn_off", entity_id: "crane.bay1" }, site: s2 }).allow, false, "crane still blocked");
+  assert.ok(checkTool({ worker: brain, tool: { name: "send_message", write: true, group: "channels" }, input: {}, site: s2, caller: { channel: "app" } }).approval);
+  assert.equal(checkTool({ worker: { ...brain, may_control: ["gate.*"] }, tool: { name: "vms__vmsGate", write: true, group: "vms" }, input: { device: "gate.main" }, site: s2 }).allow, true);
+  assert.equal(checkTool({ worker: brain, tool: { name: "memory_save", group: "memory" }, input: {}, site: s2 }).allow, false);
+});
+
+import { suggestThreshold } from "../src/models.mjs";
+test("threshold moves with human feedback, slowly down, quickly up", () => {
+  const good = Array.from({ length: 12 }, (_, i) => ({ score: 0.72 + i * 0.01, verdict: "confirmed" }));
+  assert.equal(suggestThreshold(good, 0.9), 0.85, "steps down at most 0.05");
+  assert.equal(suggestThreshold(good.slice(0, 5), 0.9), 0.9, "needs enough reviews");
+  const bad = [...good, { score: 0.88, verdict: "false_alarm" }];
+  assert.ok(suggestThreshold(bad, 0.85) >= 0.89, "a confident false alarm raises it");
+});

@@ -6,6 +6,7 @@
   var toast = function (m, b) { return U().toast(m, b); };
   var KINDS = [["watch", "Watch worker (one hazard, one area)"], ["follow_up", "Follow-up agent (chases people)"], ["inspector", "Inspector (checks images)"], ["other", "Other"], ["manager", "Manager"], ["brain", "Brain"]];
   var join = function (a) { return (a || []).join(", "); };
+  var POL = [["channels", "Send WhatsApp / calls"], ["home_assistant", "Switch devices"], ["vms", "VMS: PA, siren"], ["followups", "Follow-ups"], ["erp", "Work orders"], ["people", "Assign people"], ["workflows", "Workflows"], ["connectors", "Outside systems"]];
   function field(label, input, hint, wide) { return h("label", { class: "fld" + (wide ? " wide" : "") }, h("span", null, label), input, hint ? h("small", null, hint) : null); }
   function text(name, value, ph) { return h("input", { type: "text", name: name, value: value || "", placeholder: ph || "" }); }
 
@@ -52,6 +53,11 @@
           field("Extra instructions", h("textarea", { name: "instructions", rows: "4", placeholder: "How this worker should behave, in plain words. E.g. Always WhatsApp Meena first. Speak Hindi to workers, English to managers." }, (cur && cur.instructions) || ""), null, true),
           field("Tools", toolBox, "None ticked = the usual tools for its type. Plant status, memory, team and routines are always on.", true),
           field("Answers on", chanBox, "Set up WhatsApp and Telegram in Settings → Channels.", false),
+          field("Custom settings", h("textarea", { name: "settings_text", rows: "4", placeholder: "One per line: name = value\nshift_start = 06:00\nescalate_after_min = 10\nsupervisor = Ravi K." }, Object.keys((cur && cur.settings) || {}).map(function (k) { return k + " = " + cur.settings[k]; }).join("\n")), "The worker reads these and uses them. Change them any time.", true),
+          field("This worker's approval rules", h("div", { class: "checks pol" }, POL.map(function (p) {
+            var v = ((cur && cur.policy) || {})[p[0]] || "";
+            return h("label", { class: "polr" }, h("span", null, p[1]), h("select", { name: "pol:" + p[0] }, [["", "Plant default"], ["auto", "Automatic"], ["ask", "Ask a person"], ["never", "Never"]].map(function (o) { return h("option", { value: o[0], selected: v === o[0] ? "selected" : null }, o[1]); })));
+          })), "Overrides Settings → Safety for this worker only.", true),
           field("Status", status)),
         h("div", { class: "factions" },
           h("button", { type: "submit", class: "btn primary" }, isNew ? "Create worker" : "Save changes"),
@@ -63,7 +69,9 @@
       form.onsubmit = function (e) {
         e.preventDefault();
         var d = {};
-        Array.prototype.forEach.call(form.elements, function (el) { if (el.name && !el.disabled && el.type !== "checkbox") d[el.name] = el.value; });
+        Array.prototype.forEach.call(form.elements, function (el) { if (el.name && !el.disabled && el.type !== "checkbox" && el.name.indexOf("pol:") !== 0 && el.name !== "settings_text") d[el.name] = el.value; });
+        d.settings = {}; String(form.querySelector("[name=settings_text]").value || "").split("\n").forEach(function (l) { var i = l.indexOf("="); if (i > 0) d.settings[l.slice(0, i).trim()] = l.slice(i + 1).trim(); });
+        d.policy = {}; Array.prototype.forEach.call(form.querySelectorAll("select[name^='pol:']"), function (sel) { if (sel.value) d.policy[sel.name.slice(4)] = sel.value; });
         ["zones", "languages", "may_control"].forEach(function (k) { d[k] = d[k].split(",").map(function (s) { return s.trim(); }).filter(Boolean); });
         d.tools = Array.prototype.map.call(form.querySelectorAll("input[name=tool]:checked"), function (x) { return x.value; });
         d.channels = Array.prototype.map.call(form.querySelectorAll("input[name=channel]:checked"), function (x) { return x.value; });

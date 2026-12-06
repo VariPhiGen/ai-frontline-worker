@@ -13,8 +13,10 @@ import { Channels } from "./channels.mjs";
 import { Runner } from "./runner.mjs";
 import { Settings, Users } from "./settings.mjs";
 import { Live } from "./live.mjs";
+import { Models } from "./models.mjs";
+import { People } from "./people.mjs";
 import { CATALOG, mapEvent } from "./catalog.mjs";
-import { httpCall } from "./clients.mjs";
+import { httpCall, moduleBase, mod, fetchBytes, moduleHeaders } from "./clients.mjs";
 import { randomBytes } from "node:crypto";
 
 export async function buildApp(opts = {}) {
@@ -36,8 +38,8 @@ export async function buildApp(opts = {}) {
     const ap = s.safety?.approvals ?? {};
     return {
       ...site,
-      safety: { ...site.safety, blocked_devices: [...new Set([...(site.safety?.blocked_devices ?? []), ...extra])] },
-      brain: { ...site.brain, approvals: { ...(site.brain?.approvals ?? {}), ...(ap.tools ? { tools: ap.tools } : {}), ...(ap.devices ? { devices: ap.devices } : {}) } }
+      safety: { ...site.safety, blocked_devices: [...new Set([...(site.safety?.blocked_devices ?? []), ...extra])], allow_stop: s.safety?.allow_stop ?? [] },
+      brain: { ...site.brain, policy: s.safety?.policy ?? {}, approvals: { ...(site.brain?.approvals ?? {}), ...(ap.tools ? { tools: ap.tools } : {}), ...(ap.devices ? { devices: ap.devices } : {}) } }
     };
   };
   ctx.tools = new Tools(ctx);
@@ -48,9 +50,14 @@ export async function buildApp(opts = {}) {
   ctx.channels = new Channels(ctx);
   ctx.runner = new Runner(ctx);
   ctx.live = new Live(ctx);
+  ctx.models = new Models(ctx);
+  ctx.people = new People(ctx);
+  ctx.appUrl = env.chatPublicUrl;
   await ctx.tools.load();
   await ctx.users.seed();
   if (!opts.noSeed) await ctx.routines.seed();
+  // First start: fill the People directory from the People module (the roster), if it answers.
+  if (!opts.noSeed && (await ctx.people.count()) === 0) ctx.people.importFromModule().catch(() => {});
 
   const app = Fastify({ logger: opts.logger ?? { level: process.env.LOG_LEVEL ?? "info" }, bodyLimit: 8 * 1024 * 1024 });
   app.decorate("ctx", ctx);
@@ -186,6 +193,36 @@ export async function buildApp(opts = {}) {
   });
   app.get("/api/tool-groups", R, async () => ctx.tools.groups());
   app.post("/api/connectors/reload", A, async () => { await ctx.tools.load(); return ctx.tools.connectors.summary(); });
+
+  // ── People directory and the Sumi brief ────────────────
+  app.get("/api/people", R, async (req) => ctx.people.list({ ...req.query, all: true }));
+  app.put("/api/people/:id", A, async (req) => ctx.people.save({ ...(req.body ?? {}), id: req.params.id === "new" ? undefined : req.params.id }, who(req).user));
+  app.delete("/api/people/:id", A, async (req) => ctx.people.remove(req.params.id));
+  app.post("/api/people/import", A, async () => ctx.people.importFromModule());
+  app.post("/api/people/:id/contact", W, async (req) => {
+    const p = await ctx.people.get(req.params.id);
+    if (!p) throw Object.assign(new Error("not found"), { status: 404 });
+    return ctx.channels.send({ channel: req.body?.channel ?? p.channels?.[0] ?? "whatsapp", to: p.name, text: req.body?.text ?? "Test message from the AI Frontline Worker", language: p.language });
+  });
+  app.get("/api/sumi/brief", R, async () => (await ctx.settings.get()).sumi ?? {});
+  app.put("/api/sumi/brief", A, async (req) => { await ctx.settings.save("sumi", { brief: req.body?.brief ?? "", faq: req.body?.faq ?? "" }, who(req).user); return (await ctx.settings.get()).sumi; });
+
+  // ── Human review and model learning ─────────────────────
+  app.get("/api/reviews", R, async (req) => ctx.models.list(req.query.status));
+  app.post("/api/reviews/:id", W, async (req) => ctx.models.decide(req.params.id, req.body?.verdict, req.body?.note, who(req).user));
+  app.get("/api/models", R, async () => ctx.models.summary());
+  app.get("/api/reviews/:id/image", R, async (req, reply) => {
+    const r = (await db.query(`SELECT snapshot_id, camera FROM brain_reviews WHERE id=$1`, [req.params.id])).rows[0];
+    if (!r) return reply.code(404).send({ error: "not found" });
+    try {
+      let url;
+      if (r.snapshot_id) url = `${moduleBase(ctx.site, "vms")}/snapshots/${encodeURIComponent(r.snapshot_id)}`;
+      else { const s = await mod(ctx.site, "vms", "/snapshot", "POST", { camera: r.camera }); url = new URL(s.url, moduleBase(ctx.site, "vms") + "/").toString(); }
+      let img;
+      try { img = await fetchBytes(url, moduleHeaders("vms")); } catch { img = await fetchBytes(url + ".svg", moduleHeaders("vms")); }
+      return reply.type(img.type || "application/octet-stream").header("cache-control", "private, max-age=300").send(img.bytes);
+    } catch (err) { return reply.code(404).send({ error: err.message }); }
+  });
 
   // ── Live view ───────────────────────────────────────────
   app.get("/api/live/state", R, async () => ctx.live.state());

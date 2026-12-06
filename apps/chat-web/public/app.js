@@ -80,7 +80,10 @@
 
   function renderWorkers() {
     $("workers").textContent = "";
-    cfg.workers.forEach(function (w) {
+    var q = ($("wsearch").value || "").toLowerCase();
+    $("wcount").textContent = cfg.workers.length > 6 ? "· " + cfg.workers.length : "";
+    $("wsearch").hidden = cfg.workers.length <= 6;
+    cfg.workers.filter(function (w) { return !q || (w.name + " " + (w.about || "") + " " + (w.code || "")).toLowerCase().indexOf(q) >= 0; }).forEach(function (w) {
       $("workers").append(h("button", { class: "item" + (w.status === "paused" ? " paused" : ""), "data-worker": w.id, title: w.status === "paused" ? "Paused" : w.about || "", onclick: function () { pick(w.id); } }, h("span", { class: "av" }, w.initials || w.name[0]), w.name));
     });
     if (cfg.user.role === "admin") $("workers").append(h("button", { class: "item add", onclick: function () { window.AFWWorkers.openForm(null); } }, h("span", { class: "av plus" }, "+"), "New worker"));
@@ -93,8 +96,11 @@
   }
 
   function show(view) {
-    ["control", "team", "settings", "chat"].forEach(function (v) { $(v).hidden = v !== view; });
-    ["nav-control", "nav-team", "nav-settings"].forEach(function (id) { $(id).classList.toggle("on", id === "nav-" + view); });
+    ["control", "team", "settings", "reviews", "people", "flows", "chat"].forEach(function (v) { $(v).hidden = v !== view; });
+    ["nav-control", "nav-team", "nav-settings", "nav-reviews", "nav-people", "nav-flows"].forEach(function (id) { $(id).classList.toggle("on", id === "nav-" + view); });
+    if (view === "reviews" && window.AFWReviews) window.AFWReviews.open(); else if (window.AFWReviews) window.AFWReviews.stop();
+    if (view === "people" && window.AFWPeople) window.AFWPeople.open();
+    if (view === "flows" && window.AFWFlows) window.AFWFlows.open();
     if (view !== "chat") Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.remove("on"); });
     $("side").classList.remove("open");
     if (window.AFWControl) { if (view === "control") window.AFWControl.start(); else window.AFWControl.stop(); }
@@ -288,6 +294,13 @@
   $("nav-control").onclick = function () { show("control"); };
   $("nav-team").onclick = function () { show("team"); };
   $("nav-settings").onclick = function () { show("settings"); };
+  $("nav-reviews").onclick = function () { show("reviews"); };
+  $("nav-people").onclick = function () { show("people"); };
+  $("nav-flows").onclick = function () { show("flows"); };
+  $("wsearch").addEventListener("input", function () { renderWorkers(); });
+  function reviewBadge() { api("GET", "/api/reviews?status=pending").then(function (l) { $("rbadge").hidden = !l.length; $("rbadge").textContent = l.length; }).catch(function () {}); }
+  setInterval(reviewBadge, 10000); setTimeout(reviewBadge, 1500);
+  if (/[?&]review=/.test(location.search)) setTimeout(function () { show("reviews"); }, 800);
   $("logout").onclick = function () { api("POST", "/api/auth/logout", {}).then(function () { location.href = "/login"; }); };
   function scroll() { var t = $("thread"); t.scrollTop = t.scrollHeight; }
   function grow() { var i = $("input"); i.style.height = "auto"; i.style.height = Math.min(200, i.scrollHeight) + "px"; }

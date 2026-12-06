@@ -116,24 +116,45 @@
   }
 
   // ── Safety & runner ──
+  var ACTIONS = [
+    ["home_assistant", "Switch devices (siren, beacon, lights)", "auto"], ["vms", "VMS: PA, siren, snapshots", "auto"], ["vms__vmsGate", "Open or close gates", "ask"],
+    ["channels", "Send WhatsApp, Telegram, calls, email", "auto"], ["followups", "Start or close follow-ups", "auto"], ["people", "Assign jobs to people", "auto"],
+    ["erp", "Create work orders", "auto"], ["erp__erpCloseWorkOrder", "Close work orders", "ask"], ["training", "Send clips and feedback to model training", "auto"],
+    ["workflow_start", "Start a workflow by chat", "ask"], ["workflow_save", "Change a workflow", "ask"], ["workers", "Create or change workers", "ask"],
+    ["connectors", "Change data in outside systems (SAP, Oracle…)", "ask"], ["routines", "Create routines", "auto"], ["memory", "Remember things", "auto"]
+  ];
   function safety() {
     var s = JSON.parse(JSON.stringify(S.safety)), r = JSON.parse(JSON.stringify(S.runner));
+    var policy = s.policy || {};
     var extra = inp(list(s.extra_blocked_devices), "e.g. press.*, furnace.door.*");
-    var apTools = inp(list((s.approvals || {}).tools), "Default: gate, close work order, workflow and worker changes");
-    var apDev = inp(list((s.approvals || {}).devices), "Default: gate.*, pa.all*");
+    var stopOn = sw((s.allow_stop || []).length > 0);
+    var stopList = inp(list((s.allow_stop || []).length ? s.allow_stop : ["conveyor.*"]), "conveyor.*");
     var auto = sw(r.auto_run), review = sw(r.after_action_review);
+    var selects = {};
+    var rows = ACTIONS.map(function (a) {
+      var cur = policy[a[0]] || (a[0] === "connectors" ? null : null) || "";
+      var sel = h("select", null, [["", "Default (" + (a[2] === "ask" ? "ask a person" : "automatic") + ")"], ["auto", "Automatic"], ["ask", "Ask a person"], ["never", "Never"]].map(function (o) { return h("option", { value: o[0], selected: cur === o[0] ? "selected" : null }, o[1]); }));
+      selects[a[0]] = sel;
+      return h("div", { class: "rowi" }, h("div", { class: "grow" }, a[1]), sel);
+    });
     return h("div", { class: "stack" },
+      h("div", { class: "panel" }, h("h2", null, "What AI workers may do on their own"),
+        h("div", { class: "sub" }, "Automatic = they just do it and it is logged. Ask a person = an Approve card appears. Never = refused. Anything asked from WhatsApp or Telegram that changes something always waits for a person."),
+        h("div", { class: "rows policy" }, rows)),
       h("div", { class: "panel" }, h("h2", null, "Never allowed"),
-        h("div", { class: "sub" }, "Conveyor, crane and power isolation are always blocked for every worker. You can add more; you cannot remove those."),
+        h("div", { class: "sub" }, "Conveyor, crane and power isolation are blocked for every worker. You can add more; you cannot remove those."),
         h("div", { class: "chips" }, ["conveyor.*", "crane.*", "power.isolation.*"].map(function (d) { return h("span", { class: "chip mono" }, d); })),
         field("Also block", extra, "Device patterns, comma-separated")),
-      h("div", { class: "panel" }, h("h2", null, "Needs a person to approve"),
-        h("div", { class: "fgrid" }, field("Tools", apTools, "Tool names or patterns; empty = default"), field("Devices", apDev, "Device patterns; empty = default"))),
+      h("div", { class: "panel stopbox" },
+        h("div", { class: "row-h" }, h("div", null, h("h2", null, "Allow AI to STOP these devices"), h("div", { class: "sub" }, "Lets a workflow (and the Brain) stop or switch off a blocked device in an emergency, e.g. stop the belt when a person is in the danger zone. Starting or restarting stays a person's job, always. Leave off if a safety PLC already stops it.")), stopOn),
+        field("Devices the AI may stop", stopList, "Patterns, e.g. conveyor.*  (cranes and power isolation are not recommended)")),
       h("div", { class: "panel" },
         h("div", { class: "row-h" }, h("div", null, h("h2", null, "Run workflows automatically"), h("div", { class: "sub" }, "When an alert arrives, the Brain runs the matching workflow at once.")), auto),
         h("div", { class: "row-h" }, h("div", null, h("h2", null, "After-action review"), h("div", { class: "sub" }, "After each job, the Brain writes a short review and may propose a better workflow for you to accept.")), review)),
       h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: function () {
-        save("safety", { extra_blocked_devices: split(extra.value), approvals: { tools: apTools.value.trim() ? split(apTools.value) : null, devices: apDev.value.trim() ? split(apDev.value) : null } })
+        var pol = {}; Object.keys(selects).forEach(function (k) { if (selects[k].value) pol[k] = selects[k].value; });
+        var allowStop = stopOn.classList.contains("on") ? split(stopList.value).filter(function (p) { return !/^(power|crane)/.test(p) || confirm("Allow AI to stop " + p + "? This is not recommended."); }) : [];
+        save("safety", { extra_blocked_devices: split(extra.value), approvals: s.approvals || { tools: null, devices: null }, allow_stop: allowStop, policy: pol })
           .then(function () { return save("runner", { auto_run: auto.classList.contains("on"), after_action_review: review.classList.contains("on") }); });
       } }, "Save")));
   }

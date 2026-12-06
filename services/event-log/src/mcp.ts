@@ -76,7 +76,8 @@ export function buildMcp(svc: Service, workers?: import("./workers.js").WorkerSt
       may_control: z.array(z.string()).optional().describe("Devices it may switch, e.g. siren.conveyor_2. Conveyor, crane and power isolation are always refused."),
       may_not_control: z.array(z.string()).optional(), reports_to: z.string().optional(), learns_from: z.string().optional(),
       bot: z.string().optional().describe("Bot name"), status: z.enum(["active", "paused"]).optional(),
-      model: z.string().optional(), instructions: z.string().optional(), tools: z.array(z.string()).optional(), channels: z.array(z.string()).optional()
+      model: z.string().optional(), instructions: z.string().optional(), tools: z.array(z.string()).optional(), channels: z.array(z.string()).optional(),
+      settings: z.record(z.string(), z.string()).optional(), policy: z.record(z.string(), z.enum(["auto", "ask", "never"])).optional()
     };
     s.registerTool("worker_list", { description: "All workers with their cards." }, wrap(async () => workers.list()));
     s.registerTool("worker_create", { description: "Create a worker AFTER a person approved its card in chat.", inputSchema: { ...wshape, name: z.string(), id: z.string().optional() } },

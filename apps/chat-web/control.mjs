@@ -40,7 +40,8 @@ export function registerControl(app, o) {
   const TRIGGERS = {
     conveyor: { type: "vms_alert", module: "vms", alert: "person_in_zone", zone: "conveyor-2", camera: "14", text: "Person in conveyor 2 danger zone" },
     "lone-worker": { type: "vms_alert", module: "vms", alert: "no_motion", zone: "yard", camera: "6", text: "No motion for 5 min in the yard" },
-    permit: { type: "vms_alert", module: "vms", alert: "person_in_restricted_zone", zone: "substation", camera: "22", text: "Person entered the substation" }
+    permit: { type: "vms_alert", module: "vms", alert: "person_in_restricted_zone", zone: "substation", camera: "22", text: "Person entered the substation" },
+    "conveyor-1": { type: "vms_alert", module: "vms", alert: "person_in_zone", zone: "conveyor-1", camera: "15", text: "Person near conveyor 1" }
   };
   app.post("/api/control/alert", { preHandler: admin }, async (req, reply) => {
     const { kind = "conveyor", confidence } = req.body ?? {};

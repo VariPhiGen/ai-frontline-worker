@@ -1,6 +1,6 @@
 // Settings edited from the app (Settings page). Secrets are stored encrypted and only ever shown masked.
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { env } from "./config.mjs";
+import { env, loadSite } from "./config.mjs";
 import { PRESETS } from "./llm.mjs";
 import { setModuleOverrides } from "./clients.mjs";
 
@@ -30,6 +30,10 @@ function walk(obj, fn, key = "") {
   return fn(key, obj);
 }
 
+function siteAllowStop() {
+  try { return loadSite().safety?.allow_stop ?? []; } catch { return []; }
+}
+
 /** Defaults come from environment variables so an .env-only setup keeps working. */
 export function defaults() {
   const preset = env.provider === "anthropic" ? "claude" : env.provider === "openai" ? (/11434/.test(env.openaiBaseUrl) ? "ollama" : "custom") : "offline";
@@ -50,12 +54,13 @@ export function defaults() {
       telegram: { token: env.telegramToken, secret: env.telegramSecret, default_worker: env.telegramWorker },
       whatsapp: { token: env.waToken, phone_id: env.waPhoneId, app_secret: env.waAppSecret, verify_token: env.waVerifyToken, graph_version: env.waGraphVersion, default_worker: env.waWorker }
     },
-    safety: { extra_blocked_devices: [], approvals: { tools: null, devices: null } },
+    safety: { extra_blocked_devices: [], approvals: { tools: null, devices: null }, allow_stop: siteAllowStop(), policy: {} },
     runner: { auto_run: env.autoRun, after_action_review: env.reviewAfterClose },
     live: { token: null },
     modules: {},
     connectors: [],
-    inboxes: []
+    inboxes: [],
+    sumi: { brief: "You call or message plant workers for VariPhi's AI Frontline Worker. Be short and polite, speak their language, and say clearly what they must do and why. If you don't know an answer, say a supervisor will call back.", faq: "" }
   };
 }
 
@@ -90,7 +95,7 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "sumi"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
     const stored = walk(next, (k, v) => (SECRET_FIELDS.has(k) && v ? encrypt(v) : v));

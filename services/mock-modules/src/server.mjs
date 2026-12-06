@@ -58,7 +58,8 @@ const alerts = [];
 const ALERT_KINDS = {
   "conveyor": { alert: "person_in_zone", zone: "conveyor-2", camera: "14", text: "Person in conveyor 2 danger zone" },
   "lone-worker": { alert: "no_motion", zone: "yard", camera: "6", text: "No motion for 5 min in the yard", for_s: 300 },
-  "permit": { alert: "person_in_restricted_zone", zone: "substation", camera: "22", text: "Person entered the substation" }
+  "permit": { alert: "person_in_restricted_zone", zone: "substation", camera: "22", text: "Person entered the substation" },
+  "conveyor-1": { alert: "person_in_zone", zone: "conveyor-1", camera: "15", text: "Person near conveyor 1" }
 };
 app.get("/vms/cameras", async () => cameras);
 app.get("/vms/alerts", async (req) => alerts.filter((a) => !req.query.zone || a.zone === req.query.zone).slice(0, 50));
@@ -181,6 +182,21 @@ app.get("/sumi/conversations/:id", async (req, reply) => convos.get(req.params.i
 app.get("/training/models", async () => [
   { id: "person-in-zone", version: "2026.11", score: 0.94 }, { id: "no-motion", version: "2026.10", score: 0.89 }, { id: "ppe", version: "2026.09", score: 0.91 }
 ]);
+// Second-opinion check: the sample model gets a little better with each piece of feedback.
+const feedback = [];
+app.post("/training/check", async (req) => {
+  const b = req.body ?? {};
+  const learned = Math.min(0.08, feedback.filter((f) => f.model === (b.model ?? "person-in-zone")).length * 0.004);
+  const score = Number(b.score ?? Math.min(0.99, 0.62 + Math.random() * 0.36 + learned).toFixed(2));
+  note("training", "check", `${b.model ?? "model"} on ${b.event_id ?? "?"}: ${score}`);
+  return { model: b.model ?? "person-in-zone", version: "2026.11", score, checked_at: new Date().toISOString() };
+});
+app.post("/training/feedback", async (req) => {
+  const f = { id: id("FB"), at: new Date().toISOString(), ...(req.body ?? {}) };
+  feedback.push(f);
+  note("training", "feedback", `${f.model}: ${f.verdict}${f.note ? " · " + f.note : ""}`);
+  return { feedback_id: f.id, queued_for_training: true, dataset_size: feedback.filter((x) => x.model === f.model).length };
+});
 app.post("/training/clips", async (req) => { const c = { id: id("CLIP"), status: "queued_for_review", ...(req.body ?? {}) }; note("training", "clip", c.reason ?? ""); return c; });
 
 // ── Control panel ─────────────────────────────────────────

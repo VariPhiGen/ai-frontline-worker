@@ -134,3 +134,5 @@ ALTER TABLE workers ADD COLUMN IF NOT EXISTS model text;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS instructions text NOT NULL DEFAULT '';
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS tools jsonb NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS channels jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS policy jsonb NOT NULL DEFAULT '{}'::jsonb;

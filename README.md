@@ -58,6 +58,15 @@ message / alert / schedule / WhatsApp / API
 - **Learning with a person in charge:** after a job, the Brain saves a lesson and can propose a workflow change. Nothing changes until an admin accepts it (Control panel → Needs you).
 - **Team:** workers hand work to each other (`handoff`). **Team live** shows everything they do.
 
+## What you can set up in the app
+
+- **Workers** (`+ New worker`, or ask the Manager in chat): as many as you need. Each has its own model, instructions, tools, devices it may switch, zones, languages, channels and **custom settings** (`shift_start = 06:00`…), plus **its own approval rules**. The Conveyor Worker is only an example.
+- **Workflows** (sidebar → Workflows): a visual builder. Click a box to edit a step, and pick what happens on each outcome (pass, low confidence, confirmed, false alarm, timeout…). **Check** it, then **Save new version**. Running jobs keep the version they started with.
+- **Approvals** (Settings → Safety): set each action to Automatic, Ask a person, or Never. Most actions are automatic. Anything asked from WhatsApp or Telegram that changes something always waits for a person.
+- **Conveyors:** "Allow AI to STOP these devices" is on for `conveyor.*`, because the VMS / Home Assistant stops the belt and the worker sends the same stop after the alert. Starting a belt is always a person's job. Cranes and power isolation stay blocked.
+- **People** (sidebar → People): one directory with numbers, WhatsApp, Telegram, email, shift, language and preferred channel order. Workflows find people by role and zone. Sumi makes calls and sends WhatsApp in local languages; the WhatsApp/Telegram bots are used when a person has them. The **Sumi brief** (what the call agent knows) can be edited here, and workers add answers to it when Sumi missed a question.
+- **Reviews and learning** (sidebar → Reviews): in workflows with an *AI check* set to "learn the threshold", alerts the model is sure about run automatically. The rest go to a person (Yes it's real / False alarm + note). Each answer goes to the model-training module, and the threshold moves: down by at most 0.05 at a time once people agree with the model often enough, and straight back up after a confident false alarm. The **automatic share** rises as the model proves itself. The example workflow *Conveyor 1 · AI check with human feedback* shows the full loop: stop belt → model check → person review → feedback to training → PA, call supervisor, work order.
+
 ## Live view (show it to clients)
 
 Open **Live view** from the sidebar (or `/live`). It's a full-screen view of every worker and every system it works through, driven by real engine events:

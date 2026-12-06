@@ -4,7 +4,7 @@ import type { Db } from "./db.js";
 import type { SiteConfig } from "./config.js";
 import {
   type Spec, type Step, type Status, validateSpec, entrySteps, stepById, resolveOutcome,
-  nextSteps, deadSteps, notTakenReason, deviceBlocked, stateFromRows, runClosed, STATUSES
+  nextSteps, deadSteps, notTakenReason, deviceBlocked, isStopAction, stateFromRows, runClosed, STATUSES
 } from "./engine.js";
 
 export class HttpError extends Error {
@@ -19,6 +19,29 @@ export interface StepReport {
 
 export class Service {
   constructor(public db: Db, public site: SiteConfig) {}
+
+  /**
+   * Blocked devices (conveyor, crane, power isolation) are refused for every worker.
+   * One exception an admin can switch on in Settings → Safety: a workflow step may STOP
+   * a device listed under "AI may stop" (never start it).
+   */
+  private stopCache: { at: number; list: string[] } = { at: 0, list: [] };
+  async allowedToStop(): Promise<string[]> {
+    if (Date.now() - this.stopCache.at < 5000) return this.stopCache.list;
+    let list: string[] = [];
+    try {
+      const r = await this.db.query(`SELECT value FROM brain_settings WHERE key='safety'`);
+      const v = r.rows[0]?.value;
+      list = Array.isArray(v?.allow_stop) ? v.allow_stop : ((this.site.safety as any).allow_stop ?? []);
+    } catch { list = (this.site.safety as any).allow_stop ?? []; /* engine not installed yet */ }
+    this.stopCache = { at: Date.now(), list };
+    return list;
+  }
+  async blocked(device: string | undefined, step: { service?: unknown; action?: unknown } | undefined): Promise<boolean> {
+    if (!deviceBlocked(device, this.site.safety.blocked_devices)) return false;
+    if (isStopAction(step) && deviceBlocked(device, await this.allowedToStop())) return false;
+    return true;
+  }
 
   // ── Workflow specs ─────────────────────────────────────────
   async seedWorkflows(dir: string): Promise<number> {
@@ -151,7 +174,7 @@ export class Service {
     if (prev && ["done", "skipped", "blocked"].includes(prev.status)) {
       throw new HttpError(409, `step ${step.id} is already ${prev.status}; send a correction as a new step report only if it failed`);
     }
-    if (deviceBlocked(rep.device ?? step.device, this.site.safety.blocked_devices)) {
+    if (await this.blocked(rep.device ?? step.device, step as any)) {
       await this.insertRow(spec, rep.event_id, step, { status: "blocked", result: this.site.safety.blocked_reason, actor: rep.actor });
       throw new HttpError(403, `${rep.device ?? step.device} is blocked for every worker: ${this.site.safety.blocked_reason}`);
     }
@@ -177,7 +200,7 @@ export class Service {
     let state = stateFromRows(await this.rows(eventId));
     for (const s of nextSteps(spec, stepId, outcome)) {
       if (state[s.id]) continue;
-      if (deviceBlocked(s.device, this.site.safety.blocked_devices)) {
+      if (await this.blocked(s.device, s as any)) {
         await this.insertRow(spec, eventId, s, { status: "blocked", result: this.site.safety.blocked_reason, actor: "rule:block" });
         blocked.push({ step_id: s.id, reason: this.site.safety.blocked_reason });
       } else {
@@ -354,6 +377,7 @@ function defaultResult(step: Step, rep: StepReport, outcome: string | null): str
   if (rep.status === "waiting") return "Waiting";
   if (step.type === "ai_check" && typeof rep.confidence === "number") return `Verified ${Math.round(rep.confidence * 100)} %`;
   if (step.type === "wait_human") return outcome === "acknowledged" ? "Acknowledged" : `No answer in ${step.timeout_s ?? 30} s`;
+  if (step.type === "human_review") return outcome === "confirmed" ? "Confirmed by a person" : outcome === "rejected" ? "False alarm · sent to training" : "No review in time";
   return outcome === "failed" ? "Failed" : null;
 }
 

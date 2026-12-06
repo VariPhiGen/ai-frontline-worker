@@ -60,3 +60,4 @@ body.kiosk{cursor:none}
 .orbit{fill:none;stroke:#1C2647;stroke-width:1}
 @media (max-width:1300px){.grid{grid-template-columns:minmax(0,1fr) 380px}.kpi{min-width:96px}.toolbar{right:400px}}
 @media (max-width:980px){.grid{grid-template-columns:1fr}.side{display:none}.kpis{display:none}.toolbar{right:16px}}
+.learn .lm{margin:6px 0 10px}.learn .bar{height:10px;background:#1E2A48;border-radius:6px;overflow:hidden;margin:6px 0}.learn .bar i{display:block;height:100%;background:linear-gradient(90deg,#4047EF,#BE0FCD);transition:width .8s}.learn .lmr{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--muted)}

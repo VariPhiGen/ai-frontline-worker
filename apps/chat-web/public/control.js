@@ -55,6 +55,7 @@
           h("h2", null, "Simulate the plant"), h("div", { class: "sub" }, "Sends a real alert. The Brain runs the workflow through the modules — sirens, PA, WhatsApp, follow-ups."),
           admin ? [h("div", { class: "btns" },
             act("Person in conveyor zone", function () { alertNow("conveyor", null, "Conveyor alert"); }, "primary"),
+            act("Conveyor 1 · AI check + human review", function () { alertNow("conveyor-1", null, "Conveyor 1 alert"); }),
             act("Low-confidence alert", function () { alertNow("conveyor", 0.6, "Low-confidence alert"); }),
             act("Lone worker not moving", function () { alertNow("lone-worker", null, "Lone worker alert"); }),
             act("Restricted zone", function () { alertNow("permit", null, "Restricted zone alert"); })),

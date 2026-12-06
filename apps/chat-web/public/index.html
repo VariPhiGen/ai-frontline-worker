@@ -16,7 +16,11 @@
       <button class="item ctl" id="nav-team"><span class="av">◎</span>Team live</button>
       <a class="item ctl" id="nav-live" href="/live" target="_blank" rel="noopener"><span class="av">▶</span>Live view<span class="ext">↗</span></a>
       <button class="item ctl admin-only" id="nav-settings"><span class="av">⚙</span>Settings</button>
-      <div class="sec">Workers</div>
+      <button class="item ctl" id="nav-reviews"><span class="av">✓</span>Reviews<span class="badge" id="rbadge" hidden></span></button>
+      <button class="item ctl" id="nav-people"><span class="av">☎</span>People</button>
+      <button class="item ctl admin-only" id="nav-flows"><span class="av">⇄</span>Workflows</button>
+      <div class="sec">Workers <span class="wcount" id="wcount"></span></div>
+      <input class="wsearch" id="wsearch" placeholder="Find a worker…" aria-label="Find a worker">
       <div id="workers"></div>
       <div class="sec">Dashboards</div>
       <button class="item" data-page="control_room">Control room</button>
@@ -38,6 +42,9 @@
       <section class="control" id="control" hidden></section>
       <section class="control" id="team" hidden></section>
       <section class="control" id="settings" hidden></section>
+      <section class="control" id="reviews" hidden></section>
+      <section class="control" id="people" hidden></section>
+      <section class="control" id="flows" hidden></section>
       <section class="chat" id="chat">
         <div class="thread" id="thread">
           <div class="head"><h1 id="wname">Worker</h1><span class="mono muted" id="wcode"></span>
@@ -71,5 +78,8 @@
 <script src="/static/control.js"></script>
 <script src="/static/workers.js"></script>
 <script src="/static/settings.js"></script>
+<script src="/static/reviews.js"></script>
+<script src="/static/people.js"></script>
+<script src="/static/flows.js"></script>
 </body>
 </html>

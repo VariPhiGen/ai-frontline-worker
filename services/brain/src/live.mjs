@@ -66,12 +66,14 @@ export class Live extends EventEmitter {
   }
 
   async state() {
-    const [workers, runs, stats, fus, appr] = await Promise.all([
+    const [workers, runs, stats, fus, appr, models, reviews] = await Promise.all([
       el("/api/workers").catch(() => this.ctx.site.workers ?? []),
       el("/api/runs?limit=12").catch(() => []),
       el("/api/stats/today").catch(() => null),
       el("/api/followups").catch(() => []),
-      this.ctx.approvals.list("pending").catch(() => [])
+      this.ctx.approvals.list("pending").catch(() => []),
+      this.ctx.models?.summary().catch(() => []) ?? [],
+      this.ctx.models?.list("pending").catch(() => []) ?? []
     ]);
     const open = runs.filter((r) => !r.closed).slice(0, 3);
     const jobs = [];
@@ -85,7 +87,9 @@ export class Live extends EventEmitter {
       workers: workers.map((w) => ({ id: w.id, name: w.name, initials: w.initials, kind: w.kind, about: w.about, paused: w.status === "paused", ...(this.workers.get(w.id) ?? { status: "idle", doing: null }), timer: undefined })),
       systems: await this.systems(),
       jobs,
-      kpis: { ...(stats ?? {}), being_chased: fus.filter((f) => ["open", "waiting"].includes(f.status)).length, approvals: appr.length },
+      kpis: { ...(stats ?? {}), being_chased: fus.filter((f) => ["open", "waiting"].includes(f.status)).length, approvals: appr.length + reviews.length },
+      models: models.map((m) => ({ model: m.model, threshold: m.threshold, start_threshold: m.start_threshold, automation_pct: m.automation_pct, precision_pct: m.precision_pct, alerts: m.alerts, reviewed: m.reviewed, history: (m.history ?? []).slice(-12) })),
+      reviews: reviews.slice(0, 4).map((r) => ({ id: r.id, question: r.question, score: r.score, threshold: r.threshold, event_id: r.event_id })),
       approvals: appr.slice(0, 4).map((a) => ({ id: a.id, worker: a.worker_id, title: a.title, reason: a.reason })),
       recent: this.buffer.slice(-40)
     };

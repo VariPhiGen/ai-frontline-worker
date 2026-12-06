@@ -24,6 +24,22 @@ export class Channels {
   async send({ channel, to, text, language, event_id, followup_id, from }) {
     const c = await this.cfg();
     text = plain(text);
+    // A name from the People directory: use that person's own number, chat id or email.
+    const person = to && !/^[-+\d\s]+$/.test(String(to)) ? await this.ctx.people?.get(to).catch(() => null) : null;
+    const sumiExtra = async () => { const b = (await this.ctx.settings.get()).sumi ?? {}; return b.brief || b.faq ? { brief: [b.brief, b.faq ? "FAQ:\n" + b.faq : ""].filter(Boolean).join("\n\n") } : {}; };
+    if (person) {
+      language ??= person.language ?? undefined;
+      if (channel === "telegram" && person.telegram) to = person.telegram;
+      else if (channel === "whatsapp" && c.whatsapp.token && c.whatsapp.phone_id && (person.whatsapp || person.phone)) to = person.whatsapp || person.phone;
+      else if (["whatsapp", "call", "email"].includes(channel)) {
+        const path = channel === "email" ? "/email" : `/${channel}`;
+        if (channel === "email" && !person.email) throw new Error(`${person.name} has no email in People`);
+        const body = channel === "email" ? { to: person.email, subject: `From ${from?.name ?? "AI Frontline Worker"}`, message: text, followup_id }
+          : { to: person.name, phone: channel === "whatsapp" ? (person.whatsapp || person.phone) : (person.phone || person.whatsapp), language: language ?? "hi", message: text, event_id, followup_id, ...(await sumiExtra()) };
+        const r = await mod(this.ctx.site, "sumi", path, "POST", body);
+        return { sent: true, via: `sumi:${channel}`, to: person.name, conversation_id: r.conversation_id ?? r.id };
+      }
+    }
     if (channel === "telegram") {
       if (!c.telegram.token) throw new Error("Telegram is not set up (Settings → Channels)");
       const chatId = await this.resolve("telegram", to);
@@ -40,7 +56,7 @@ export class Channels {
     }
     if (["whatsapp", "call", "email"].includes(channel)) {
       const path = channel === "email" ? "/email" : `/${channel}`;
-      const body = channel === "email" ? { to, subject: `From ${from?.name ?? "AI Frontline Worker"}`, message: text } : { to, language: language ?? "hi", message: text, event_id, followup_id };
+      const body = channel === "email" ? { to, subject: `From ${from?.name ?? "AI Frontline Worker"}`, message: text } : { to, language: language ?? "hi", message: text, event_id, followup_id, ...(await sumiExtra()) };
       const r = await mod(this.ctx.site, "sumi", path, "POST", body);
       return { sent: true, via: `sumi:${channel}`, to, conversation_id: r.conversation_id ?? r.id };
     }

@@ -124,7 +124,9 @@ export function openApi(serverUrl: string) {
             model: { type: "string", description: "Model for this bot, e.g. claude-sonnet-5-5; empty = default" },
             instructions: { type: "string", description: "Extra instructions added to the bot's built-in ones" },
             tools: { type: "array", items: { type: "string" }, description: "Tool groups or tool names; empty = defaults for its kind" },
-            channels: { type: "array", items: { type: "string" }, description: "Outside channels this bot answers: whatsapp, telegram" }
+            channels: { type: "array", items: { type: "string" }, description: "Outside channels this bot answers: whatsapp, telegram" },
+            settings: { type: "object", additionalProperties: { type: "string" }, description: "Custom settings the worker reads, e.g. {shift_start: '06:00'}" },
+            policy: { type: "object", additionalProperties: { enum: ["auto", "ask", "never"] }, description: "This worker's approval rules (tool or group → auto | ask | never)" }
           }
         },
         Reading: { type: "object", required: ["asset", "metric", "value"], properties: { asset: { type: "string" }, metric: { type: "string" }, value: { oneOf: [{ type: "number" }, { type: "string" }] }, ts: { type: "string", format: "date-time" } } }

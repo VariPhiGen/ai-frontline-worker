@@ -85,6 +85,65 @@ CREATE TABLE IF NOT EXISTS brain_activity (
 );
 CREATE INDEX IF NOT EXISTS brain_activity_at ON brain_activity (at DESC);
 
+CREATE TABLE IF NOT EXISTS brain_reviews (
+  id text PRIMARY KEY,
+  event_id text,
+  step_id text,
+  model text NOT NULL,
+  alert text,
+  zone text,
+  camera text,
+  snapshot_id text,
+  score real,
+  threshold real,
+  question text,
+  reason text,
+  status text NOT NULL DEFAULT 'pending',
+  verdict text,
+  note text,
+  decided_by text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS brain_model_runs (
+  id bigserial PRIMARY KEY,
+  model text NOT NULL,
+  event_id text,
+  score real,
+  threshold real,
+  route text NOT NULL,
+  verdict text,
+  at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS brain_model_runs_model ON brain_model_runs (model, at DESC);
+
+CREATE TABLE IF NOT EXISTS brain_model_stats (
+  model text PRIMARY KEY,
+  threshold real NOT NULL,
+  start_threshold real NOT NULL,
+  target_precision real NOT NULL DEFAULT 0.95,
+  history jsonb NOT NULL DEFAULT '[]'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS brain_people (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  role text,
+  zone text,
+  language text,
+  phone text,
+  whatsapp text,
+  telegram text,
+  email text,
+  shift text,
+  channels jsonb NOT NULL DEFAULT '["whatsapp","call","email"]'::jsonb,
+  notes text,
+  active boolean NOT NULL DEFAULT true,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS brain_settings (
   key text PRIMARY KEY,
   value jsonb NOT NULL,

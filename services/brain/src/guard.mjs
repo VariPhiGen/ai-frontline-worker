@@ -13,6 +13,11 @@ export function deviceOf(input) {
   return input.device ?? input.entity_id ?? input.asset_device ?? null;
 }
 
+export function isStop(input) {
+  const v = String(input?.service ?? input?.action ?? "").toLowerCase();
+  return ["stop", "turn_off", "off", "emergency_stop", "halt"].includes(v);
+}
+
 export const DEFAULT_APPROVALS = {
   tools: ["vms__vmsGate", "erp__erpCloseWorkOrder", "workflow_save", "worker_create", "worker_update", "worker_delete", "workflow_start"],
   devices: ["gate.*", "pa.all*"],
@@ -29,14 +34,17 @@ export function checkTool({ worker, tool, input, site, caller = {} }) {
   const device = deviceOf(input);
 
   // 1. Never: conveyor, crane, power isolation (or whatever the site blocks).
-  if (device && anyMatch(blocked, device)) return { allow: false, reason: `${device} is blocked for every worker. ${reasonBlocked}.` };
+  //    One exception an admin can switch on: the Brain may STOP a device listed under allow_stop. Never start it.
+  const stopOk = (d) => isStop(input) && anyMatch(site.safety?.allow_stop, d) && worker.kind === "brain";
+  if (device && anyMatch(blocked, device) && !stopOk(device)) return { allow: false, reason: `${device} is blocked for every worker${isStop(input) ? "" : " (starting it is always a person's job)"}. ${reasonBlocked}.` };
   // A Home Assistant call can name the device in its path too.
   for (const v of Object.values(input ?? {})) {
-    if (typeof v === "string" && /^[\w-]+\.[\w.*-]+$/.test(v) && anyMatch(blocked, v)) return { allow: false, reason: `${v} is blocked for every worker. ${reasonBlocked}.` };
+    if (typeof v === "string" && /^[\w-]+\.[\w.*-]+$/.test(v) && anyMatch(blocked, v) && !stopOk(v)) return { allow: false, reason: `${v} is blocked for every worker. ${reasonBlocked}.` };
   }
+  const unlockedStop = device && anyMatch(blocked, device) && stopOk(device);
 
   // 2. Devices: only the worker's own list.
-  if (device && tool.write) {
+  if (device && tool.write && !unlockedStop) {
     if (anyMatch(worker.may_not_control, device)) return { allow: false, reason: `${worker.name} may not control ${device}.` };
     if (!anyMatch(worker.may_control, device)) return { allow: false, reason: `${device} is not in ${worker.name}'s device list (${(worker.may_control ?? []).join(", ") || "none"}). Ask an admin to add it.` };
   }
@@ -46,7 +54,16 @@ export function checkTool({ worker, tool, input, site, caller = {} }) {
     return { approval: true, reason: `Asked from ${caller.channel} by ${caller.author ?? "an outside user"}` };
   }
 
-  // 4. Approval lists.
+  // 4. The admin's policy per action (Settings → Safety): auto | ask | never.
+  const policy = site.brain?.policy ?? {};
+  const mine = worker.policy ?? {};
+  const rule = mine[tool.name] ?? mine[tool.group] ?? (tool.external && tool.write ? mine.connectors : undefined)
+    ?? policy[tool.name] ?? policy[tool.group] ?? (tool.external && tool.write ? policy.connectors : undefined);
+  if (rule === "never") return { allow: false, reason: `${tool.title ?? tool.name} is switched off for AI workers in Settings.` };
+  if (rule === "ask") return { approval: true, reason: `${tool.title ?? tool.name} needs a person to approve (Settings)` };
+  if (rule === "auto") return { allow: true };
+
+  // 5. Default approval lists.
   const ap = { ...DEFAULT_APPROVALS, ...(site.brain?.approvals ?? {}) };
   if (anyMatch(ap.tools, tool.name)) {
     if (tool.name === "workflow_start" && worker.kind === "brain") return { allow: true };

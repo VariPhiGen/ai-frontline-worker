@@ -18,7 +18,7 @@ export const KIND_TOOLS = {
   watch: ["plant", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups"],
   inspector: ["plant", "memory", "team", "vision", "vms", "training"]
 };
-export const ALWAYS = ["plant", "memory", "team", "routines"];
+export const ALWAYS = ["plant", "memory", "team", "routines", "directory"];
 
 export const GROUPS = {
   plant: "Plant status, jobs and dashboards",
@@ -31,7 +31,8 @@ export const GROUPS = {
   channels: "Send WhatsApp, Telegram, calls, email",
   vision: "Look at camera stills",
   telemetry: "Machine readings",
-  connectors: "Outside systems (OpenAPI / MCP)"
+  connectors: "Outside systems (OpenAPI / MCP)",
+  directory: "People directory and the Sumi brief"
 };
 
 // ── Built-in tools ────────────────────────────────────────
@@ -209,6 +210,46 @@ function builtins(ctx) {
       description: "Sends a message now. channel: whatsapp | telegram | call | email. 'to' is a person's name from the roster, a phone number (+91…), or a Telegram chat id. Calls and local-language voice go through Sumi.",
       input_schema: S({ channel: { type: "string", enum: ["whatsapp", "telegram", "call", "email"] }, to: str("person, number or chat id"), text: str("message"), language: str("hi, en, gu, ta…"), event_id: str("related job") }, ["channel", "to", "text"]),
       run: async (i, c) => ctx.channels.send({ ...i, from: c.worker })
+    },
+
+    // People directory and Sumi
+    {
+      name: "people_find", group: "directory", title: "Find people", safe_for_outside: true,
+      description: "Looks up people in the plant directory: name, role, zone, language, shift, and how to reach them (phone, WhatsApp, Telegram, email, preferred channels).",
+      input_schema: S({ q: str("name or words"), role: str("e.g. supervisor, shift_in_charge"), zone: str("zone id") }),
+      run: async (i) => (await ctx.people.list(i)).map((p) => ({ id: p.id, name: p.name, role: p.role, zone: p.zone, language: p.language, shift: p.shift, channels: p.channels, has: { phone: !!p.phone, whatsapp: !!p.whatsapp, telegram: !!p.telegram, email: !!p.email } }))
+    },
+    {
+      name: "people_contact", group: "directory", title: "Contact a person", write: true,
+      description: "Reaches a person from the directory on their preferred channel (or the one you name): Sumi calls or WhatsApp in their language, the WhatsApp/Telegram bot, or email.",
+      input_schema: S({ person: str("name or id from the directory"), text: str("message"), channel: { type: "string", enum: ["whatsapp", "call", "telegram", "email"] }, event_id: str("related job") }, ["person", "text"]),
+      run: async (i, c) => {
+        const p = await ctx.people.get(i.person);
+        if (!p) throw new Error(`${i.person} is not in the People directory`);
+        const order = i.channel ? [i.channel] : (p.channels ?? ["whatsapp", "call", "email"]);
+        let last;
+        for (const ch of order) {
+          try { return await ctx.channels.send({ channel: ch, to: p.name, text: i.text, language: p.language, event_id: i.event_id, from: c.worker }); }
+          catch (err) { last = err; }
+        }
+        throw last ?? new Error("no way to reach this person");
+      }
+    },
+    {
+      name: "sumi_brief_get", group: "directory", title: "Read the Sumi brief", safe_for_outside: true,
+      description: "What the Sumi voice/WhatsApp agent is told before each call: the brief and its FAQ.",
+      input_schema: S(), run: async () => (await ctx.settings.get()).sumi ?? { brief: "", faq: "" }
+    },
+    {
+      name: "sumi_brief_update", group: "directory", title: "Update the Sumi brief", write: true,
+      description: "Changes what the Sumi agent knows, so it can answer questions people ask on calls that it missed before. Add Q&A to the FAQ; keep the brief short.",
+      input_schema: S({ brief: str("the whole brief (optional)"), add_faq: str("Q: … A: … to add (optional)") }),
+      run: async (i, c) => {
+        const cur = (await ctx.settings.get()).sumi ?? { brief: "", faq: "" };
+        const next = { brief: i.brief ?? cur.brief ?? "", faq: [cur.faq, i.add_faq].filter(Boolean).join("\n").slice(-8000) };
+        await ctx.settings.save("sumi", next, c.worker.name);
+        return { saved: true, faq_lines: next.faq.split("\n").length };
+      }
     },
 
     // Vision

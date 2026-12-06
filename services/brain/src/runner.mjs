@@ -3,11 +3,11 @@
 // answer "decide" questions and to write the after-action review.
 import { el, mod } from "./clients.mjs";
 import { activity } from "./db.mjs";
-import { anyMatch } from "./guard.mjs";
+import { anyMatch, isStop } from "./guard.mjs";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Default system each step type talks to (the step's own "module" wins). */
-const STEP_SYSTEM = { ai_check: "vms", act: "home_assistant", talk: "sumi", assign: "people", record: "erp", wait_human: "people", decide: "erp", follow_up: "sumi", learn: "training", close: "eventlog" };
+const STEP_SYSTEM = { human_review: "people", ai_check: "vms", act: "home_assistant", talk: "sumi", assign: "people", record: "erp", wait_human: "people", decide: "erp", follow_up: "sumi", learn: "training", close: "eventlog" };
 
 export class Runner {
   constructor(ctx) { this.ctx = ctx; this.acks = new Map(); this.active = new Map(); }
@@ -91,6 +91,8 @@ export class Runner {
   async person(role, zone, memo) {
     const key = `${role}|${zone}`;
     if (memo.people[key]) return memo.people[key];
+    const mine = await this.ctx.people?.find(role, zone).catch(() => null);
+    if (mine) { memo.people[key] = mine; return mine; }
     const q = new URLSearchParams({ ...(role ? { role } : {}), ...(zone ? { zone } : {}) });
     let list = await mod(this.ctx.site, "people", `/shift?${q}`).catch(() => []);
     if (!list.length && zone) list = await mod(this.ctx.site, "people", `/shift?role=${encodeURIComponent(role)}`).catch(() => []);
@@ -106,13 +108,46 @@ export class Runner {
     switch (s.type) {
       case "ai_check": {
         const min = s.min_confidence ?? 0.8;
-        if (typeof t.confidence === "number") return { confidence: t.confidence, actor: "ai:vms", result: `Score ${t.confidence.toFixed(2)} (needs ${min})` };
-        return { outcome: "pass", actor: "ai:brain", result: "No score from the module · treated as real" };
+        let score = t.confidence, by = "vms";
+        // Second opinion from the model-training module (the deployed model scores the alert).
+        if (s.module === "training" || s.check === "training") {
+          const r = await mod(site, "training", "/check", "POST", { event_id: id, model: s.model ?? t.alert, camera: t.camera, snapshot_id: t.snapshot_id, alert: t.alert });
+          score = Number(r.score); by = "training";
+        }
+        if (typeof score !== "number" || Number.isNaN(score)) return { outcome: "pass", actor: "ai:brain", result: "No score from the module · treated as real" };
+        if (s.adaptive) {
+          const model = s.model ?? `${t.module ?? "vms"}:${t.alert ?? "alert"}`;
+          const { route, threshold } = await this.ctx.models.route(model, score, min, s.spot_check_pct ?? 0);
+          await this.ctx.models.logRun(model, id, score, threshold, route);
+          memo.check = { model, score, threshold, route };
+          return {
+            outcome: route === "auto" ? "pass" : "low_confidence", confidence: score, actor: `ai:${by}`,
+            result: route === "auto" ? `Score ${score.toFixed(2)} ≥ ${threshold} · automatic` : route === "spot_check" ? `Score ${score.toFixed(2)} ≥ ${threshold} · spot check by a person` : `Score ${score.toFixed(2)} < ${threshold} · a person will check`
+          };
+        }
+        return { confidence: score, actor: `ai:${by}`, result: `Score ${score.toFixed(2)} (needs ${min})` };
+      }
+      case "human_review": {
+        const c = memo.check ?? { model: s.model ?? `${t.module ?? "vms"}:${t.alert ?? "alert"}`, score: t.confidence ?? null, threshold: s.min_confidence ?? null, route: "review" };
+        await report({ step_id: s.id, status: "running", actor: "ai:brain" }).catch(() => {});
+        const rid = await this.ctx.models.createReview({
+          event_id: id, step_id: s.id, model: c.model, alert: t.alert, zone: t.zone, camera: t.camera, snapshot_id: t.snapshot_id,
+          score: c.score, threshold: c.threshold, question: s.question ?? `Is this alert real? ${t.text ?? ""}`.trim(),
+          reason: c.route === "spot_check" ? "Spot check of an automatic decision" : "The model was not sure enough"
+        });
+        if (s.notify) {
+          const p = await this.person(s.notify, zone, memo);
+          const link = this.ctx.appUrl ? ` ${this.ctx.appUrl}/?review=${rid}` : "";
+          this.ctx.channels.send({ channel: "whatsapp", to: p.name, text: `Please check alert ${id} (${rid}): ${s.question ?? "is it real?"}${link}`, language: p.language, event_id: id }).catch(() => {});
+        }
+        const v = await this.ctx.models.wait(rid, s.timeout_s ?? 600);
+        if (!v) { await this.ctx.models.expire(rid); return { outcome: "timeout", actor: "ai:brain", result: `${rid}: no review in time · treated as real` }; }
+        return { outcome: v.verdict === "confirmed" ? "confirmed" : "rejected", actor: `person:${v.by}`, result: `${rid}: ${v.verdict === "confirmed" ? "confirmed" : "false alarm"} by ${v.by}${v.note ? " · " + v.note : ""}` };
       }
       case "act": {
         const device = s.device ?? "";
-        const blocked = (await this.ctx.effectiveSite()).safety.blocked_devices;
-        if (anyMatch(blocked, device)) { const e = new Error("blocked"); e.status = 403; throw e; }
+        const safety = (await this.ctx.effectiveSite()).safety;
+        if (anyMatch(safety.blocked_devices, device) && !(isStop(s) && anyMatch(safety.allow_stop, device))) { const e = new Error("blocked"); e.status = 403; throw e; }
         const kind = device.split(".")[0];
         if (s.module === "vms" || ["pa", "gate"].includes(kind)) {
           if (kind === "pa") await mod(site, "vms", "/pa/announce", "POST", { device, text: s.text ?? "Please move to a safe area", language: s.language ?? "hi" });
@@ -120,7 +155,7 @@ export class Runner {
           else await mod(site, "vms", "/siren", "POST", { device, duration_s: s.duration_s ?? 60 });
           return { device, actor: "ai:brain", result: kind === "pa" ? `${device} · “${s.text ?? ""}”` : `${device} ${s.action ?? "on"}` };
         }
-        const service = s.service ?? "turn_on";
+        const service = s.service ?? (s.action === "stop" ? "turn_off" : "turn_on");
         await mod(site, "home_assistant", `/api/services/${encodeURIComponent(s.domain ?? kind)}/${service}`, "POST", { entity_id: device, ...(s.duration_s ? { duration_s: s.duration_s } : {}) });
         return { device, actor: "ai:brain", result: `${device} ${service.replace("turn_", "")}${s.duration_s ? ` · ${s.duration_s} s` : ""}` };
       }

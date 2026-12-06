@@ -30,6 +30,12 @@ The idea is AI teammates for plants, built like Grok Bot. Each worker is a persi
 | 18 | **Live view for clients**: workers and systems on one screen, moving with real events; TV link without sign-in | Built and tested |
 | 19 | **Integrations catalog**: Home Assistant MCP, SAP (OData / MCP gateway), Oracle (ORDS / SQLcl), Dynamics 365 ERP, OPC UA, any MCP or OpenAPI; Test button | Built; tested with stand-in MCP and OpenAPI servers |
 | 20 | **Any VMS via alert inbox**: paste a sample event, map fields, get a link; alerts start workflows | Built and tested (Milestone-style sample) |
+| 21 | **Approvals per action**: Automatic / Ask a person / Never, plant-wide and per worker | Built and tested |
+| 22 | **Conveyor stop by AI** (stop only, never start), on for conveyor.* | Built and tested |
+| 23 | **Human feedback loop**: model check → person review → feedback to training → threshold adapts → more automatic | Built and tested (30 simulated alerts) |
+| 24 | **People directory and Sumi brief**: numbers, WhatsApp, Telegram, email, preferred channels; workers update the brief | Built and tested |
+| 25 | **Visual workflow builder** | Built |
+| 26 | **Unlimited workers, each with custom settings and its own approval rules** | Built |
 
 ## Next (after the stall)
 

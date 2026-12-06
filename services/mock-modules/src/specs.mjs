@@ -58,6 +58,8 @@ export const SPECS = {
   }),
   training: doc("training", "Model training", "Model list and scores; send clips for review or retraining.", {
     "/models": { get: { operationId: "trainingModels", summary: "Models with their latest score", responses: ok() } },
-    "/clips": { post: { operationId: "trainingSendClip", summary: "Send a clip or still for review", requestBody: body({ event_id: s("Event ID"), camera: s("Camera"), reason: s("Why, e.g. low confidence 0.62") }, ["reason"]), responses: ok() } }
+    "/clips": { post: { operationId: "trainingSendClip", summary: "Send a clip or still for review", requestBody: body({ event_id: s("Event ID"), camera: s("Camera"), reason: s("Why, e.g. low confidence 0.62") }, ["reason"]), responses: ok() } },
+    "/check": { post: { operationId: "trainingCheck", summary: "Second-opinion check of an alert by the deployed model; returns a score 0-1", requestBody: body({ event_id: s("Event ID"), model: s("Model id, e.g. person-in-zone"), camera: s("Camera"), snapshot_id: s("Snapshot"), alert: s("Alert type") }, ["model"]), responses: ok() } },
+    "/feedback": { post: { operationId: "trainingFeedback", summary: "Human feedback on an alert (confirmed or false alarm) to retrain the model", requestBody: body({ event_id: s("Event ID"), model: s("Model id"), verdict: s("confirmed | false_alarm"), score: { type: "number" }, note: s("What the person said"), by: s("Who reviewed"), snapshot_id: s("Snapshot") }, ["model", "verdict"]), responses: ok() } }
   })
 };

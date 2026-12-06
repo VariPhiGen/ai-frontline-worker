@@ -121,9 +121,17 @@
       '<div class="steps">' + steps.map(function (s) { return '<div class="st ' + s.status + '" data-step="' + esc(s.id) + '"><span class="ic"></span><span>' + esc(s.name) + (s.result ? "<small>" + esc(trim(s.result, 60)) + "</small>" : s.status === "blocked" ? "<small>A person must do this</small>" : "") + "</span></div>"; }).join("") + "</div>";
   }
   function approvals() {
-    var a = S.approvals || [];
-    $("appr").hidden = !a.length;
-    $("appr").innerHTML = "<h3>Needs a person</h3>" + a.map(function (x) { return '<div class="ai"><b>✋</b> ' + esc(names[x.worker] || x.worker) + " asks to " + esc(x.title) + "</div>"; }).join("");
+    var a = S.approvals || [], r = S.reviews || [];
+    $("appr").hidden = !a.length && !r.length;
+    $("appr").innerHTML = "<h3>Needs a person</h3>" + a.map(function (x) { return '<div class="ai"><b>✋</b> ' + esc(names[x.worker] || x.worker) + " asks to " + esc(x.title) + "</div>"; }).join("") +
+      r.map(function (x) { return '<div class="ai"><b>👁</b> Review: ' + esc(x.question) + ' <span class="muted">(score ' + esc(x.score) + " / " + esc(x.threshold) + ")</span></div>"; }).join("");
+  }
+  function learning() {
+    var m = (S.models || []).filter(function (x) { return x.alerts; });
+    $("learn").hidden = !m.length;
+    $("learn").innerHTML = "<h3>Learning from people</h3>" + m.map(function (x) {
+      return '<div class="lm"><b>' + esc(x.model) + '</b><div class="bar"><i style="width:' + (x.automation_pct || 0) + '%"></i></div><div class="lmr"><span>' + (x.automation_pct || 0) + "% automatic</span><span>threshold " + esc(x.threshold) + (x.threshold < x.start_threshold ? " ↓ from " + esc(x.start_threshold) : "") + "</span><span>" + (x.precision_pct == null ? "" : x.precision_pct + "% agreed") + "</span></div></div>";
+    }).join("");
   }
   function feed(text, icon, cls) {
     var el = document.createElement("div");
@@ -199,6 +207,18 @@
         else feed("Job <b>" + esc(e.event_id) + "</b> started · " + esc(e.text), "▶");
         refreshSoon();
         break;
+      case "review":
+        if (e.status === "pending") {
+          packet("brain", pos.people ? "people" : "eventlog", "r", false);
+          feed("<b>Model not sure</b> (score " + esc(e.score) + " < " + esc(e.threshold) + "): a person is asked to check", "👁");
+          caption("👁 The model is not sure (" + esc(e.score) + "). <b>A person reviews it</b>; their answer trains the model");
+        } else {
+          if (pos.training) packet(pos.people ? "people" : "brain", "training", "m");
+          feed("<b>" + esc(e.by || "A person") + "</b>: " + (e.status === "confirmed" ? "real alert" : "false alarm") + " → sent to model training" + (e.moved ? " · threshold now <b>" + esc(e.threshold) + "</b>" : ""), "🎓", "good");
+          caption("🎓 Feedback sent to model training" + (e.moved ? " · threshold now <b>" + esc(e.threshold) + "</b> — more alerts will be automatic" : ""));
+        }
+        refreshSoon();
+        break;
       case "approval":
         if (e.status !== "pending") { feed(esc(e.title) + " — " + esc(e.status) + (e.by ? " by " + esc(e.by) : ""), e.status === "approved" ? "✅" : "✋"); refreshSoon(); }
         break;
@@ -216,7 +236,7 @@
       if (first || shapeKey !== load.key) { load.key = shapeKey; layout(); }
       if (st.brand) { $("bname").textContent = st.brand.name || "VariPhi"; $("btag").textContent = st.brand.tagline || "AI Frontline Worker"; }
       $("site").textContent = (st.site && st.site.name) || "";
-      kpis(); job(); approvals();
+      kpis(); job(); approvals(); learning();
       if (first) (st.recent || []).slice(-12).forEach(function (e) { if (["alert", "job", "handoff"].indexOf(e.kind) >= 0 || e.status === "refused") replayQuiet(e); });
     }).catch(function () {});
   }

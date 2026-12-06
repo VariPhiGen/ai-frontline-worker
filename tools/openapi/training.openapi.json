@@ -89,6 +89,122 @@
           }
         }
       }
+    },
+    "/check": {
+      "post": {
+        "operationId": "trainingCheck",
+        "summary": "Second-opinion check of an alert by the deployed model; returns a score 0-1",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "model"
+                ],
+                "properties": {
+                  "event_id": {
+                    "type": "string",
+                    "description": "Event ID"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Model id, e.g. person-in-zone"
+                  },
+                  "camera": {
+                    "type": "string",
+                    "description": "Camera"
+                  },
+                  "snapshot_id": {
+                    "type": "string",
+                    "description": "Snapshot"
+                  },
+                  "alert": {
+                    "type": "string",
+                    "description": "Alert type"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/feedback": {
+      "post": {
+        "operationId": "trainingFeedback",
+        "summary": "Human feedback on an alert (confirmed or false alarm) to retrain the model",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "model",
+                  "verdict"
+                ],
+                "properties": {
+                  "event_id": {
+                    "type": "string",
+                    "description": "Event ID"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Model id"
+                  },
+                  "verdict": {
+                    "type": "string",
+                    "description": "confirmed | false_alarm"
+                  },
+                  "score": {
+                    "type": "number"
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "What the person said"
+                  },
+                  "by": {
+                    "type": "string",
+                    "description": "Who reviewed"
+                  },
+                  "snapshot_id": {
+                    "type": "string",
+                    "description": "Snapshot"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

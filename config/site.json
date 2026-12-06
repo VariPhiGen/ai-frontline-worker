@@ -120,7 +120,11 @@
       "crane.*",
       "power.isolation.*"
     ],
-    "blocked_reason": "A person must do this"
+    "blocked_reason": "A person must do this",
+    "allow_stop": [
+      "conveyor.*"
+    ],
+    "allow_stop_note": "Workflows and the Brain may STOP these (never start). The VMS / Home Assistant usually stops the belt first; this is the same stop, sent again after the alert."
   },
   "telemetry_rules": [
     {

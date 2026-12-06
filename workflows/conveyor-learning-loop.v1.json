@@ -1,0 +1,30 @@
+{
+  "workflow_id": "conveyor-learning-loop",
+  "version": 1,
+  "name": "Conveyor 1 · AI check with human feedback",
+  "trigger": { "module": "vms", "alert": "person_in_zone", "zone": "conveyor-1" },
+  "steps": [
+    { "id": "alert", "type": "trigger", "module": "vms", "name": "Alert" },
+    { "id": "stop", "type": "act", "module": "home_assistant", "name": "Stop belt 1", "device": "conveyor.belt_1", "service": "turn_off", "action": "stop" },
+    { "id": "check", "type": "ai_check", "module": "training", "name": "Model check", "min_confidence": 0.9, "adaptive": true, "spot_check_pct": 10, "model": "person-in-zone" },
+    { "id": "review", "type": "human_review", "module": "training", "name": "Human review", "question": "Is there really a person in the conveyor 1 danger zone?", "notify": "shift_in_charge", "timeout_s": 600 },
+    { "id": "announce", "type": "act", "module": "vms", "name": "PA warning", "device": "pa.zone_1", "text": "Please step away from conveyor 1", "language": "hi" },
+    { "id": "call", "type": "talk", "module": "sumi", "name": "Call supervisor", "to": "supervisor", "channel": "call", "language": "hi", "text": "Person in conveyor 1 danger zone. Belt 1 stopped. Please check and restart when safe." },
+    { "id": "falsealarm", "type": "talk", "module": "sumi", "name": "Tell: false alarm", "to": "shift_in_charge", "channel": "whatsapp", "language": "hi", "text": "Conveyor 1 alert was a false alarm (checked by a person). Belt 1 was stopped; a person may restart it." },
+    { "id": "record", "type": "record", "module": "erp", "name": "Work order", "title": "Conveyor 1 danger zone" },
+    { "id": "close", "type": "close", "module": "vms", "name": "Close" }
+  ],
+  "edges": [
+    { "from": "alert", "to": "stop", "on": "done" },
+    { "from": "alert", "to": "check", "on": "done" },
+    { "from": "check", "to": "announce", "on": "pass" },
+    { "from": "check", "to": "review", "on": "low_confidence" },
+    { "from": "review", "to": "announce", "on": "confirmed" },
+    { "from": "review", "to": "announce", "on": "timeout" },
+    { "from": "review", "to": "falsealarm", "on": "rejected" },
+    { "from": "announce", "to": "call", "on": "done" },
+    { "from": "call", "to": "record", "on": "done" },
+    { "from": "record", "to": "close", "on": "done" },
+    { "from": "falsealarm", "to": "close", "on": "done" }
+  ]
+}

@@ -239,10 +239,31 @@ pass("POST", "/channels/telegram/setup", { adminOnly: true });
 pass("POST", "/connectors/reload", { adminOnly: true });
 pass("POST", "/runs/:id/ack");
 pass("GET", "/live/link", { adminOnly: true });
+pass("GET", "/reviews"); pass("POST", "/reviews/:id"); pass("GET", "/models");
+pass("GET", "/people"); pass("PUT", "/people/:id", { adminOnly: true }); pass("DELETE", "/people/:id", { adminOnly: true });
+pass("POST", "/people/import", { adminOnly: true }); pass("POST", "/people/:id/contact");
+pass("GET", "/sumi/brief"); pass("PUT", "/sumi/brief", { adminOnly: true });
 pass("GET", "/integrations", { adminOnly: true }); pass("POST", "/integrations/test", { adminOnly: true });
 pass("PUT", "/integrations/connectors/:id", { adminOnly: true }); pass("DELETE", "/integrations/connectors/:id", { adminOnly: true });
 pass("PUT", "/integrations/modules/:id", { adminOnly: true });
 pass("PUT", "/integrations/inboxes/:id", { adminOnly: true }); pass("DELETE", "/integrations/inboxes/:id", { adminOnly: true }); pass("POST", "/integrations/inboxes/test", { adminOnly: true }); pass("POST", "/live/link", { adminOnly: true });
+
+// Camera still for a review (binary, so not through pass()).
+app.get("/api/reviews/:id/image", async (req, reply) => {
+  try {
+    const r = await fetch(`${BRAIN_URL}/api/reviews/${encodeURIComponent(req.params.id)}/image`, { headers: headersFor(req), signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return reply.code(r.status).send({ error: "no image" });
+    return reply.type(r.headers.get("content-type") ?? "image/jpeg").header("cache-control", "private, max-age=300").send(Buffer.from(await r.arrayBuffer()));
+  } catch (e) { return reply.code(502).send({ error: e.message }); }
+});
+
+// ── Workflows (event log): read for everyone, save for admins ──
+app.get("/api/workflows", wrapFlow(() => el("/api/workflows")));
+app.get("/api/workflows/:id", wrapFlow((req) => el(`/api/workflows/${encodeURIComponent(req.params.id)}${req.query.version ? `?version=${Number(req.query.version)}` : ""}`)));
+app.post("/api/workflows/validate", wrapFlow((req) => el("/api/workflows/validate", { method: "POST", body: req.body ?? {} })));
+app.post("/api/workflows", { preHandler: admin }, wrapFlow((req) => el("/api/workflows", { method: "POST", body: { spec: req.body?.spec, note: req.body?.note, by: req.session.n || req.session.u } })));
+app.get("/api/lanes", async () => ({ lanes: site.lanes ?? [], modules: (site.modules ?? []).map((m) => ({ id: m.id, name: m.name })), blocked: site.safety?.blocked_devices ?? [], allow_stop: site.safety?.allow_stop ?? [] }));
+function wrapFlow(fn) { return async (req, reply) => { try { return await fn(req); } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); } }; }
 
 // ── Workers (records live in the event log; memory and routines in the engine) ──
 const wrap = (fn) => async (req, reply) => { try { return await fn(req); } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); } };
