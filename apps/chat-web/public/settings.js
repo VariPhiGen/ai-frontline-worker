@@ -56,7 +56,9 @@
         } }, "Load models");
         var dl = h("span", { class: "mpick" }, msel, loadBtn);
         var id = inp(p.id, "short name"); id.oninput = function () { p.id = id.value.replace(/[^a-z0-9_-]/gi, "").toLowerCase(); };
-        var result = h("div", { class: "cs" });
+        // The last Test or download message survives a redraw of the panel.
+        var result = h("div", { class: "cs" + (p._rc ? " " + p._rc : "") }, p._rt || "");
+        new MutationObserver(function () { p._rt = result.textContent; p._rc = /okt|errt/.exec(result.className) ? /okt|errt/.exec(result.className)[0] : ""; }).observe(result, { childList: true, characterData: true, subtree: true, attributes: true });
         var def = h("label", { class: "check" }, h("input", { type: "radio", name: "defp", checked: m.default_profile === p.id ? "checked" : null, onchange: function () { m.default_profile = p.id; } }), h("span", null, "Default for all workers"));
         wrap.append(h("div", { class: "panel" },
           h("div", { class: "row-h" }, h("h2", null, "Model profile"), def),
@@ -65,7 +67,7 @@
             field("Provider", presetSel),
             p.provider === "offline" ? null : field("Model", h("span", { class: "mfield" }, dl, mod), (p._live ? p._live.length + " models available to this key. " : "Load models shows every model this key can use. ") + "Each worker can use a different one (Edit worker → Model)."),
             p.provider === "offline" ? null : field("API key", key, p.api_key ? "Saved. Leave as is to keep it." : null),
-            p.provider === "offline" || pre.id === "claude" ? null : field("Server address", base, pre.id === "ollama" ? "Ollama on this server: start it with the llm profile (see README)." : "OpenAI-compatible /v1 address")),
+            p.provider === "offline" || pre.id === "claude" ? null : field("Server address", base, pre.id === "ollama" ? "Ollama on this server: start it with the llm profile (see README)." : pre.id === "docker" ? "Docker Desktop's model runner (Settings → AI → Enable Docker Model Runner). Press Download model once." : "OpenAI-compatible /v1 address")),
           p.provider === "offline" ? h("div", { class: "notice" }, "Offline: workers answer simple questions and run workflows, but can't reason. Good for testing.") : null,
           h("div", { class: "btns" },
             h("button", { class: "btn", type: "button", onclick: function () {
@@ -76,6 +78,25 @@
                 result.className = "cs " + (r.ok ? "okt" : "errt");
               });
             } }, "Test"),
+            pre.download ? (function () {
+              // Local model (Docker): download it into Docker Desktop's model runner, with progress.
+              var b = h("button", { class: "btn", type: "button" }, "Download model");
+              function poll() {
+                api("GET", "/api/settings/model/download?model=" + encodeURIComponent(p.model)).then(function (j) {
+                  if (j.state === "downloading") {
+                    result.className = "cs";
+                    result.textContent = "Downloading " + (labels[p.model] || p.model).split(" · ")[0] + "… " + (j.total ? Math.floor(100 * j.done / j.total) + "% of " + (j.total / 1e9).toFixed(1) + " GB" : "starting");
+                    setTimeout(poll, 2000);
+                  } else if (j.state === "done") { result.className = "cs okt"; result.textContent = "✓ Downloaded. Press Test, then Save model settings."; b.disabled = false; }
+                  else if (j.state === "error") { result.className = "cs errt"; result.textContent = "✗ " + j.error; b.disabled = false; }
+                });
+              }
+              b.onclick = function () {
+                b.disabled = true; result.className = "cs"; result.textContent = "Starting the download…";
+                api("POST", "/api/settings/model/download", { base_url: p.base_url, model: p.model }).then(function () { poll(); }).catch(function (e) { b.disabled = false; result.className = "cs errt"; result.textContent = "✗ " + e.message; });
+              };
+              return b;
+            })() : null,
             m.profiles.length > 1 ? h("button", { class: "btn danger", type: "button", onclick: function () { m.profiles.splice(idx, 1); if (m.default_profile === p.id) m.default_profile = m.profiles[0].id; draw(); } }, "Remove") : null),
           result));
       });
@@ -84,7 +105,7 @@
         h("button", { class: "btn primary", type: "button", onclick: function () {
           var ids = m.profiles.map(function (p) { return p.id; });
           if (ids.some(function (x, i) { return !x || ids.indexOf(x) !== i; })) return toast("Each profile needs its own name", true);
-          save("model", m);
+          save("model", JSON.parse(JSON.stringify(m, function (k, v) { return k.charAt(0) === "_" ? undefined : v; })));
         } }, "Save model settings")),
         h("div", { class: "panel" }, h("h2", null, "Limits"), h("div", { class: "fgrid" },
           field("Longest reply (tokens)", (function () { var x = inp(m.max_tokens, "", "number"); x.oninput = function () { m.max_tokens = Number(x.value); }; return x; })()),

@@ -144,7 +144,7 @@ export class Settings {
 export function isLocalUrl(u) {
   try {
     const h = new URL(u).hostname;
-    return /^(llm|ollama|vllm|localhost|host\.docker\.internal)$/.test(h) || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || !h.includes(".");
+    return /^(llm|ollama|vllm|localhost|host\.docker\.internal|model-runner\.docker\.internal)$/.test(h) || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || !h.includes(".");
   } catch { return false; }
 }
 

@@ -9,6 +9,8 @@ import { env } from "./config.mjs";
  * "openai" means any OpenAI-compatible chat endpoint: OpenAI, Gemini, Groq, DeepSeek,
  * Mistral, OpenRouter, Azure, or a local Ollama / vLLM server.
  */
+import { isDmr, configure as configureDmr } from "./dmr.mjs";
+
 export function makeProvider(cfg = {}) {
   if (cfg.provider === "anthropic") return anthropicProvider(cfg);
   if (cfg.provider === "openai") return openaiProvider(cfg);
@@ -20,7 +22,9 @@ const LOCAL_LABELS = {
   "qwen3:8b": "VariPhi SLM 8B · recommended, works with tools (~5 GB)",
   "qwen3:4b": "VariPhi SLM 4B · for 8 GB laptops",
   "qwen3:14b": "VariPhi SLM 14B · stronger, needs 16 GB or more",
-  "qwen2.5vl:7b": "VariPhi Vision 7B · can look at camera stills"
+  "qwen2.5vl:7b": "VariPhi Vision 7B · can look at camera stills",
+  // The same model in Docker Model Runner (Docker Desktop).
+  "ai/qwen3:8B-Q4_K_M": "VariPhi SLM 8B · recommended, works with tools (~5 GB)"
 };
 
 export const PRESETS = [
@@ -34,7 +38,9 @@ export const PRESETS = [
   { id: "openrouter", label: "OpenRouter (many models)", provider: "openai", base_url: "https://openrouter.ai/api/v1", models: [], needs_key: true },
   { id: "ollama-host", label: "Local model", provider: "openai", base_url: "http://host.docker.internal:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b"], small: true,
     labels: LOCAL_LABELS, needs_key: false },
-  { id: "ollama", label: "Local model (Docker)", provider: "openai", base_url: "http://llm:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b", "qwen2.5vl:7b"], small: true,
+  { id: "docker", label: "Local model (Docker)", provider: "openai", base_url: "http://model-runner.docker.internal/engines/v1", models: ["ai/qwen3:8B-Q4_K_M"], small: true, download: true,
+    labels: LOCAL_LABELS, needs_key: false },
+  { id: "ollama", label: "Local model (Ollama container, Linux servers)", provider: "openai", base_url: "http://llm:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b", "qwen2.5vl:7b"], small: true,
     labels: LOCAL_LABELS, needs_key: false },
   { id: "vllm", label: "Local model (other server: vLLM, LM Studio)", provider: "openai", base_url: "http://llm:8000/v1", models: [], small: true, labels: LOCAL_LABELS, needs_key: false },
   { id: "custom", label: "Other OpenAI-compatible", provider: "openai", base_url: "", models: [], needs_key: false },
@@ -129,9 +135,13 @@ export function localHelp(cfg, err, models) {
   const m = String(err?.message ?? err ?? "").toLowerCase();
   const name = cfg.model || "qwen3:8b";
   if (/fetch failed|econnrefused|enotfound|eai_again|timeout|aborted|socket/.test(m)) {
+    if (isDmr(base)) return `Docker Model Runner is off. In Docker Desktop open Settings → AI, tick "Enable Docker Model Runner", Apply, then Test again.`;
     if (host === "llm") return `No model server is running in Docker yet. On the server run: ./scripts/pull-model.sh ${name} — then Test again. (On a Mac, the Ollama app is faster: install it from ollama.com and pick "Ollama app on this computer".)`;
     if (host === "host.docker.internal" || host === "localhost" || host === "127.0.0.1") return `Ollama is not running on this computer. Install it from ollama.com and open it, then in Terminal run: ollama pull ${name} — then Test again.`;
     return `The model server at ${base} did not answer. Check the address, and that the server is running and reachable from this platform.`;
+  }
+  if (isDmr(base) && cfg.model && (/not found|404/.test(m) || (models && !models.some((x) => x === cfg.model || x.endsWith(cfg.model))))) {
+    return `${modelName(cfg.model)} is not downloaded yet. Press "Download model" (about 5 GB, once), then Test again.`;
   }
   if (models?.length && cfg.model && !models.some((x) => x === cfg.model || x === `${cfg.model}:latest` || x.split(":")[0] === cfg.model)) {
     return `The model server is running, but ${cfg.model} is not downloaded. Run: ${host === "llm" ? `./scripts/pull-model.sh ${cfg.model}` : `ollama pull ${cfg.model}`} (downloaded models: ${models.slice(0, 8).join(", ")}).`;
@@ -240,6 +250,7 @@ function openaiProvider(cfg) {
         }
       }
       if (!base) throw new Error("No model server URL. Set it in Settings → Model.");
+      if (isDmr(base)) await configureDmr(base, model).catch(() => {});
       const body = { model: model || cfg.model, max_tokens: maxTokens || env.maxTokens, messages: out };
       // Small local models follow tools better when they are less creative.
       const temp = cfg.temperature ?? (cfg.small ? 0.2 : undefined);

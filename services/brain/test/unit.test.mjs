@@ -389,3 +389,33 @@ test("integrations: sign in without app IDs where vendors allow it, app tokens w
   assert.equal(authHeaders({ auth: "raw", token: "k123" }).authorization, "k123");
   assert.equal(authHeaders({ auth: "bearer", token: "k123" }).authorization, "Bearer k123");
 });
+
+test("local model in Docker Desktop: download with progress, context size set, plain help", async () => {
+  const { createServer } = await import("node:http");
+  const d = await import("../src/dmr.mjs");
+  const { localHelp, makeProvider } = await import("../src/llm.mjs");
+  let have = false; const seen = [];
+  const srv = createServer((req, res) => { let b = ""; req.on("data", (x) => (b += x)); req.on("end", () => {
+    seen.push(`${req.method} ${req.url} ${b}`);
+    const j = (c, o) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
+    if (req.url === "/models") return j(200, have ? [{ tags: ["ai/qwen3:8B-Q4_K_M"] }] : []);
+    if (req.url === "/models/create") { have = true; res.end(`${JSON.stringify({ type: "progress", total: 10, pulled: 10 })}\n${JSON.stringify({ type: "success" })}\n`); return; }
+    if (req.url === "/engines/_configure") return j(202, {});
+    if (req.url === "/engines/v1/chat/completions") return j(200, { choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }] });
+    j(404, {});
+  }); });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://localhost:${srv.address().port}/engines/v1`, model = "ai/qwen3:8B-Q4_K_M";
+  try {
+    assert.ok(d.isDmr(base)); assert.ok(d.isDmr("http://model-runner.docker.internal/engines/v1")); assert.ok(!d.isDmr("http://llm:11434/v1"));
+    d.download(base, model);
+    for (let i = 0; i < 50 && d.status(model).state === "downloading"; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(d.status(model).state, "done");
+    assert.ok(seen.some((s) => s.startsWith("POST /models/create") && s.includes('"from":"ai/qwen3:8B-Q4_K_M"')));
+    assert.ok(seen.some((s) => s.includes('"context-size":16384')));
+    const r = await makeProvider({ provider: "openai", baseUrl: base }).create({ system: "s", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }], tools: [], model, maxTokens: 5 });
+    assert.equal(r.content[0].text, "OK");
+  } finally { srv.close(); }
+  assert.match(localHelp({ baseUrl: "http://model-runner.docker.internal/engines/v1", model }, new Error("fetch failed"), []), /Enable Docker Model Runner/);
+  assert.match(localHelp({ baseUrl: "http://model-runner.docker.internal/engines/v1", model }, null, []), /VariPhi SLM 8B is not downloaded/);
+});

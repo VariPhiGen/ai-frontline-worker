@@ -295,7 +295,7 @@ app.get("/api/proposal-card/:id", async (req, reply) => { try { return await pro
 pass("GET", "/routines"); pass("POST", "/routines"); pass("PATCH", "/routines/:id"); pass("DELETE", "/routines/:id"); pass("POST", "/routines/:id/run");
 pass("GET", "/memories"); pass("POST", "/memories"); pass("DELETE", "/memories/:id");
 pass("GET", "/activity"); pass("GET", "/tools"); pass("GET", "/tool-groups");
-pass("GET", "/settings", { adminOnly: true }); pass("PUT", "/settings/:section", { adminOnly: true }); pass("POST", "/settings/model/test", { adminOnly: true }); pass("POST", "/settings/model/models", { adminOnly: true }); pass("POST", "/code/try", { adminOnly: true });
+pass("GET", "/settings", { adminOnly: true }); pass("PUT", "/settings/:section", { adminOnly: true }); pass("POST", "/settings/model/test", { adminOnly: true }); pass("POST", "/settings/model/models", { adminOnly: true }); pass("POST", "/settings/model/download", { adminOnly: true }); pass("GET", "/settings/model/download", { adminOnly: true }); pass("POST", "/code/try", { adminOnly: true });
 pass("GET", "/skills"); pass("PUT", "/skills/:name", { adminOnly: true }); pass("DELETE", "/skills/:name", { adminOnly: true });
 pass("GET", "/steps"); pass("PUT", "/steps/:id", { adminOnly: true }); pass("DELETE", "/steps/:id", { adminOnly: true }); pass("POST", "/steps/try", { adminOnly: true });
 pass("GET", "/usage", { adminOnly: true });

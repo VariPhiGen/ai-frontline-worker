@@ -3,6 +3,7 @@
 import { Skills, CustomSteps, Usage } from "./extras.mjs";
 import { runCode, fileResponse, health as sandboxHealth, sessionOf } from "./sandbox.mjs";
 import { isLocalUrl } from "./settings.mjs";
+import { isDmr, download as dmrDownload, status as dmrStatus } from "./dmr.mjs";
 import { startSignIn, finishSignIn, takeState, signOut, status as signInStatus, redirectUrl as oauthRedirect, clientMetadataUrl } from "./oauth.mjs";
 import { WorkflowKit } from "./workflow-kit.mjs";
 import Fastify from "fastify";
@@ -487,6 +488,14 @@ export async function buildApp(opts = {}) {
     try { return { models: (await listModels({ provider: b.provider, baseUrl: b.base_url, apiKey: key })).slice(0, 200) }; }
     catch (err) { return { models: [], error: (b.provider === "openai" && isLocalUrl(b.base_url) ? localHelp({ baseUrl: b.base_url }, err, []) : "") || err.message }; }
   });
+  // Download a local model into Docker Model Runner (Docker Desktop), with progress.
+  app.post("/api/settings/model/download", A, async (req) => {
+    const b = req.body ?? {};
+    if (!isDmr(b.base_url ?? "")) throw Object.assign(new Error("Download works for Local model (Docker)"), { status: 422 });
+    if (!/^[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?$/.test(b.model ?? "")) throw Object.assign(new Error("model name?"), { status: 422 });
+    return dmrDownload(b.base_url, b.model);
+  });
+  app.get("/api/settings/model/download", A, async (req) => dmrStatus(String(req.query.model ?? "")) ?? { state: "none" });
   app.post("/api/settings/model/test", A, async (req) => {
     const b = req.body ?? {};
     const s = await ctx.settings.get();
