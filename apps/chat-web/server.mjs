@@ -47,7 +47,7 @@ function readSession(req) {
 }
 const cookie = (v, maxAge) => `afw_s=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${SECURE_COOKIE ? "; Secure" : ""}`;
 
-const OPEN = new Set(["/healthz", "/login", "/live", "/api/live/state", "/api/live/stream", "/static/live.js", "/static/live.css", "/brand/logo.svg", "/api/brand", "/api/auth/login", "/api/auth/state", "/api/auth/first-admin", "/static/app.css", "/static/login.js"]);
+const OPEN = new Set(["/healthz", "/login", "/live", "/api/live/state", "/api/live/stream", "/static/live.js", "/static/live.css", "/static/archivo-latin.woff2", "/static/archivo-latin-ext.woff2", "/static/login.css", "/brand/logo.svg", "/api/brand", "/api/auth/login", "/api/auth/state", "/api/auth/first-admin", "/static/app.css", "/static/login.js"]);
 app.addHook("onRequest", async (req, reply) => {
   const path = req.url.split("?")[0];
   if (OPEN.has(path)) return;
@@ -79,7 +79,7 @@ const el = (path, o) => call(EVENT_LOG_URL, path, o);
 const brain = (path, o) => call(BRAIN_URL, path, o);
 
 // ── Static UI ─────────────────────────────────────────────
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
 const file = (name) => readFileSync(join(here, "public", name));
 app.get("/", async (_q, reply) => reply.type(TYPES[".html"]).header("cache-control", "no-store").send(file("index.html")));
 app.get("/login", async (_q, reply) => reply.type(TYPES[".html"]).send(file("login.html")));

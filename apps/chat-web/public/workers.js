@@ -32,7 +32,7 @@
 
       var picked = (cur && cur.tools) || [];
       var toolBox = h("div", { class: "checks" }, groups.map(function (g) {
-        return h("label", { class: "check" }, h("input", { type: "checkbox", name: "tool", value: g.id, checked: picked.indexOf(g.id) >= 0 ? "checked" : null }), h("span", null, g.label + (g.writes ? " ·  can change things" : "")));
+        return h("label", { class: "check" }, h("input", { type: "checkbox", name: "tool", value: g.id, checked: picked.indexOf(g.id) >= 0 ? "checked" : null }), h("span", null, g.label + (g.writes ? " (can change things)" : "")));
       }));
       var chans = (cur && cur.channels) || [];
       var chanBox = h("div", { class: "checks" }, ["whatsapp", "telegram"].map(function (c) {

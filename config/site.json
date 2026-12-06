@@ -17,18 +17,18 @@
     "timezone": "Asia/Kolkata"
   },
   "theme": {
-    "accent": "#D9481F",
-    "accent_text": "#C23A12",
-    "accent_soft": "#FBE9E2",
-    "blue": "#2F5BEA",
-    "green": "#1F9D63",
-    "page": "#FCFCFA",
-    "sidebar": "#F7F6F3",
-    "border": "#ECEAE5",
-    "text": "#1C1B19",
-    "muted": "#6B6964",
-    "font": "Inter, system-ui, sans-serif",
-    "mono": "'JetBrains Mono', ui-monospace, monospace"
+    "accent": "#BE0FCD",
+    "accent_text": "#9A0CA6",
+    "accent_soft": "#F8E6FA",
+    "blue": "#4047EF",
+    "green": "#1E9E6A",
+    "page": "#F2F4F8",
+    "sidebar": "#E7EAF1",
+    "border": "#DCE1EA",
+    "text": "#151A2D",
+    "muted": "#5A6180",
+    "font": "Archivo, 'Archivo Variable', system-ui, -apple-system, 'Segoe UI', sans-serif",
+    "mono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
   },
   "lanes": [
     {

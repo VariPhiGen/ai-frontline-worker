@@ -118,7 +118,7 @@
       var o = h("select", null, outcomes(s).map(function (x) { return h("option", { value: x, selected: e.on === x ? "selected" : null }, x.replace(/_/g, " ")); }));
       var t = h("select", null, spec.steps.filter(function (x) { return x.id !== s.id && x.type !== "trigger"; }).map(function (x) { return h("option", { value: x.id, selected: e.to === x.id ? "selected" : null }, x.name || x.id); }));
       o.onchange = function () { e.on = o.value; dirty = true; draw(); }; t.onchange = function () { e.to = t.value; dirty = true; draw(); };
-      return h("div", { class: "nx" }, h("span", null, "If"), o, h("span", null, "→"), t, h("button", { class: "copy danger-t", type: "button", onclick: function () { spec.edges.splice(spec.edges.indexOf(e), 1); dirty = true; draw(); } }, "✕"));
+      return h("div", { class: "nx" }, h("span", null, "If"), o, h("span", null, "go to"), t, h("button", { class: "copy danger-t", type: "button", onclick: function () { spec.edges.splice(spec.edges.indexOf(e), 1); dirty = true; draw(); } }, "✕"));
     }));
     return h("div", { class: "wfed" },
       h("h3", null, "Step"),

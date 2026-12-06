@@ -1,6 +1,6 @@
 /* Chat-first UI: one conversation per worker, live replies, tool trail, approval and job cards, "Get details". */
 (function () {
-  var cfg = null, current = null, busy = false, attached = null, approvalsCache = {};
+  var cfg = null, current = null, busy = false, attached = null, approvalsCache = {}, presence = {};
   var $ = function (id) { return document.getElementById(id); };
   var SUGGEST = {
     manager: ["Show all workers", "Make a Gate Worker for the main gate that speaks Hindi", "Which workflows do we have?"],
@@ -58,6 +58,7 @@
     document.title = (b.name ? b.name + " · " : "") + (b.tagline || c.product || document.title);
     $("company").textContent = c.company || "";
     $("site").textContent = (c.site && c.site.name) || "";
+    $("company").hidden = true; document.querySelector(".top .sl").hidden = true;
     $("me-name").textContent = c.user.name || c.user.username; $("me-role").textContent = c.user.role === "admin" ? "Admin" : "Operator";
     $("me-av").textContent = (c.user.name || c.user.username || "?")[0].toUpperCase();
     $("logout").hidden = !c.login;
@@ -84,7 +85,10 @@
     $("wcount").textContent = cfg.workers.length > 6 ? "· " + cfg.workers.length : "";
     $("wsearch").hidden = cfg.workers.length <= 6;
     cfg.workers.filter(function (w) { return !q || (w.name + " " + (w.about || "") + " " + (w.code || "")).toLowerCase().indexOf(q) >= 0; }).forEach(function (w) {
-      $("workers").append(h("button", { class: "item" + (w.status === "paused" ? " paused" : ""), "data-worker": w.id, title: w.status === "paused" ? "Paused" : w.about || "", onclick: function () { pick(w.id); } }, h("span", { class: "av" }, w.initials || w.name[0]), w.name));
+      var st = presence[w.id] || {};
+      $("workers").append(h("button", { class: "item" + (w.status === "paused" ? " paused" : ""), "data-worker": w.id, "data-state": st.status || "idle", title: w.status === "paused" ? "Paused" : w.about || "", onclick: function () { pick(w.id); } },
+        h("span", { class: "av" }, w.initials || w.name[0]),
+        h("span", { class: "grow" }, w.name, h("span", { class: "doing", id: "doing-" + w.id }, st.status && st.status !== "idle" ? (st.doing || "") : ""))));
     });
     if (cfg.user.role === "admin") $("workers").append(h("button", { class: "item add", onclick: function () { window.AFWWorkers.openForm(null); } }, h("span", { class: "av plus" }, "+"), "New worker"));
   }
@@ -165,13 +169,13 @@
       c.note ? h("div", { class: "cs" }, c.note) : null);
     var foot = h("div", { class: "cf" },
       c.ack ? h("button", { class: "btn primary", onclick: function (e) { api("POST", "/api/runs/" + encodeURIComponent(c.ack) + "/ack", {}).then(function () { e.target.textContent = "Acknowledged ✓"; e.target.disabled = true; }).catch(function (x) { toast(x.message, true); }); } }, "Acknowledge") : null,
-      c.details ? h("button", { class: "btn soft right", onclick: function () { details(c.details.page, c.details.event_id); } }, "Get details →") : null);
+      c.details ? h("button", { class: "btn soft right", onclick: function () { details(c.details.page, c.details.event_id); } }, "Open details") : null);
     return h("div", { class: "card" + (live ? " live" : "") },
       h("div", { class: "ch" }, h("span", null, (live ? "● " : "") + (c.label || c.kind || "")), h("span", { class: "mono" }, c.ref || "")),
       body, foot.childNodes.length ? foot : null);
   }
   function detailsCard(c) {
-    return h("div", { class: "card" }, h("div", { class: "cb row" }, h("div", { class: "grow" }, h("div", { class: "ct sm" }, c.title)), h("button", { class: "btn soft", onclick: function () { details(c.page, c.event_id); } }, "Get details →")));
+    return h("div", { class: "card" }, h("div", { class: "cb row" }, h("div", { class: "grow" }, h("div", { class: "ct sm" }, c.title)), h("button", { class: "btn soft", onclick: function () { details(c.page, c.event_id); } }, "Open details")));
   }
   function approvalCard(a) {
     var foot = h("div", { class: "cf" });
@@ -287,6 +291,22 @@
       }
     }
   }
+
+  // Live presence: each worker's mark in the sidebar shows what it is doing right now.
+  function watchPresence() {
+    var es;
+    try { es = new EventSource("/api/live/stream"); } catch (e) { return; }
+    es.onmessage = function (m) {
+      var e; try { e = JSON.parse(m.data); } catch (x) { return; }
+      if (e.kind !== "worker" || !e.worker) return;
+      presence[e.worker] = { status: e.status, doing: e.doing };
+      var b = document.querySelector('[data-worker="' + e.worker + '"]'); if (!b) return;
+      b.setAttribute("data-state", e.status || "idle");
+      var d = document.getElementById("doing-" + e.worker); if (d) d.textContent = e.status && e.status !== "idle" ? (e.doing || (e.status === "thinking" ? "Thinking" : "")) : "";
+    };
+    es.onerror = function () { es.close(); setTimeout(watchPresence, 5000); };
+  }
+  setTimeout(watchPresence, 500);
 
   window.AFWUI = { h: h, md: md, api: api, toast: toast, details: details, send: send, cfg: function () { return cfg; }, reloadWorkers: reloadWorkers, show: show, pick: pick, approvalCard: approvalCard, engineRefresh: engineRefresh };
   $("wedit").onclick = function () { if (current) window.AFWWorkers.openForm(current); };

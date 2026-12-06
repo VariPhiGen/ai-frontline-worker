@@ -60,7 +60,7 @@
         h("b", { class: "rvq" }, r.question || "Is this alert real?"),
         h("small", { class: "muted" }, (r.reason || "") + (r.zone ? " · zone " + r.zone : "") + (r.camera ? " · camera " + r.camera : "")),
         note, foot,
-        r.event_id ? h("button", { class: "linkbtn", onclick: function () { U().details("control_room", r.event_id); } }, "See the job →") : null));
+        r.event_id ? h("button", { class: "linkbtn", onclick: function () { U().details("control_room", r.event_id); } }, "Open the job") : null));
   }
 
   function refresh(force) {

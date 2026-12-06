@@ -46,7 +46,7 @@
       h("div", { class: "panel showcase" },
         h("div", { class: "row-h" }, h("div", null, h("h2", null, "Live view for clients"), h("div", { class: "sub" }, "A full-screen view of the workers and the systems they work through, moving as things happen. Put it on a TV.")),
           h("div", { class: "btns" },
-            h("a", { class: "btn primary", href: "/live", target: "_blank", rel: "noopener" }, "Open Live view ↗"),
+            h("a", { class: "btn primary", href: "/live", target: "_blank", rel: "noopener" }, "Open Live view"),
             admin ? act("Copy TV link", function () {
               api("POST", "/api/live/link", {}).then(function (r) { copy(location.origin + "/live?kiosk=1&t=" + r.token); toast("TV link copied. It shows the Live view without signing in; make a new one to turn the old one off."); }).catch(function (e) { toast(e.message, true); });
             }) : null))),
