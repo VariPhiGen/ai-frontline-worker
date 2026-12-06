@@ -1,6 +1,8 @@
 // The agent loop: a worker reads the conversation, calls tools, and answers.
 import { maskIds, scrubTerms, shield } from "./extras.mjs";
-import { makeProvider, serverToolsFor, validBlock } from "./llm.mjs";
+import { makeProvider, serverToolsFor, validBlock, localHelp, localId, modelName } from "./llm.mjs";
+import { isDmr, download as dmrDownload } from "./dmr.mjs";
+import { isLocalUrl } from "./settings.mjs";
 import { el } from "./clients.mjs";
 import { checkTool } from "./guard.mjs";
 import { shapeResult, searchMemory, pickTools } from "./tools.mjs";
@@ -10,6 +12,22 @@ import { systemOf } from "./live.mjs";
 const workerCache = new Map();
 
 const MAX_INPUT = Number(process.env.MAX_MESSAGE_CHARS ?? 20000);
+
+/** What to tell the person when the model can't answer, in plain words. A local VariPhi SLM that
+ *  is not on this computer yet starts downloading by itself. */
+function modelTrouble(model, err) {
+  const local = model.provider === "openai" && isLocalUrl(model.baseUrl);
+  if (local && isDmr(model.baseUrl ?? "") && /not.?found|404/i.test(err.message)) {
+    const id = localId(model.baseUrl, model.model);
+    const j = dmrDownload(model.baseUrl, id);
+    const pct = j.total ? ` (${Math.floor((100 * j.done) / j.total)}% so far)` : "";
+    return j.state === "error"
+      ? `${modelName(id)} could not be downloaded: ${j.error}. Check Settings → Model.`
+      : `${modelName(id)} is being downloaded to this computer${pct}, about 5 GB, once. Ask again in a few minutes; Settings → Model shows the progress.`;
+  }
+  const help = local ? localHelp({ baseUrl: model.baseUrl, model: localId(model.baseUrl, model.model) }, err, []) : "";
+  return help ? `I can't answer yet: ${help}` : `I could not reach my model (${err.message}). Check Settings → Model.`;
+}
 
 export class Agent {
   constructor(ctx) { this.ctx = ctx; }
@@ -153,7 +171,7 @@ export class Agent {
         try { res = await ask(container); }
         catch (e) { if (container && /container/i.test(e.message)) { container = null; res = await ask(null); } else throw e; }
       } catch (err) {
-        const msg = `I could not reach my model (${err.message}). Check Settings → Model.`;
+        const msg = modelTrouble(model, err);
         emit({ type: "error", message: msg });
         await this.save(threadId, "assistant", [{ type: "text", text: msg }], worker.id);
         return { thread_id: threadId, text: msg, cards, approvals, error: true };

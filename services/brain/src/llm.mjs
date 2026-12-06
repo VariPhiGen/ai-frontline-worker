@@ -27,6 +27,14 @@ const LOCAL_LABELS = {
   "ai/qwen3:8B-Q4_K_M": "VariPhi SLM 8B · recommended, works with tools (~5 GB)"
 };
 
+/** The name the model server knows VariPhi SLM 8B by: Docker Desktop calls it ai/qwen3:8B-Q4_K_M,
+ *  Ollama calls it qwen3:8b. A profile saved for one keeps working on the other. */
+export function localId(baseUrl, model) {
+  const m = String(model ?? "");
+  if (isDmr(baseUrl ?? "")) return /^qwen3:8b(-.*)?$|^qwen3$|^variphi[-_ ]?slm[-_ ]?8b$/i.test(m) || !m ? "ai/qwen3:8B-Q4_K_M" : m;
+  return /^ai\/qwen3:8B/i.test(m) ? "qwen3:8b" : m;
+}
+
 export const PRESETS = [
   { id: "claude", label: "Claude (Anthropic)", provider: "anthropic", base_url: "https://api.anthropic.com", models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
     labels: { "claude-sonnet-5-5": "Claude Sonnet 5.5 · balanced (recommended)", "claude-opus-5-5": "Claude Opus 5.5 · most capable, for the Brain", "claude-haiku-5-5": "Claude Haiku 5.5 · fast and low cost", "claude-fable-5-2": "Claude Fable 5.2 · top tier" }, needs_key: true },
@@ -149,9 +157,9 @@ export function localHelp(cfg, err, models) {
     return `${modelName(cfg.model)} is not downloaded yet. Press "Download model" (about 5 GB, once), then Test again.`;
   }
   if (models?.length && cfg.model && !models.some((x) => x === cfg.model || x === `${cfg.model}:latest` || x.split(":")[0] === cfg.model)) {
-    return `The model server is running, but ${cfg.model} is not downloaded. Run: ${host === "llm" ? `./scripts/pull-model.sh ${cfg.model}` : `ollama pull ${cfg.model}`} (downloaded models: ${models.slice(0, 8).join(", ")}).`;
+    return `The model server is running, but ${modelName(cfg.model)} is not downloaded. Run: ${host === "llm" ? `./scripts/pull-model.sh ${cfg.model}` : `ollama pull ${cfg.model}`} (downloaded models: ${models.slice(0, 8).join(", ")}).`;
   }
-  if (/not found|404/.test(m)) return `${name} is not downloaded on the model server. Run: ${host === "llm" ? `./scripts/pull-model.sh ${name}` : `ollama pull ${name}`}`;
+  if (/not found|404/.test(m)) return `${modelName(name)} is not downloaded on the model server. Run: ${host === "llm" ? `./scripts/pull-model.sh ${name}` : `ollama pull ${name}`}`;
   return "";
 }
 
@@ -255,8 +263,9 @@ function openaiProvider(cfg) {
         }
       }
       if (!base) throw new Error("No model server URL. Set it in Settings → Model.");
-      if (isDmr(base)) await configureDmr(base, model).catch(() => {});
-      const body = { model: model || cfg.model, max_tokens: maxTokens || env.maxTokens, messages: out };
+      const useModel = localId(base, model || cfg.model);
+      if (isDmr(base)) await configureDmr(base, useModel).catch(() => {});
+      const body = { model: useModel, max_tokens: maxTokens || env.maxTokens, messages: out };
       // Small local models follow tools better when they are less creative.
       const temp = cfg.temperature ?? (cfg.small ? 0.2 : undefined);
       if (temp !== undefined && temp !== null && temp !== "") body.temperature = Number(temp);

@@ -48,14 +48,14 @@ For a TV at a stall or in a control room, use **Control panel → Copy TV link**
 
 ## Connect other systems
 
-Every connection lives in **Settings → Integrations**: VariPhi's own products first, then enterprise modules, outside systems, camera alert inboxes, and the WhatsApp and Telegram bots.
+Every connection lives in **Settings → Integrations**: VariPhi's own products, what is connected, the catalog to add more (including an alert inbox for any VMS or camera AI), and the WhatsApp and Telegram bots.
 
 - **SUMI (built in).** SUMI phones people for the workers and talks to them in their language (Hindi, Gujarati, Tamil, English…), and does WhatsApp and email through an omni agent. Set it up once:
   1. At platform.convophi.com, as an admin, open Govern → PartnerAPI → Create API key (access level Custom: `calls.operate`, `calls.listen`, `dash.view`, `agents.view`; add `omni.operate` for WhatsApp and email). Copy the key; it is shown once.
   2. Settings → Integrations → **SUMI** → paste the key → **Check key** → pick the **Call agent** (and an omni agent for WhatsApp/email) → **Save**. **Try a call** phones a number or a person from People.
   Workers then call through SUMI with `sumi_call`, `send_message` or `people_contact`, and read what was said with `sumi_result`. Numbers are turned into +91… form (country code under Advanced). Each call's result (summary, fields SUMI noted, transcript) goes back to the follow-up that started it, so the Follow-up Agent can close it. With a public https address press **Use webhook** and SUMI sends results (signed, checked); otherwise the platform checks open calls every 20 seconds. Calls follow the same approvals and per-person message limits as other channels. `SUMI_API_KEY` in `.env` also works.
   VariPhi Vision VMS, Traffic Monitoring, SUMI PlantOps, SUMI Supplier and SUMI Customer Service are listed as coming soon.
-- **Enterprise modules:** nothing is connected until you set it. Put `VMS_URL`, `HOME_ASSISTANT_URL` (+ `HOME_ASSISTANT_TOKEN`), `TELEMETRY_URL`, `ERP_URL`, `PEOPLE_URL`, `SUMI_URL` or `TRAINING_URL` in `.env`, or the address in Settings → Integrations. A module that is not connected shows as *Not connected* on the Modules page, and workers get none of its tools. The module APIs are described in `tools/openapi/`.
+- **Enterprise modules:** nothing is connected until you set it. Put `VMS_URL`, `HOME_ASSISTANT_URL` (+ `HOME_ASSISTANT_TOKEN`), `TELEMETRY_URL`, `ERP_URL`, `PEOPLE_URL`, `SUMI_URL` or `TRAINING_URL` in `.env`. A module that is not connected shows as *Not connected* on the Modules page, and workers get none of its tools. The module APIs are described in `tools/openapi/`.
 - **Settings → Integrations** has a catalog of ready-made connections, each with a form and a **Test** button:
   - Home Assistant (its built-in MCP server)
   - SAP S/4HANA (OData/OpenAPI, or an MCP gateway: SAP Integration Suite, AWS for SAP)

@@ -317,7 +317,7 @@ test("local models: Test explains what to do in plain words", async () => {
   const fail = new Error("fetch failed");
   assert.match(localHelp({ baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3:8b" }, fail, []), /Install it from ollama\.com.*ollama pull qwen3:8b/);
   assert.match(localHelp({ baseUrl: "http://llm:11434/v1", model: "qwen3:8b" }, fail, []), /pull-model\.sh qwen3:8b/);
-  assert.match(localHelp({ baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3:8b" }, null, ["llama3.1:8b"]), /qwen3:8b is not downloaded\. Run: ollama pull qwen3:8b/);
+  assert.match(localHelp({ baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3:8b" }, null, ["llama3.1:8b"]), /VariPhi SLM 8B is not downloaded\. Run: ollama pull qwen3:8b/);
   assert.equal(localHelp({ baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3:8b" }, null, ["qwen3:8b"]), "");
   const local = PRESETS.find((p) => p.id === "local");
   assert.ok(local.small && local.servers.map((s) => s.id).join() === "docker,ollama-host,ollama,vllm");
@@ -437,4 +437,15 @@ test("SUMI: phone numbers, agent variables, signed results", async () => {
   assert.ok(await s.verify(body, { "x-webhook-timestamp": ts, "x-webhook-signature": sig }));
   assert.ok(!(await s.verify(body + " ", { "x-webhook-timestamp": ts, "x-webhook-signature": sig })));
   assert.ok(!(await s.verify(body, { "x-webhook-timestamp": String(Number(ts) - 600), "x-webhook-signature": sig })));
+});
+
+test("VariPhi SLM 8B keeps working whichever local server runs it", async () => {
+  const { localId, localHelp } = await import("../src/llm.mjs");
+  const dmr = "http://model-runner.docker.internal/engines/v1", ollama = "http://host.docker.internal:11434/v1";
+  assert.equal(localId(dmr, "qwen3:8b"), "ai/qwen3:8B-Q4_K_M");
+  assert.equal(localId(dmr, ""), "ai/qwen3:8B-Q4_K_M");
+  assert.equal(localId(dmr, "ai/smollm2"), "ai/smollm2");
+  assert.equal(localId(ollama, "ai/qwen3:8B-Q4_K_M"), "qwen3:8b");
+  assert.equal(localId(ollama, "qwen3:4b"), "qwen3:4b");
+  assert.match(localHelp({ baseUrl: ollama, model: "qwen3:8b" }, new Error("model server 404: model 'qwen3:8b' not found"), []), /^VariPhi SLM 8B is not downloaded/);
 });

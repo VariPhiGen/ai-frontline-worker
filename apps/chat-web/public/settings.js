@@ -315,10 +315,14 @@
         });
       }
       drawGrid();
+      // Alert inboxes (a VMS or camera AI sending its events here) are listed with the other connections.
+      function inboxRow(x) {
+        return h("div", { class: "rowi" }, h("span", { class: "dot ok" }), h("span", { class: "clogo blank" }, "⇣"),
+          h("div", { class: "grow" }, h("b", null, x.name + " "), h("small", { class: "mono" }, "alert inbox · " + x.url)),
+          h("button", { class: "copy", onclick: function () { inboxForm(x, I); } }, "Edit"),
+          h("button", { class: "copy danger-t", onclick: function () { if (confirm("Remove inbox " + x.name + "?")) api("DELETE", "/api/integrations/inboxes/" + x.id).then(draw); } }, "Remove"));
+      }
       box.append(
-        h("div", { class: "panel" }, h("h2", null, "Enterprise modules"),
-          h("div", { class: "sub" }, "Where each built-in module lives. Point them at your real systems here (or in .env). Leave the sample addresses for demos."),
-          h("div", { class: "rows" }, I.modules.map(moduleRow))),
         h("div", { class: "panel" }, h("h2", null, "Connected"),
           h("div", { class: "rows" }, I.connectors.length ? I.connectors.map(function (c) {
             var st = c.status || {};
@@ -331,28 +335,12 @@
               c.auth === "oauth" && c.signin && c.signin.signed_in ? h("button", { class: "copy", onclick: function () { if (confirm("Sign out of " + (c.name || c.id) + "? Workers lose its tools until someone signs in again.")) api("POST", "/api/integrations/connectors/" + c.id + "/signout", {}).then(draw).catch(function (e) { toast(e.message, true); }); } }, "Sign out") : null,
               c.origin === "app" ? h("button", { class: "copy", onclick: function () { connectorForm(I.catalog.filter(function (t) { return t.id === c.template; })[0] || { type: c.type, name: c.name, fields: [] }, c, I); } }, "Edit") : h("small", { class: "muted" }, "from connectors.json"),
               c.origin === "app" ? h("button", { class: "copy danger-t", onclick: function () { if (confirm("Remove " + (c.name || c.id) + "?")) api("DELETE", "/api/integrations/connectors/" + c.id).then(draw).catch(function (e) { toast(e.message, true); }); } }, "Remove") : null);
-          }) : h("small", { class: "muted" }, "Nothing yet. Add one below."))),
-        h("div", { class: "panel" }, h("h2", null, "Camera and VMS alerts"),
-          h("div", { class: "sub" }, "An inbox gives your VMS a link to send events to. Map its fields once; its alerts start the workflows."),
-          h("div", { class: "rows" }, (I.inboxes || []).length ? I.inboxes.map(function (x) {
-            return h("div", { class: "rowi" }, h("span", { class: "dot ok" }), h("div", { class: "grow" }, h("b", null, x.name + " "), h("small", { class: "mono" }, x.url)),
-              h("button", { class: "copy", onclick: function () { inboxForm(x, I); } }, "Edit"),
-              h("button", { class: "copy danger-t", onclick: function () { if (confirm("Remove inbox " + x.name + "?")) api("DELETE", "/api/integrations/inboxes/" + x.id).then(draw); } }, "Remove"));
-          }) : h("small", { class: "muted" }, "No inbox yet.")),
-          h("div", { class: "btns" }, h("button", { class: "btn", onclick: function () { inboxForm(null, I); } }, "+ New alert inbox"))),
+          }).concat((I.inboxes || []).map(inboxRow)) : (I.inboxes || []).length ? (I.inboxes || []).map(inboxRow) : h("small", { class: "muted" }, "Nothing yet. Add one below."))),
         h("div", { class: "panel" }, h("h2", null, "Add an integration"),
           h("div", { class: "sub" }, "Ready-made connections to systems you already use. Changes in outside systems always wait for a person to approve."),
           h("div", { class: "chips" }, cats.map(function (c) { return h("button", { type: "button", class: cat === c ? "on" : "", onclick: function (e) { cat = c; Array.prototype.forEach.call(e.target.parentNode.children, function (b) { b.classList.toggle("on", b === e.target); }); drawGrid(); } }, c); })),
           grid),
         h("div", { class: "stack msgapps" }, h("h2", { class: "sec" }, "Messaging apps: WhatsApp and Telegram bots"), channels()));
-    }
-    function moduleRow(m) {
-      var u = inp(m.url, "http://…"), t = inp(m.token, "Token (optional)", "password"), res = h("small", { class: "muted" }, m.from === "none" ? "Not set" : "From " + m.from);
-      return h("div", { class: "rowi modrow" }, h("div", { class: "mname" }, h("b", null, m.name), h("br"), h("small", null, m.role || "")), u, t,
-        h("button", { class: "copy", onclick: function () {
-          res.textContent = "Checking…";
-          api("PUT", "/api/integrations/modules/" + m.id, { url: u.value.trim(), token: t.value }).then(function (r) { res.textContent = r.check ? (r.check.ok ? "✓ Reachable" : "✗ " + r.check.error) : "Saved"; res.className = r.check && r.check.ok ? "okt" : r.check ? "errt" : "muted"; }).catch(function (e) { res.textContent = e.message; res.className = "errt"; });
-        } }, "Save & check"), res);
     }
     return box;
   }

@@ -5,6 +5,7 @@ import { runCode, fileResponse, health as sandboxHealth, sessionOf } from "./san
 import { isLocalUrl } from "./settings.mjs";
 import { Sumi } from "./sumi.mjs";
 import { isDmr, download as dmrDownload, status as dmrStatus } from "./dmr.mjs";
+import { localId } from "./llm.mjs";
 import { startSignIn, finishSignIn, takeState, signOut, status as signInStatus, redirectUrl as oauthRedirect, clientMetadataUrl } from "./oauth.mjs";
 import { WorkflowKit } from "./workflow-kit.mjs";
 import Fastify from "fastify";
@@ -495,15 +496,15 @@ export async function buildApp(opts = {}) {
     const b = req.body ?? {};
     if (!isDmr(b.base_url ?? "")) throw Object.assign(new Error("Download works for Local model on Docker Desktop"), { status: 422 });
     if (!/^[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?$/.test(b.model ?? "")) throw Object.assign(new Error("model name?"), { status: 422 });
-    return dmrDownload(b.base_url, b.model);
+    return dmrDownload(b.base_url, localId(b.base_url, b.model));
   });
-  app.get("/api/settings/model/download", A, async (req) => dmrStatus(String(req.query.model ?? "")) ?? { state: "none" });
+  app.get("/api/settings/model/download", A, async (req) => dmrStatus(localId("http://model-runner.docker.internal/engines/v1", String(req.query.model ?? ""))) ?? { state: "none" });
   app.post("/api/settings/model/test", A, async (req) => {
     const b = req.body ?? {};
     const s = await ctx.settings.get();
     const stored = (s.model.profiles ?? []).find((p) => p.id === b.id) ?? {};
     const key = !b.api_key || String(b.api_key).startsWith("••••") ? stored.api_key : String(b.api_key).trim();
-    const cfg = { provider: b.provider, baseUrl: b.base_url, apiKey: key, model: b.model };
+    const cfg = { provider: b.provider, baseUrl: b.base_url, apiKey: key, model: b.provider === "openai" ? localId(b.base_url, b.model) : b.model };
     if (cfg.provider === "offline") return { ok: true, reply: "Offline mode needs no model." };
     const t0 = Date.now();
     try {
