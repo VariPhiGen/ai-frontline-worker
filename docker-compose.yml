@@ -1,7 +1,7 @@
 # AI Frontline Worker – all services.
 # Configure with .env (see .env.example) and config/site.json.
 #   docker compose up -d --build
-# Services: db · event-log (jobs, workflows, dashboards) · brain (worker engine) · chat-web (the app)
+# Services: db · event-log (jobs, workflows, dashboards) · brain (worker engine) · sandbox (Python, reports) · chat-web (the app)
 # Optional profiles: mocks (sample enterprise) · https (Caddy) · llm (local model server)
 
 x-module-env: &module-env
@@ -109,6 +109,9 @@ services:
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
       WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      SANDBOX_URL: http://sandbox:8100
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+    networks: [default, sandbox]
     volumes:
       - ./config:/config:ro
       - ./tools/openapi:/tools/openapi:ro
@@ -123,6 +126,28 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # Code sandbox: workflow code steps, the workers' Python and report files (Excel, Word, PDF,
+  # PowerPoint). Only the worker engine can reach it, and it has no route to the internet.
+  sandbox:
+    build: ./services/sandbox
+    restart: unless-stopped
+    environment:
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+      SANDBOX_MAX_SECONDS: ${SANDBOX_MAX_SECONDS:-60}
+      SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-1536}
+      SANDBOX_KEEP_DAYS: ${SANDBOX_KEEP_DAYS:-7}
+    networks: [sandbox]
+    volumes:
+      - sandbox-work:/work
+    read_only: true
+    tmpfs: ["/tmp:size=256m"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: ${SANDBOX_MEM_LIMIT:-3g}
+    cpus: ${SANDBOX_CPUS:-2}
 
   chat-web:
     build: ./apps/chat-web
@@ -184,13 +209,17 @@ services:
       - "80:80"
       - "8443:8443"
 
-  # Local model server (profile "llm") for sites with no internet. Pull a model once while online:
-  #   docker compose --profile llm exec llm ollama pull qwen3:8b
+  # Local model server (profile "llm") for on-prem sites. Pull a model once while online:
+  #   ./scripts/pull-model.sh qwen3:8b
   # then Settings → Model → "Local model (Ollama on this server)".
   llm:
     image: ollama/ollama:latest
     profiles: ["llm"]
     restart: unless-stopped
+    environment:
+      # Room for the workers' instructions and tool list (small default windows cut them off).
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-16384}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-24h}
     volumes:
       - llm-models:/root/.ollama
     ports:
@@ -201,7 +230,14 @@ services:
     #     reservations:
     #       devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
 
+networks:
+  default:
+  # Internal only: the sandbox can talk to the worker engine and nothing else, and has no internet.
+  sandbox:
+    internal: true
+
 volumes:
+  sandbox-work:
   db-data:
   caddy-data:
   llm-models:

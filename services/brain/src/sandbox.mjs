@@ -1,56 +1,67 @@
-// Runs small pieces of JavaScript for workflows and workers: calculations and data transformations.
-// Each run gets its own thread with a memory cap and a time limit, and a fresh context that holds
-// only plain data (passed in as JSON text and parsed inside), so the code cannot reach files,
-// the network, environment variables or the server. eval / new Function are switched off.
-import { Worker } from "node:worker_threads";
-import vm from "node:vm";
+// Client for the platform's own code sandbox (services/sandbox). Workflow code steps, custom code
+// steps, workers' Python and report files all run there — on this site's server, with no internet —
+// never inside a model provider. The model only reads and writes text.
+import { env } from "./config.mjs";
 
-const THREAD = `
-const { parentPort, workerData } = require("node:worker_threads");
-const vm = require("node:vm");
-const { code, json, timeoutMs } = workerData;
-const ctx = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false }, microtaskMode: "afterEvaluate" });
-const prelude = \`
-  "use strict";
-  const __logs = [];
-  const console = { log: (...a) => { if (__logs.length < 50) __logs.push(a.map((x) => typeof x === "string" ? x : JSON.stringify(x)).join(" ").slice(0, 500)); } };
-  const __in = JSON.parse(\${JSON.stringify(json)});
-  const input = __in.input, steps = __in.steps, trigger = __in.trigger, vars = __in.vars;
-  const round = (x, d = 2) => Math.round(x * 10 ** d) / 10 ** d;
-  const sum = (...a) => a.flat().reduce((s, x) => s + Number(x || 0), 0);
-  const avg = (...a) => { const f = a.flat(); return f.length ? sum(f) / f.length : 0; };
-\`;
-let body = "return (" + code + "\\n);";
-try { new vm.Script("(function () {\\n" + body + "\\n})"); } catch { body = code; }
-const src = prelude + "const __out = (function () {\\n" + body + "\\n})();\\nif (__out && typeof __out.then === 'function') throw new Error('return a value, not a promise (no await or async here)');\\nJSON.stringify({ value: __out === undefined ? null : __out, logs: __logs });";
-try {
-  const text = vm.runInContext(src, ctx, { timeout: timeoutMs, filename: "step.js" });
-  parentPort.postMessage({ ok: true, ...JSON.parse(text) });
-} catch (e) {
-  parentPort.postMessage({ ok: false, error: String(e && e.message || e).slice(0, 300) });
-}
-`;
+const SAFE = /[^A-Za-z0-9_.-]/g;
+export const sessionOf = (x) => String(x || "scratch").replace(SAFE, "_").slice(0, 80) || "scratch";
 
-/** Compiles without running: returns an error message, or null if the code is valid. */
-export function compileError(code) {
-  if (typeof code !== "string" || !code.trim()) return "no code";
-  try { new vm.Script("(function () {\nreturn (" + code + "\n);\n})"); return null; } catch { /* not one expression */ }
-  try { new vm.Script("(function () {\n" + code + "\n})", { filename: "step.js" }); return null; }
-  catch (e) { return e.message; }
+async function call(path, { method = "POST", body, raw = false, timeoutMs = 90000 } = {}) {
+  if (!env.sandboxUrl) throw new Error("The code sandbox is not set up (SANDBOX_URL).");
+  let res;
+  try {
+    res = await fetch(`${env.sandboxUrl}${path}`, {
+      method,
+      headers: { ...(env.sandboxToken ? { authorization: `Bearer ${env.sandboxToken}` } : {}), ...(body !== undefined && !Buffer.isBuffer(body) ? { "content-type": "application/json" } : {}) },
+      body: body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch (e) {
+    throw new Error(`The code sandbox is not reachable (${e.cause?.code ?? e.message}). Is the sandbox service running?`);
+  }
+  if (raw) return res;
+  const t = await res.text();
+  let j; try { j = JSON.parse(t); } catch { j = { error: t }; }
+  if (!res.ok) throw new Error(`sandbox ${res.status}: ${j.error ?? t}`.slice(0, 300));
+  return j;
 }
 
-/** Runs code with { input, steps, trigger, vars }. Resolves { ok, value, logs } or { ok:false, error }. */
-export function runCode(code, data = {}, { timeoutMs = 1000, memoryMb = 32 } = {}) {
-  const err = compileError(code);
-  if (err) return Promise.resolve({ ok: false, error: `The code does not compile: ${err}` });
-  let json;
-  try { json = JSON.stringify({ input: data.input ?? null, steps: data.steps ?? {}, trigger: data.trigger ?? {}, vars: data.vars ?? {} }); }
-  catch { return Promise.resolve({ ok: false, error: "inputs must be plain data" }); }
-  if (json.length > 1_000_000) return Promise.resolve({ ok: false, error: "inputs are too large (1 MB limit)" });
-  return new Promise((resolve) => {
-    const w = new Worker(THREAD, { eval: true, workerData: { code, json, timeoutMs }, env: {}, resourceLimits: { maxOldGenerationSizeMb: memoryMb, maxYoungGenerationSizeMb: 8, codeRangeSizeMb: 8, stackSizeMb: 2 } });
-    const kill = setTimeout(() => { w.terminate(); resolve({ ok: false, error: `took longer than ${timeoutMs} ms` }); }, timeoutMs + 1500);
-    w.once("message", (m) => { clearTimeout(kill); w.terminate(); resolve(m.ok === false && /Script execution timed out/.test(m.error) ? { ok: false, error: `took longer than ${timeoutMs} ms` } : m); });
-    w.once("error", (e) => { clearTimeout(kill); resolve({ ok: false, error: /memory/i.test(e.message) ? `used more than ${memoryMb} MB` : e.message.slice(0, 300) }); });
-  });
+/**
+ * Runs Python. data: { steps, trigger, vars, input }. The code sets `result` (or is one expression).
+ * Resolves { ok, value, stdout, files } or { ok: false, error }. Never throws.
+ */
+export async function runCode(code, data = {}, { session = "scratch", timeoutS = 20 } = {}) {
+  if (!String(code ?? "").trim()) return { ok: false, error: "no code" };
+  try { return await call("/run", { body: { session: sessionOf(session), code, timeout_s: timeoutS, ...data }, timeoutMs: (timeoutS + 15) * 1000 }); }
+  catch (e) { return { ok: false, error: e.message }; }
+}
+
+/** Builds an Excel/Word/PDF/PowerPoint file from a report description (see services/sandbox/reports.py). */
+export async function makeReport(spec, session) {
+  return call("/report", { body: { session: sessionOf(session), spec }, timeoutMs: 120000 });
+}
+
+export const listFiles = (session) => call(`/files/${sessionOf(session)}`, { method: "GET" });
+export const fileResponse = (session, name) => call(`/files/${sessionOf(session)}/${encodeURIComponent(name)}`, { method: "GET", raw: true });
+export const writeFile = (session, name, content) => call(`/files/${sessionOf(session)}/${encodeURIComponent(name)}`, { method: "PUT", body: Buffer.from(String(content), "utf8") });
+
+export async function health() {
+  try { return await call("/healthz", { method: "GET", timeoutMs: 3000 }); } catch (e) { return { ok: false, error: e.message }; }
+}
+
+/** Download card for a file in a session. */
+export const fileCard = (session, f) => ({ type: "file", session: sessionOf(session), name: f.name, size: f.size ?? null });
+
+/** Light checks without running anything: the code must set `result` or be one expression, and use steps that exist. */
+export function codeProblems(code, stepIds = []) {
+  const src = String(code ?? "");
+  const out = [];
+  if (!src.trim()) return ["no code"];
+  if (!/\bresult\s*=/.test(src) && src.trim().includes("\n")) out.push("multi-line code must set result = …");
+  if (/\b(import|from)\s+(os|subprocess|socket|requests|urllib|http|shutil|ctypes)\b/.test(src)) out.push("no system or network modules in workflow code");
+  for (const m of src.matchAll(/value\(\s*["']([^"']+)["']|steps\[\s*["']([^"']+)["']\s*\]/g)) {
+    const id = m[1] ?? m[2];
+    if (stepIds.length && !stepIds.includes(id)) out.push(`uses step "${id}", which is not in this workflow`);
+  }
+  return out;
 }

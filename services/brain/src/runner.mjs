@@ -236,7 +236,7 @@ export class Runner {
           return v.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, k) => { const x = pick(scope, k); return x == null ? "" : String(x); });
         };
         const vars = Object.fromEntries(Object.entries(s.with ?? {}).map(([k, v]) => [k, resolve(v)]));
-        const r = await this.ctx.steps.run(def, { vars, steps: memo.steps, trigger: t });
+        const r = await this.ctx.steps.run(def, { vars, steps: memo.steps, trigger: t, session: id });
         const outs = Array.isArray(s.outcomes) && s.outcomes.length ? s.outcomes : (def.outcomes?.length ? def.outcomes : ["done"]);
         let outcome = "done", value = r.value, text = null;
         const v = r.value;
@@ -247,8 +247,8 @@ export class Runner {
         return { outcome, actor: `system:${def.kind}`, value, result: shown.slice(0, 200) };
       }
       case "code": {
-        // Custom JavaScript: transforms values and picks the path. Sees steps.<id>.value, trigger, vars.
-        const r = await runCode(s.code, { steps: memo.steps, trigger: t, vars: s.vars ?? {} }, { timeoutMs: Math.min(Number(s.timeout_ms ?? 1000), 5000) });
+        // Python in the platform sandbox (this site's server, no internet): sees steps, trigger, vars; sets result.
+        const r = await runCode(s.code, { steps: memo.steps, trigger: t, vars: s.vars ?? {} }, { session: id, timeoutS: Number(s.timeout_s ?? 20) });
         if (!r.ok) throw new Error(`code: ${r.error}`);
         const v = r.value;
         const outs = Array.isArray(s.outcomes) && s.outcomes.length ? s.outcomes : ["done"];
@@ -258,7 +258,7 @@ export class Runner {
         else if (typeof v === "boolean" && outs.length === 2 && !outs.includes("done")) outcome = v ? outs[0] : outs[1];
         if (!outs.includes(outcome) && outcome !== "failed") throw new Error(`code returned "${outcome}", which is not one of its paths (${outs.join(", ")})`);
         const shown = text ?? `${outcome}${value != null && value !== outcome ? " · " + (typeof value === "object" ? JSON.stringify(value).slice(0, 80) : value) : ""}`;
-        return { outcome, actor: "system:code", value, result: (r.logs?.length ? shown + " · " + r.logs.slice(-1)[0] : shown).slice(0, 200) };
+        return { outcome, actor: "system:code", value, result: shown.slice(0, 200) };
       }
       case "follow_up": {
         const p = await this.person(s.to ?? "supervisor", zone, memo);

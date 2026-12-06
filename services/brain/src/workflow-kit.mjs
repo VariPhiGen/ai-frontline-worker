@@ -2,7 +2,9 @@
 // modules, roles and devices; deeper checks than the event log's; and automatic versioning.
 import { el } from "./clients.mjs";
 import { globMatch } from "./guard.mjs";
-import { compileError } from "./sandbox.mjs";
+import { codeProblems } from "./sandbox.mjs";
+import { isLocalUrl } from "./settings.mjs";
+import { env } from "./config.mjs";
 
 export const STEPS = {
   trigger: { does: "Where the job starts: the alert. Exactly one, with no edges into it.", fields: { module: "module the alert comes from (vms, telemetry, chat…)", name: "short label" }, outcomes: ["done", "failed"] },
@@ -17,7 +19,7 @@ export const STEPS = {
   record: { does: "Opens a work order, incident or log entry in the ERP.", fields: { title: "title", kind: "safety | maintenance…", action: "work_order | incident | log" }, outcomes: ["done", "failed"] },
   learn: { does: "Sends the clip and outcome to model training.", fields: { reason: "why" }, outcomes: ["done", "failed"] },
   read: { does: "Reads a value for later steps: a machine reading (telemetry), a field of the alert, or a module API. Its value is steps.<id>.value.", fields: { source: "telemetry (default) | trigger | module", asset: "asset id, e.g. conveyor_2 (telemetry)", metric: "metric, e.g. motor_temp_c", field: "alert field (source trigger) or dot path in the API reply", module: "module id (source module)", path: "API path, e.g. /assets/{zone} — {x} is filled from the alert", unit: "unit for display, e.g. °C" }, outcomes: ["done", "failed"] },
-  code: { does: "Runs your JavaScript to calculate, transform or decide. It sees steps.<id>.value / .outcome / .result for earlier steps, trigger (the alert) and vars; helpers sum(), avg(), round(), console.log(). Return one of its outcomes (e.g. 'above'), or { outcome, value, result }. Sandboxed: no network or files, 1 s limit.", fields: { code: "JavaScript, e.g. sum(steps.t1.value, steps.t2.value) > vars.limit ? 'above' : 'below'", outcomes: "its paths, e.g. [\"above\", \"below\"] (failed is added)", vars: "constants, e.g. { \"limit\": 80 }", timeout_ms: "up to 5000" }, outcomes: ["<each of its outcomes>", "failed"] },
+  code: { does: "Runs Python on the platform's own sandbox (this site's server, no internet) to calculate, transform or decide. It sees steps (steps['t1']['value']), value('t1') (a number), trigger, vars; helpers avg(), total(). Set result to one of its outcomes (e.g. 'above'), or to a dict { 'outcome', 'value', 'result' }; one line can be just an expression. Works with any model, also offline.", fields: { code: "Python, e.g. 'above' if value('t1') + value('t2') > vars['limit'] else 'below'", outcomes: "its paths, e.g. [\"above\", \"below\"] (failed is added)", vars: "constants, e.g. { \"limit\": 80 }" }, outcomes: ["<each of its outcomes>", "failed"] },
   custom: { does: "Runs a reusable step from this site's step library (custom_step_list): code or an API call. Its value is steps.<id>.value and its paths are the library step's outcomes.", fields: { step: "library step id", with: "its inputs, e.g. { \"a\": \"{{steps.t1.value}}\", \"b\": \"{{steps.t2.value}}\", \"limit\": 150 }; {{steps.<id>.value}} and {{trigger.<field>}} are filled in when it runs" }, outcomes: ["<the library step's outcomes>", "failed"] },
   close: { does: "Closes the job with proof. At least one.", fields: { proof: "snapshot | work_order | none" }, outcomes: [] }
 };
@@ -39,7 +41,7 @@ export class WorkflowKit {
         "Edges: { from, to, on } where on is one of the from-step's outcomes. Cover failed/timeout/low_confidence paths too.",
         "Every step: id (short, kebab), type, module (one of the modules below), name (2–4 words).",
         "trigger at the top level: { module, alert, zone? } — the alert type that starts it.",
-        "Calculations and thresholds: read the values with read steps, then a code step that returns the path, e.g. sum(steps.t1.value, steps.t2.value) > vars.limit ? 'above' : 'below' with outcomes [\"above\",\"below\"]. Test the code first with run_code.",
+        "Calculations and thresholds: read the values with read steps, then a code step (Python, runs on the platform sandbox): 'above' if value('t1') + value('t2') > vars['limit'] else 'below' with outcomes [\"above\",\"below\"]. Test the code first with python_run.",
         "Version and new_in are set for you. Check with workflow_check, then send with workflow_propose_change; a person approves it in the chat."
       ],
       steps: STEPS,
@@ -85,6 +87,8 @@ export class WorkflowKit {
     for (const st of out.steps ?? []) if (st.type === "custom" && st.step) {
       const def = await this.ctx.steps?.get(st.step).catch(() => null);
       if (def) st.outcomes = def.outcomes?.length ? def.outcomes : ["done"];
+      // Code nodes run locally on the platform; only API nodes to outside hosts need the internet.
+      if (def) { if (needsInternet(def)) st.needs_internet = true; else delete st.needs_internet; }
     }
     return { spec: out, current };
   }
@@ -103,14 +107,12 @@ export class WorkflowKit {
     if (!spec.trigger?.alert && !spec.trigger?.rule) errors.push("trigger needs an alert type: { module, alert, zone? }");
     for (const st of spec.steps ?? []) {
       for (const f of NEEDS[st.type] ?? []) if (st[f] == null || st[f] === "") errors.push(`step "${st.id}" (${st.type}) needs ${f}`);
-      if (st.type === "code" && st.code) {
-        const ce = compileError(st.code);
-        if (ce) errors.push(`step "${st.id}": the code does not compile (${ce})`);
-        const used = [...String(st.code).matchAll(/steps\.([A-Za-z0-9_-]+)|steps\[["']([^"']+)["']\]/g)].map((m) => m[1] ?? m[2]);
-        for (const u of used) if (!(spec.steps ?? []).some((x) => x.id === u)) errors.push(`step "${st.id}": the code uses steps.${u}, but there is no step "${u}"`);
-        if (/steps\.[a-z0-9_]*-/i.test(st.code)) errors.push(`step "${st.id}": use steps["id-with-dash"] for step ids with a dash`);
+      if (st.type === "code" && st.code) for (const p of codeProblems(st.code, (spec.steps ?? []).map((x) => x.id))) errors.push(`step "${st.id}": ${p}`);
+      if (st.type === "custom" && st.step) {
+        const def = await this.ctx.steps?.get(st.step).catch(() => null);
+        if (!def) errors.push(`step "${st.id}": there is no custom step "${st.step}" in the step library (custom_step_list)`);
+        else if (needsInternet(def)) (env.offlineOnly ? errors : warnings).push(`step "${st.id}" (${def.name}) calls ${hostOf(def.http?.url)} and needs the internet${env.offlineOnly ? ", which this on-prem site does not have. Use a code step or an API on the site network." : ". It fails while the internet is down; consider an on-site API or a code step."}`);
       }
-      if (st.type === "custom" && st.step && !(await this.ctx.steps?.get(st.step).catch(() => null))) errors.push(`step "${st.id}": there is no custom step "${st.step}" in the step library (custom_step_list)`);
       if (st.type === "read" && !st.asset && !st.field && !st.path) errors.push(`step "${st.id}" (read) needs asset+metric, field, or module+path`);
       if (st.module && modules.size && !modules.has(st.module)) warnings.push(`step "${st.id}": module "${st.module}" is not set up on this site (${[...modules].join(", ")})`);
       if (st.type === "act" && st.device && blocked.some((p) => globMatch(p, st.device))) {
@@ -127,4 +129,12 @@ export class WorkflowKit {
     if (clash) warnings.push(`"${clash.name}" already starts on the same alert; only one will run`);
     return { ok: errors.length === 0, errors, warnings, version: spec.version, new_workflow: !current, spec };
   }
+}
+
+const hostOf = (u) => { try { return new URL(String(u).replace(/\{\{[^}]*\}\}/g, "x")).host; } catch { return String(u ?? "an outside API"); } };
+/** A custom step needs the internet only when it calls an API outside the site network. */
+export function needsInternet(def) {
+  if (def?.kind !== "http") return false;
+  const u = String(def.http?.url ?? "").replace(/\{\{[^}]*\}\}/g, "x");
+  return !!u && !isLocalUrl(u);
 }

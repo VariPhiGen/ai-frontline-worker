@@ -292,6 +292,17 @@ pass("PUT", "/integrations/connectors/:id", { adminOnly: true }); pass("DELETE",
 pass("PUT", "/integrations/modules/:id", { adminOnly: true });
 pass("PUT", "/integrations/inboxes/:id", { adminOnly: true }); pass("DELETE", "/integrations/inboxes/:id", { adminOnly: true }); pass("POST", "/integrations/inboxes/test", { adminOnly: true }); pass("POST", "/live/link", { adminOnly: true });
 
+// Files workers and workflows made in the platform sandbox (reports, charts, exports).
+app.get("/api/sandbox-files/:session/:name", async (req, reply) => {
+  try {
+    const r = await fetch(`${BRAIN_URL}/api/sandbox-files/${encodeURIComponent(req.params.session)}/${encodeURIComponent(req.params.name)}`, { headers: headersFor(req), signal: AbortSignal.timeout(60000) });
+    if (!r.ok) return reply.code(r.status).send(await r.json().catch(() => ({ error: "file not available" })));
+    for (const h of ["content-type", "content-disposition"]) if (r.headers.get(h)) reply.header(h, r.headers.get(h));
+    return reply.header("cache-control", "private, max-age=600").send(Buffer.from(await r.arrayBuffer()));
+  } catch (e) { return reply.code(502).send({ error: e.message }); }
+});
+pass("GET", "/sandbox", { adminOnly: true });
+
 // Camera still for a review (binary, so not through pass()).
 app.get("/api/files/:id", async (req, reply) => {
   try {

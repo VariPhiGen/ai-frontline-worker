@@ -97,6 +97,10 @@ if (al?.event_id) {
   ok("engine sounded the siren through the module", run?.state?.siren?.status === "done", run?.state?.siren?.status);
   await post(`${BRAIN}/api/runs/${al.event_id}/ack`, { by: "onprem-check" });
 }
+// 10. Code sandbox on the platform: workflow code nodes and reports run on site
+ok("code sandbox is up", j(await get(`${BRAIN}/api/sandbox`))?.ok === true);
+const code = j(await post(`${BRAIN}/api/code/try`, { code: "'above' if value('t1') + value('t2') > vars['limit'] else 'below'", steps: { t1: { value: 85 }, t2: { value: 90 } }, vars: { limit: 150 } }));
+ok("workflow code node runs on the platform", code?.value === "above", code?.error ?? code?.value);
 const chat = await post(`${BRAIN}/v1/chat/completions`, { model: "worker/brain", messages: [{ role: "user", content: "enterprise status" }] });
 ok("workers answer on the chat API", chat.s === 200, (j(chat)?.choices?.[0]?.message?.content ?? "").slice(0, 60).replace(/\n/g, " "));
 const bm = j(await post(`${BRAIN}/mcp`, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, mh));

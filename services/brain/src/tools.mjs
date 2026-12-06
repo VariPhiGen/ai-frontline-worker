@@ -1,10 +1,11 @@
 // Every tool a worker can use: built-ins, enterprise modules (from their OpenAPI files),
 // and outside connectors (any OpenAPI service or MCP server listed in config/connectors.json).
-import { runCode } from "./sandbox.mjs";
 import { allows } from "./people.mjs";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { env, loadConnectors, fillEnv } from "./config.mjs";
+import { isLocalUrl } from "./settings.mjs";
+import { runCode, makeReport, listFiles, fileResponse, writeFile, fileCard } from "./sandbox.mjs";
 import { el, mod, moduleBase, fetchBytes, httpCall, moduleHeaders } from "./clients.mjs";
 import { authHeaders, parseArgs, parseEnv } from "./catalog.mjs";
 
@@ -14,20 +15,21 @@ const MAX_RESULT = 12000;
 
 /** Tool groups each kind of worker gets when its "tools" list is empty. */
 export const KIND_TOOLS = {
-  brain: ["web", "sandbox", "documents", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors"],
-  manager: ["web", "sandbox", "documents", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines"],
-  follow_up: ["enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
-  watch: ["enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups"],
-  inspector: ["enterprise", "memory", "team", "vision", "vms", "training"]
+  brain: ["code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors"],
+  manager: ["code", "reports", "web", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines"],
+  follow_up: ["code", "reports", "enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
+  watch: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups"],
+  inspector: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "training"]
 };
-const RENAMED = { ["pl" + "ant"]: "enterprise", ["pl" + "ant_status"]: "enterprise_status" };
-/** Capabilities that run on Claude's side (not tools in this engine). Picked like tool groups. */
+// Older saves used other names. "sandbox" and "documents" were Claude-side; they now mean the platform's own.
+const RENAMED = { ["pl" + "ant"]: "enterprise", ["pl" + "ant_status"]: "enterprise_status", sandbox: "code", documents: "reports" };
+
+// Optional extras that only work with a Claude model and internet access (off when AIRGAP=1).
+// The model only reads and writes; it never runs code — all code runs in the platform sandbox.
 export const CAPS = {
-  web: "Web search and reading web pages (Claude)",
-  sandbox: "Python and Bash sandbox with files and charts (Claude)",
-  documents: "Make Excel, Word, PowerPoint and PDF files (Claude)"
+  web: "Web search and reading web pages (Claude + internet only)"
 };
-export const ALWAYS = ["enterprise", "memory", "team", "routines", "directory", "code", "skills"];
+export const ALWAYS = ["enterprise", "memory", "team", "routines", "directory", "skills"];
 
 export const GROUPS = {
   enterprise: "Enterprise status, jobs and dashboards",
@@ -42,10 +44,11 @@ export const GROUPS = {
   telemetry: "Machine readings",
   connectors: "Outside systems (OpenAPI / MCP)",
   directory: "People directory",
-  code: "Run code (sandboxed calculations and data work)",
   skills: "Skills (load know-how; propose new skills)",
   steps: "Custom workflow steps (list; propose new ones)",
-  http: "Call web APIs (allowed hosts only)"
+  http: "Call web APIs (allowed hosts only)",
+  code: "Run Python on the platform sandbox (data, charts, files)",
+  reports: "Make Excel, Word, PDF and PowerPoint reports"
 };
 
 // ── Built-in tools ────────────────────────────────────────
@@ -96,14 +99,6 @@ function builtins(ctx) {
       run: async (i) => el(`/api/telemetry/${encodeURIComponent(i.asset)}?${new URLSearchParams({ ...(i.metric ? { metric: i.metric } : {}), limit: String(i.limit ?? 20) })}`)
     },
 
-    // Code
-    {
-      name: "run_code", group: "code", title: "Run code", safe_for_outside: true,
-      description: "Runs JavaScript in a sandbox for calculations and data work: sums, averages, unit conversions, thresholds, filtering or reshaping data you got from other tools, comparing readings, date maths. Put the data in `input`; the code sees `input`, and helpers sum(), avg(), round(x, d), console.log(). Return the result (an expression like `sum(input.a, input.b) > 80`, or statements with `return`). No network, files or packages; 1 s and 32 MB limit. Use it instead of doing arithmetic in your head.",
-      input_schema: S({ code: str("JavaScript; an expression or statements with return"), input: { description: "data the code works on (any JSON)" } }, ["code"]),
-      run: async (i) => { const r = await runCode(i.code, { input: i.input ?? null }, { timeoutMs: 1000 }); if (!r.ok) throw new Error(r.error); return { value: r.value, logs: r.logs }; }
-    },
-
     // Skills
     {
       name: "skill_load", group: "skills", title: "Use a skill", short: "Skill", safe_for_outside: true,
@@ -118,6 +113,59 @@ function builtins(ctx) {
       run: async (i, c) => ctx.skills.save(i, c.worker.name)
     },
 
+    // Code and reports: run on the platform sandbox (this site's server, no internet), with any model.
+    {
+      name: "python_run", group: "code", title: "Run Python", short: "Python",
+      description: "Runs Python 3 on the platform's sandbox (no internet; pandas, numpy, matplotlib, openpyxl, python-docx, python-pptx, reportlab). Use it for any arithmetic, data analysis, tables and charts. Files you save in the current folder stay for this conversation and are offered to the person for download. print() what you want to see; set result = … for a value. Each run is a fresh process: re-read files, not variables.",
+      input_schema: S({ code: str("Python code"), timeout_s: { type: "integer", description: "max seconds, default 30" } }, ["code"]),
+      run: async (i, c) => {
+        const r = await runCode(i.code, {}, { session: c.threadId, timeoutS: Math.min(Number(i.timeout_s ?? 30), 60) });
+        const out = { ok: r.ok, ...(r.ok ? { result: r.value ?? null } : { error: r.error }), stdout: r.stdout || undefined, files_made: (r.files ?? []).map((f) => f.name) };
+        return (r.files ?? []).length ? { ...out, __cards: r.files.map((f) => fileCard(c.threadId, f)) } : out;
+      }
+    },
+    {
+      name: "files_list", group: "code", title: "Files", safe_for_outside: true,
+      description: "Lists the files in this conversation's workspace (made by Python or reports, or saved with file_write).",
+      input_schema: S(), run: async (_i, c) => listFiles(c.threadId)
+    },
+    {
+      name: "file_read", group: "code", title: "Read a file",
+      description: "Reads a text file (csv, txt, md, json) from this conversation's workspace, first 20 kB. For Excel or Word files, read them with python_run instead.",
+      input_schema: S({ name: str("file name") }, ["name"]),
+      run: async (i, c) => {
+        const r = await fileResponse(c.threadId, i.name);
+        if (!r.ok) throw new Error(`no file "${i.name}"`);
+        if (!/text|json|csv|markdown/.test(r.headers.get("content-type") ?? "")) return `"${i.name}" is not a text file; open it with python_run.`;
+        return (await r.text()).slice(0, 20000);
+      }
+    },
+    {
+      name: "file_write", group: "code", title: "Save a file",
+      description: "Saves a text file (csv, md, json, txt, html) in this conversation's workspace, e.g. data for python_run or a note to download. The person gets a download card.",
+      input_schema: S({ name: str("file name, letters/digits/.-_ only"), content: str("the text") }, ["name", "content"]),
+      run: async (i, c) => { const r = await writeFile(c.threadId, i.name, i.content); return { saved: r.name, size: r.size, __card: fileCard(c.threadId, r) }; }
+    },
+    {
+      name: "report_create", group: "reports", title: "Make a report file", short: "Report",
+      description: "Makes a finished Excel (xlsx), Word (docx), PDF or PowerPoint (pptx) file from a simple description, no code needed. Get the facts first (jobs, readings, people), then call this. Each section can have heading, text, bullets, a table {columns, rows, totals} and a chart {type: bar|line|pie, title, labels, series:[{name, values}]}. The person gets a download card.",
+      input_schema: S({
+        format: { type: "string", enum: ["xlsx", "docx", "pdf", "pptx"] },
+        title: str("report title"), subtitle: str("period, area or site"), filename: str("optional file name without extension"),
+        sections: { type: "array", items: { type: "object", properties: {
+          heading: { type: "string" }, text: { type: "string" }, bullets: { type: "array", items: { type: "string" } },
+          table: { type: "object", properties: { columns: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array" } }, totals: { type: "boolean" } } },
+          chart: { type: "object", properties: { type: { type: "string", enum: ["bar", "line", "pie"] }, title: { type: "string" }, labels: { type: "array", items: { type: "string" } }, series: { type: "array", items: { type: "object", properties: { name: { type: "string" }, values: { type: "array", items: { type: "number" } } } } } } }
+        } } }
+      }, ["format", "title", "sections"]),
+      run: async (i, c) => {
+        const r = await makeReport({ ...i, company: ctx.site.site?.name }, c.threadId);
+        if (!r.ok) throw new Error(r.error ?? "report failed");
+        const f = (r.files ?? []).find((x) => x.name === r.file) ?? { name: r.file };
+        return { file: r.file, format: r.format, __card: fileCard(c.threadId, f) };
+      }
+    },
+
     // Custom workflow steps
     {
       name: "custom_step_list", group: "steps", title: "Custom steps", safe_for_outside: true,
@@ -126,8 +174,8 @@ function builtins(ctx) {
     },
     {
       name: "custom_step_save", group: "steps", title: "Save a custom step", write: true,
-      description: "Creates or changes a reusable custom workflow step. kind code: JavaScript that sees `input` (its inputs), `steps`, `trigger` and returns a value or one of its outcomes. kind http: calls an API (method, url with {{input}} placeholders, body template, result_path) and optional code to pick the outcome from the reply (`input` = reply). Test code with run_code first. A person approves it.",
-      input_schema: S({ name: str("short name"), description: str("what it does"), kind: { type: "string", enum: ["code", "http"] }, inputs: { type: "array", items: { type: "string" } }, outcomes: { type: "array", items: { type: "string" }, description: "paths, e.g. [\"above\",\"below\"]; empty = done" }, code: str("JavaScript"), http: { type: "object", description: "{ method, url, body, result_path, headers }" } }, ["name", "kind"]),
+      description: "Creates or changes a reusable custom workflow step. kind code: Python (runs in the platform sandbox, no internet) that sees `input` (a dict of its inputs), `steps`, `trigger` and sets result to a value or one of its outcomes. kind http: calls an API (method, url with {{input}} placeholders, body template, result_path) and optional Python to pick the outcome from the reply (`input` = reply). Test the code with python_run first. A person approves it.",
+      input_schema: S({ name: str("short name"), description: str("what it does"), kind: { type: "string", enum: ["code", "http"] }, inputs: { type: "array", items: { type: "string" } }, outcomes: { type: "array", items: { type: "string" }, description: "paths, e.g. [\"above\",\"below\"]; empty = done" }, code: str("Python that sets result"), http: { type: "object", description: "{ method, url, body, result_path, headers }" } }, ["name", "kind"]),
       run: async (i, c) => ctx.steps.save(i, c.worker.name)
     },
 
@@ -144,6 +192,7 @@ function builtins(ctx) {
         if (!/^https?:$/.test(u.protocol)) throw new Error("only http and https");
         if (!allowed.length) throw new Error("No hosts are allowed yet. An admin adds them in Settings → Agent → Guardrails → allowed hosts.");
         if (!allowed.some((a) => u.host === a || u.host.endsWith("." + a))) throw new Error(`${u.host} is not an allowed host`);
+        if (env.offlineOnly && !isLocalUrl(u.href)) throw new Error(`${u.host} is outside the site network, and this on-prem site has no internet`);
         const method = (i.method ?? "GET").toUpperCase();
         const res = await fetch(u, { method, headers: { accept: "application/json", ...(i.body ? { "content-type": "application/json" } : {}), ...(i.headers ?? {}) }, body: i.body && method !== "GET" ? (typeof i.body === "string" ? i.body : JSON.stringify(i.body)) : undefined, signal: AbortSignal.timeout(15000) });
         const text = (await res.text()).slice(0, 20000);
@@ -533,20 +582,56 @@ export class Tools {
       .map((x) => ({ ...x, always: ALWAYS.includes(x.id), kinds: kinds(x.id) }));
   }
 
-  /** Claude-side capabilities this worker has (web, sandbox, documents). */
+  /** Claude-side extras this worker has (web). */
   capsFor(worker) {
     const picked = worker.tools?.length ? worker.tools : (KIND_TOOLS[worker.kind] ?? KIND_TOOLS.watch);
     return new Set(picked.filter((t) => CAPS[t]));
   }
 }
 
+// ── Tool routing for small local models ──
+// A 7–14B model chooses well among about a dozen tools, badly among sixty. Each turn it gets the
+// core tools plus the ones whose names, groups or descriptions match what the person asked.
+const CORE = ["enterprise_status", "jobs_list", "memory_search", "memory_save", "skill_load", "python_run", "report_create", "page_link", "handoff"];
+const HINTS = {
+  vision: ["camera", "cam", "photo", "still", "image", "see", "look", "ppe", "helmet"], vms: ["camera", "cam", "video", "clip", "recording"],
+  people: ["shift", "who", "supervisor", "operator", "phone", "contact", "person", "staff"], directory: ["who", "contact", "number"],
+  erp: ["work order", "order", "maintenance", "spare", "stock", "invoice"], channels: ["whatsapp", "telegram", "call", "message", "send", "email", "tell", "notify", "announce"],
+  followups: ["follow", "chase", "remind", "pending"], routines: ["every", "daily", "weekly", "schedule", "routine", "morning", "remind"],
+  workflows: ["workflow", "flow", "steps", "process", "procedure"], telemetry: ["temperature", "temp", "speed", "reading", "sensor", "machine", "motor", "vibration"],
+  home_assistant: ["light", "fan", "siren", "switch", "turn on", "turn off", "beacon", "announce", "stop"], sumi: ["supplier", "vendor", "plantops", "customer"],
+  training: ["false alarm", "accuracy", "threshold", "model", "retrain"], reports: ["report", "excel", "xlsx", "word", "docx", "pdf", "powerpoint", "pptx", "slides", "summary file"],
+  code: ["calculate", "sum", "average", "total", "percent", "chart", "graph", "analyse", "analyze", "csv", "data", "python", "compare", "trend", "file"],
+  skills: ["sop", "skill", "handover", "investigation", "how to"], steps: ["custom step", "module", "node"], http: ["api", "http", "webhook", "url"],
+  team: ["ask", "teammate", "hand over", "handoff"], workers: ["worker", "create worker", "new worker"], memory: ["remember", "recall", "forget", "know"],
+  enterprise: ["job", "alert", "status", "today", "open", "incident", "history", "dashboard"]
+};
+export function pickTools(tools, text, max = 14) {
+  if (tools.length <= max) return tools;
+  const t = ` ${String(text ?? "").toLowerCase()} `;
+  const words = new Set(t.split(/[^a-z0-9_]+/).filter((w) => w.length >= 3));
+  const score = (tool) => {
+    let n = 0;
+    for (const h of HINTS[tool.group] ?? []) if (t.includes(h)) n += 4;
+    const name = tool.name.toLowerCase().replace(/__/g, "_").split(/[_\s]+/);
+    for (const w of name) if (w.length >= 3 && words.has(w)) n += 3;
+    for (const w of String(tool.title ?? "").toLowerCase().split(/\W+/)) if (w.length >= 4 && words.has(w)) n += 2;
+    for (const w of String(tool.description ?? "").toLowerCase().slice(0, 200).split(/\W+/)) if (w.length >= 5 && words.has(w)) n += 1;
+    return n;
+  };
+  const core = CORE.map((n) => tools.find((x) => x.name === n)).filter(Boolean).slice(0, Math.max(4, max - 6));
+  const rest = tools.filter((x) => !core.includes(x)).map((x) => [x, score(x)]).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]).map(([x]) => x);
+  const keep = new Set([...core, ...rest.slice(0, max - core.length)]);
+  return tools.filter((x) => keep.has(x));
+}
+
 export function shapeResult(result) {
   if (result && result.__content) return { content: result.__content, card: null };
-  const card = result?.__card ?? null;
-  if (card) { result = { ...result }; delete result.__card; }
+  const card = result?.__card ?? null, cards = result?.__cards ?? null;
+  if (card || cards) { result = { ...result }; delete result.__card; delete result.__cards; }
   let text = typeof result === "string" ? result : JSON.stringify(result ?? null);
   if (text.length > MAX_RESULT) text = text.slice(0, MAX_RESULT) + "… (cut)";
-  return { content: text, card };
+  return { content: text, card, cards };
 }
 
 export async function searchMemory(db, workerId, query, limit = 8) {

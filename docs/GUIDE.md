@@ -83,14 +83,20 @@ curl https://<domain>/v1/chat/completions -H "Authorization: Bearer <key>" \
 
 ## Make workers capable agents (Settings → Agent, Skills, Custom steps)
 
-**Claude capabilities** (with a Claude model): tick them per worker in Edit worker → Tools.
-- *Web search and reading web pages*: for facts that change (rules, prices, suppliers, manuals). Answers say where each fact came from. Limit sites in Settings → Agent.
-- *Python and Bash sandbox*: data analysis, charts and files. The sandbox belongs to the conversation, so files and variables stay between messages. It has no internet. It runs on Anthropic's side, never on your server.
-- *Excel, Word, PowerPoint and PDF files*: made with Anthropic's document skills. A download card appears in the chat.
-- Code execution is free when web search is also on; otherwise Anthropic bills sandbox time after a monthly free allowance. Tokens are billed as usual.
-- Set `AIRGAP=1` in `.env` (or switch off "Allow Claude-side capabilities") for sites where no data may leave the premises.
+**Code and reports run on the platform, with any model.** The model only reads and writes text. Everything that runs code runs on the platform's own **sandbox service** (`services/sandbox`), on your server, with no internet:
+- *Run Python* (`python_run`, tool group **Code**): calculations, data analysis, charts and files with pandas, numpy, matplotlib, openpyxl, python-docx, python-pptx and reportlab. Each conversation has its own workspace, so files stay between messages (each run is a fresh process). Files a worker makes come to the chat as download cards. `files_list`, `file_read` and `file_write` work with the same workspace.
+- *Make a report* (`report_create`, tool group **Reports**): a finished **Excel, Word, PDF or PowerPoint** file from a simple description: title, subtitle and sections, each with text, bullets, a table (with totals) and a chart (bar, line or pie). No code is needed, so small local models make clean reports too. Workers fetch the figures with their tools first.
+- Workflow *Code* nodes and *Custom* code nodes run there too.
+- Limits for each run: CPU time, wall time (`SANDBOX_MAX_SECONDS`, default 60), memory (`SANDBOX_MEMORY_MB`), file size and open files. Code runs as an unprivileged user, so it cannot read the service's keys or stop it. The container has no network except to the worker engine. Workspaces are removed after `SANDBOX_KEEP_DAYS` (default 7).
+- Settings → Agent shows whether the sandbox is running.
 
-**Run code (any model):** `run_code` runs sandboxed JavaScript (no files, no network, 1 second, 32 MB) for sums, unit conversions, thresholds and reshaping data. Workers use it instead of mental arithmetic.
+**Local small models** (Ollama, vLLM, LM Studio). For a model server on the site network, the engine switches to small-model mode on its own (or tick it per model profile with `small`):
+- each message gets the core tools plus the ones that match what was asked (about 14, `max_tools`), not all sixty
+- shorter tool descriptions and instructions, and a lower temperature (0.2)
+- tool calls the model writes as text (`<tool_call>…</tool_call>` or JSON) are picked up and run, and `<think>` blocks are removed
+- recommended: `qwen3:8b` (all-rounder with tools), `qwen2.5:7b`, `llama3.1:8b`; `qwen3:14b` on a 16 GB GPU; `qwen2.5vl:7b` to look at camera stills. `./scripts/pull-model.sh qwen3:8b` pulls one. `OLLAMA_CONTEXT_LENGTH` (default 16384) gives room for the instructions and tools.
+
+**Internet extra (Claude only):** *web search and reading web pages*, for facts that change (rules, prices, suppliers, manuals). Answers say where each fact came from. Tick it per worker in Edit worker → Tools and limit sites in Settings → Agent. It is off with `AIRGAP=1` or when "Allow web search" is switched off.
 
 **Skills:** each skill is a `SKILL.md` with a name, a description (what it does and when to use it) and instructions. Workers see every skill's name and description and load the full instructions only when a task matches (`skill_load`). Built-in skills live in `skills/`. Add or edit skills in Settings → Skills and choose which workers may use each. Workers can propose a new skill (`skill_save`); it waits for your approval.
 
@@ -107,5 +113,6 @@ curl https://<domain>/v1/chat/completions -H "Authorization: Bearer <key>" \
 
 **Workflow steps for data:**
 - *Read value* (`read`): a telemetry reading (`asset`, `metric`), a field of the alert (`source: trigger`, `field`), or a module API (`module`, `path`, `field`). Its value is `steps.<id>.value`.
-- *Code* (`code`): JavaScript that sees `steps`, `trigger` and `vars` and returns one of its paths, e.g. `sum(steps.t1.value, steps.t2.value) > vars.limit ? 'above' : 'below'` with paths `above, below`. Try it in the editor before proposing.
-- *Custom step* (`custom`): a reusable step from Settings → Custom steps: code, or a call to any API (method, address with `{{input}}` placeholders, body, the value to take from the reply, and optional code to choose the path). In a workflow, inputs can use earlier results: `"a": "{{steps.t1.value}}"`. Workers can design custom steps in chat (`custom_step_save`); you approve them.
+- *Code* (`code`): Python, run on the platform sandbox (on site, no internet, any model). It sees `steps`, `trigger`, `vars` and the helper `value('t1')`, and sets `result` to one of its paths (one line can be just the expression), e.g. `'above' if value('t1') + value('t2') > vars['limit'] else 'below'` with paths `above, below`. Try it in the editor before proposing.
+- *Custom step* (`custom`): a reusable step from Settings → Custom steps: Python (run on the platform sandbox), or a call to any API (method, address with `{{input}}` placeholders, body, the value to take from the reply, and optional Python to choose the path). In a workflow, inputs can use earlier results: `"a": "{{steps.t1.value}}"`. Workers can design custom steps in chat (`custom_step_save`); you approve them.
+- *Which nodes need the internet:* only API nodes that call a host outside the site network. They are marked **internet** in the workflow view, the workflow check warns about them, and on an air-gapped site (`AIRGAP=1`) the check refuses them. Code nodes and on-site APIs always run locally.

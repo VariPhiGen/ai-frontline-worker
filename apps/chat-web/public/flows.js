@@ -26,7 +26,7 @@
     learn: [["reason", "Reason", "Low confidence clip"]],
     read: [["source", "From", "telemetry / trigger / module"], ["asset", "Asset (telemetry)", "conveyor_2"], ["metric", "Metric", "motor_temp_c"], ["field", "Field (alert or API reply)", "confidence"], ["module", "Module (API)", "erp"], ["path", "API path", "/assets/{zone}"], ["unit", "Unit", "°C"]],
     custom: [["step", "Step from the library (id)", "sum-and-threshold"], ["with", "Its inputs (JSON)", "{\"limit\": 150}", "json"]],
-    code: [["code", "Code (JavaScript)", "sum(steps.t1.value, steps.t2.value) > vars.limit ? 'above' : 'below'", "code"], ["outcomes", "Paths it can take (comma-separated)", "above, below"], ["vars", "Constants (JSON)", "{\"limit\": 80}", "json"]]
+    code: [["code", "Code (Python, runs on the platform sandbox)", "'above' if value('t1') + value('t2') > vars['limit'] else 'below'", "code"], ["outcomes", "Paths it can take (comma-separated)", "above, below"], ["vars", "Constants (JSON)", "{\"limit\": 80}", "json"]]
   };
   var META = null, list = [], spec = null, sel = null, dirty = false, LIB = {};
 
@@ -103,9 +103,20 @@
       add("rect", { width: 168, height: 56, rx: 12 }, g);
       var t = add("text", { x: 12, y: 23, class: "nm" }, g); t.textContent = trim(s.name || s.id, 20);
       var t2 = add("text", { x: 12, y: 42, class: "ty" }, g); t2.textContent = trim((TYPES[s.type] || s.type) + (s.device ? " · " + s.device : ""), 28);
+      if (needsNet(s)) { var nt = add("text", { x: 156, y: 19, "text-anchor": "end", class: "net" }, g); nt.textContent = "internet"; }
       g.addEventListener("click", function () { sel = s.id; draw(); });
     });
     return svg;
+  }
+  // Code runs on the platform; only API nodes to hosts outside the site network need the internet.
+  function localUrl(u) {
+    try { var host = new URL(String(u).replace(/\{\{[^}]*\}\}/g, "x")).hostname; } catch (e) { return true; }
+    return /^(localhost|llm|ollama|host\.docker\.internal)$/.test(host) || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host.indexOf(".") < 0;
+  }
+  function needsNet(s) {
+    if (s.needs_internet) return true;
+    var d = s.type === "custom" ? LIB[s.step] : null;
+    return !!(d && d.kind === "http" && d.http && d.http.url && !localUrl(d.http.url));
   }
   function trim(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
   function glob(p, v) { return new RegExp("^" + String(p).split("*").map(function (x) { return x.replace(/[.+?^${}()|[\]\\]/g, "\\$&"); }).join(".*") + "$").test(v); }
@@ -140,12 +151,13 @@
       s.type === "code" ? h("div", { class: "codetest" }, h("button", { class: "btn small", type: "button", onclick: function (e) {
         var out = e.target.parentNode.querySelector("small");
         var sample = {}; spec.steps.forEach(function (x) { if (x.id !== s.id) sample[x.id] = { value: x.type === "read" ? 50 : x.type === "ai_check" ? 0.9 : null, outcome: "done", result: null }; });
-        out.textContent = "Running…";
+        out.textContent = "Running on the platform sandbox…";
         api("POST", "/api/code/try", { code: s.code || "", steps: sample, vars: s.vars || {}, trigger: spec.trigger || {} }).then(function (r) {
-          out.textContent = r.ok ? "Returns " + JSON.stringify(r.value) + " with sample values (each read = 50)" + (r.logs && r.logs.length ? " · log: " + r.logs.join(" | ") : "") : "✗ " + r.error;
+          out.textContent = r.ok ? "Returns " + JSON.stringify(r.value) + " with sample values (each read = 50)" : "✗ " + r.error;
           out.className = r.ok ? "okt" : "errt";
         });
-      } }, "Try the code"), h("small", { class: "muted" }, "Runs in a sandbox with sample values.")) : null,
+      } }, "Try the code"), h("small", { class: "muted" }, "Runs on the platform's own sandbox (no internet) with sample values. Nothing is saved.")) : null,
+      needsNet(s) ? h("div", { class: "notice" }, "This node calls an API outside the site network, so it needs the internet. Code nodes and on-site APIs run locally.") : null,
       blockedStep(s) ? h("div", { class: "notice" }, "This device is blocked for AI: the step will be marked “a person must do this”." + (/conveyor/.test(s.device) ? " Use action stop to let the AI stop it (Settings → Safety)." : "")) : null,
       s.type !== "close" ? h("div", null, h("h3", null, "Then"), nextBox,
         h("button", { class: "btn small", type: "button", onclick: function () { var t = spec.steps.filter(function (x) { return x.id !== s.id && x.type !== "trigger"; })[0]; if (!t) return; spec.edges.push({ from: s.id, to: t.id, on: outcomes(s)[0] }); dirty = true; draw(); } }, "+ Add a next step")) : null,

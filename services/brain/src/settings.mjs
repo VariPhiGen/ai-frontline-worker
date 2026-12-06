@@ -132,8 +132,19 @@ export class Settings {
       else model = w;
     }
     if (!profile) return { provider: "offline", model: "", label: "Offline" };
-    return { provider: profile.provider, baseUrl: profile.base_url, apiKey: profile.api_key, model, profile: profile.id, maxTokens: s.model.max_tokens, maxSteps: s.model.max_steps };
+    // Small local models get a shorter prompt, fewer tools at a time and a lower temperature.
+    const small = profile.small ?? (profile.provider === "openai" && isLocalUrl(profile.base_url));
+    return { provider: profile.provider, baseUrl: profile.base_url, apiKey: profile.api_key, model, profile: profile.id, maxTokens: s.model.max_tokens, maxSteps: s.model.max_steps,
+      small, temperature: profile.temperature ?? null, maxTools: Number(profile.max_tools ?? s.model.max_tools ?? 14) };
   }
+}
+
+/** A model server on this site's own network (on-prem). */
+export function isLocalUrl(u) {
+  try {
+    const h = new URL(u).hostname;
+    return /^(llm|ollama|vllm|localhost|host\.docker\.internal)$/.test(h) || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || !h.includes(".");
+  } catch { return false; }
 }
 
 /** Where the browser sent a masked or blank secret, keep what is stored. */

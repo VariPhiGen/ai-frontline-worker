@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { checkTool, globMatch } from "../src/guard.mjs";
 import { nextRun } from "../src/services.mjs";
 import { normalise } from "../src/agent.mjs";
@@ -199,16 +200,32 @@ test("stream: reasoning blocks keep their text and signature", async () => {
   assert.deepEqual(n[1].content, [{ type: "text", text: "ok" }]);
 });
 
-test("code step sandbox: thresholds, transforms and no escape", async () => {
-  const { runCode, compileError } = await import("../src/sandbox.mjs");
-  assert.equal((await runCode("sum(steps.a.value, steps.b.value) > vars.limit ? 'above' : 'below'", { steps: { a: { value: 50 }, b: { value: 40 } }, vars: { limit: 80 } })).value, "above");
-  assert.deepEqual((await runCode("return input.filter(x => x > 2)", { input: [1, 3, 5] })).value, [3, 5]);
-  assert.equal((await runCode("typeof process", {})).value, "undefined");
-  assert.equal((await runCode("require('fs')", {})).ok, false);
-  assert.equal((await runCode("this.constructor.constructor('return process')()", {})).ok, false);
-  assert.match((await runCode("while(true){}", {}, { timeoutMs: 200 })).error, /longer than/);
-  assert.equal(compileError("x >"), "Unexpected token '}'".length ? compileError("x >") : null);
-  assert.equal(compileError("a + b"), null);
+test("code steps run on the platform sandbox (threshold, files, report, limits)", async (t) => {
+  const { spawn } = await import("node:child_process");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { env } = await import("../src/config.mjs");
+  const sb = await import("../src/sandbox.mjs");
+  assert.deepEqual(sb.codeProblems("x = 1\ny = 2", ["t1"]), ["multi-line code must set result = …"]);
+  assert.deepEqual(sb.codeProblems("import os\nresult = 1"), ["no system or network modules in workflow code"]);
+  assert.deepEqual(sb.codeProblems("value('t9') > 1", ["t1"]), ['uses step "t9", which is not in this workflow']);
+  assert.equal(sb.sessionOf("../etc/x"), ".._etc_x");
+  const port = 18100 + Math.floor(Math.random() * 500);
+  const server = new URL("../../sandbox/server.py", import.meta.url).pathname;
+  const p = spawn("python3", [server], { env: { ...process.env, PORT: String(port), SANDBOX_TOKEN: "tk", SANDBOX_DIR: mkdtempSync(join(tmpdir(), "sb-")) }, stdio: "ignore" });
+  t.after(() => p.kill());
+  env.sandboxUrl = `http://127.0.0.1:${port}`; env.sandboxToken = "tk";
+  for (let i = 0; i < 50 && !(await sb.health()).ok; i++) await new Promise((r) => setTimeout(r, 100));
+  if (!(await sb.health()).ok) return t.skip("python3 sandbox did not start");
+  const r = await sb.runCode("'above' if value('t1') + value('t2') > vars['limit'] else 'below'", { steps: { t1: { value: "85" }, t2: { value: 90 } }, vars: { limit: 150 } }, { session: "EV-1" });
+  assert.deepEqual([r.ok, r.value], [true, "above"]);
+  const f = await sb.runCode("open('a.csv','w').write('x,y\\n1,2')\nresult = 3", {}, { session: "TH-1" });
+  assert.deepEqual(f.files.map((x) => x.name), ["a.csv"]);
+  assert.match((await sb.runCode("while True: pass", {}, { session: "TH-1", timeoutS: 1 })).error, /longer than 1 s/);
+  assert.match((await sb.runCode("result = 1/0")).error, /ZeroDivisionError/);
+  env.sandboxToken = "wrong";
+  assert.match((await sb.runCode("1")).error, /401/);
+  env.sandboxToken = "tk";
 });
 
 test("guardrails: masks IDs, removes blocked words, flags injection; skills parse", async () => {
@@ -231,4 +248,50 @@ test("guard: API writes and new skills or steps wait for a person", async () => 
   assert.equal(checkTool({ worker, tool: { name: "http_request", group: "http" }, input: { method: "POST", url: "https://x" }, site, caller: { channel: "app" } }).approval, true);
   assert.equal(checkTool({ worker, tool: { name: "skill_save", group: "skills", write: true }, input: {}, site, caller: { channel: "app" } }).approval, true);
   assert.equal(checkTool({ worker, tool: { name: "custom_step_save", group: "steps", write: true }, input: {}, site, caller: { channel: "app" } }).approval, true);
+});
+
+test("small local models: tool calls written as text, forgiving arguments, tool routing", async () => {
+  const { toolCallsInText, parseArgs, stripThinking, shortDesc } = await import("../src/llm.mjs");
+  const { pickTools } = await import("../src/tools.mjs");
+  const names = new Set(["enterprise_status", "camera_look", "report_create"]);
+  assert.deepEqual(toolCallsInText('<tool_call>\n{"name": "camera_look", "arguments": {"camera": "3"}}\n</tool_call>', names).calls, [{ name: "camera_look", input: { camera: "3" } }]);
+  assert.deepEqual(toolCallsInText('Sure.\n```json\n{"name":"enterprise_status","parameters":{}}\n```', names), { calls: [{ name: "enterprise_status", input: {} }], rest: "Sure." });
+  assert.deepEqual(toolCallsInText('{"name": "rm_rf", "arguments": {}}', names).calls, []); // unknown tools are ignored
+  assert.deepEqual(toolCallsInText("The answer is {not json}", names).calls, []);
+  assert.deepEqual(parseArgs('{"a": 1,}'), { a: 1 });
+  assert.deepEqual(parseArgs('"{\\"a\\": 2}"'), { a: 2 });
+  assert.equal(stripThinking("<think>hmm</think>Hello"), "Hello");
+  assert.ok(shortDesc("x".repeat(500)).length < 230);
+  const mk = (name, group, description = "") => ({ name, group, title: name, description });
+  const all = [mk("enterprise_status", "enterprise"), mk("memory_search", "memory"), mk("python_run", "code"), mk("report_create", "reports"),
+    mk("camera_look", "vision", "Look at a camera still"), mk("people__peopleOnShift", "people", "Who is on shift"), mk("erp__erpListWorkOrders", "erp"),
+    ...Array.from({ length: 30 }, (_, i) => mk(`other_${i}`, "connector:x", "unrelated"))];
+  const picked = pickTools(all, "Look at camera 3 and tell me who is on shift", 8).map((t) => t.name);
+  assert.ok(picked.includes("camera_look") && picked.includes("people__peopleOnShift") && picked.includes("enterprise_status"));
+  assert.ok(picked.length <= 8 && !picked.includes("other_1"));
+});
+
+test("small local models: provider turns a text tool call into a real one", async () => {
+  const http = await import("node:http");
+  const srv = http.createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+    const body = JSON.parse(b);
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ choices: [{ message: { content: `<think>plan</think><tool_call>{"name":"enterprise_status","arguments":{}}</tool_call>`, temp: body.temperature } }], usage: { t: body.temperature } }));
+  }); });
+  await new Promise((r) => srv.listen(0, r));
+  const { makeProvider } = await import("../src/llm.mjs");
+  const p = makeProvider({ provider: "openai", baseUrl: `http://127.0.0.1:${srv.address().port}/v1`, small: true });
+  const r = await p.create({ system: "s", messages: [{ role: "user", content: [{ type: "text", text: "status?" }] }], tools: [{ name: "enterprise_status", description: "d", input_schema: { type: "object", properties: {} } }], model: "qwen3:8b" });
+  srv.close();
+  assert.equal(r.stop_reason, "tool_use");
+  assert.equal(r.content[0].name, "enterprise_status");
+  assert.equal(r.usage.t, 0.2);
+});
+
+test("nodes: code runs locally; only API nodes to outside hosts need the internet", async () => {
+  const { needsInternet } = await import("../src/workflow-kit.mjs");
+  assert.equal(needsInternet({ kind: "code", code: "result = 1" }), false);
+  assert.equal(needsInternet({ kind: "http", http: { url: "http://erp:8080/api/{{input.id}}" } }), false);
+  assert.equal(needsInternet({ kind: "http", http: { url: "http://192.168.1.20/api" } }), false);
+  assert.equal(needsInternet({ kind: "http", http: { url: "https://api.zoho.in/crm/v2/{{input.x}}" } }), true);
 });

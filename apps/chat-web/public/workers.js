@@ -44,7 +44,7 @@
       var box = function (g) { return h("label", { class: "check" }, h("input", { type: "checkbox", name: g.always ? "tool-always" : "tool", value: g.id, checked: on(g) ? "checked" : null, disabled: g.always ? "disabled" : null }), h("span", null, g.label.replace(/ \(Claude\)$/, "") + (g.writes && !g.always ? " · can change things" : ""))); };
       var sect = function (title, list, hint) { return list.length ? h("div", { class: "toolsect" }, h("b", null, title), hint ? h("small", { class: "muted" }, hint) : null, h("div", { class: "checks" }, list.map(box))) : null; };
       var toolBox = h("div", { class: "toolgroups" },
-        sect("Claude capabilities", groups.filter(function (g) { return g.cloud; }), "Run on Anthropic's side; need Claude and Settings → Agent switched on."),
+        sect("Internet extras (Claude only)", groups.filter(function (g) { return g.cloud; }), "Need a Claude model, internet, and Settings → Agent switched on. Off on air-gapped sites."),
         sect("Enterprise systems and actions", groups.filter(function (g) { return !g.cloud && !g.always; })),
         sect("Always on", groups.filter(function (g) { return g.always; })));
       var chans = (cur && cur.channels) || [];

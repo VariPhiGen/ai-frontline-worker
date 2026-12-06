@@ -31,6 +31,7 @@ need API_KEYS && setval API_KEYS "partner:$(rand):write,screen:$(rand):read"
 need SETTINGS_KEY && setval SETTINGS_KEY "$(rand 32)"
 need SESSION_SECRET && setval SESSION_SECRET "$(rand 32)"
 need WEBHOOK_SECRET && setval WEBHOOK_SECRET "$(rand)"
+need SANDBOX_TOKEN && setval SANDBOX_TOKEN "$(rand)"
 if need ADMIN_PASSWORD; then ADMIN_PW="$(rand 8)"; setval ADMIN_PASSWORD "$ADMIN_PW"; fi
 # Old settings from before the worker engine: no longer used.
 sed -i.bak -E '/^(RAKAZO_API_URL|RAKAZO_API_KEY|MOCK_ALERT_TARGET|MOCK_SUMI_CALLBACK_URL|BRAIN_WEBHOOK_URL|BRAIN_WEBHOOK_SECRET|FOLLOWUP_WEBHOOK_URL|FOLLOWUP_WEBHOOK_SECRET)=/d' .env

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "./config.mjs";
 import { runCode } from "./sandbox.mjs";
+import { isLocalUrl } from "./settings.mjs";
 import { activity } from "./db.mjs";
 
 const slug = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "").slice(0, 64);
@@ -87,18 +88,19 @@ export class CustomSteps {
   async remove(id, by) { await this.ctx.settings.save("steps", (await this.list()).filter((x) => x.id !== id), by); return { removed: id }; }
 
   /** Runs a custom step. vars: its inputs; steps: earlier steps' outputs; trigger: the alert. */
-  async run(def, { vars = {}, steps = {}, trigger = {} } = {}) {
+  async run(def, { vars = {}, steps = {}, trigger = {}, session = "steps" } = {}) {
     const inputs = Object.fromEntries((def.inputs ?? []).map((i) => typeof i === "string" ? { name: i } : i).filter((i) => i?.name).map((i) => [i.name, vars[i.name] ?? i.default ?? null]));
     const all = { ...inputs, ...vars };
     if (def.kind === "code") {
-      const r = await runCode(def.code, { input: all, vars: all, steps, trigger }, { timeoutMs: 2000 });
+      const r = await runCode(def.code, { input: all, vars: all, steps, trigger }, { session });
       if (!r.ok) throw new Error(`${def.name}: ${r.error}`);
-      return { value: r.value, logs: r.logs };
+      return { value: r.value };
     }
     const h = def.http ?? {};
     const ctxVars = { ...all, trigger, steps };
     const url = fill(h.url, ctxVars);
     const host = new URL(url).host;
+    if (env.offlineOnly && !isLocalUrl(url)) throw new Error(`${def.name} calls ${host}, but this on-prem site has no internet (AIRGAP)`);
     const allowed = ((await this.ctx.settings.get()).guardrails?.http_allowed_hosts ?? []);
     if (allowed.length && !allowed.some((a) => host === a || host.endsWith("." + a))) throw new Error(`${host} is not in Settings → Agent → allowed hosts`);
     const method = (h.method ?? "GET").toUpperCase();
@@ -113,9 +115,9 @@ export class CustomSteps {
     const value = h.result_path ? String(h.result_path).split(".").reduce((o, p) => (o == null ? undefined : o[p]), data) : data;
     // Optional code that turns the reply into a path, e.g. input.status === "ok" ? "ok" : "problem".
     if (def.code?.trim()) {
-      const r = await runCode(def.code, { input: value, vars: all, steps, trigger }, { timeoutMs: 1000 });
+      const r = await runCode(def.code, { input: value, vars: all, steps, trigger }, { session });
       if (!r.ok) throw new Error(`${def.name}: ${r.error}`);
-      return { value: r.value, raw: value, logs: r.logs };
+      return { value: r.value, raw: value };
     }
     return { value };
   }

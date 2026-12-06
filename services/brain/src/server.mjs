@@ -1,7 +1,7 @@
 // Worker engine HTTP API: chat (SSE), settings, approvals, routines, memory, channels, webhooks,
 // an OpenAI-compatible endpoint and an MCP server so outside apps and agents can talk to the workers.
 import { Skills, CustomSteps, Usage } from "./extras.mjs";
-import { runCode } from "./sandbox.mjs";
+import { runCode, fileResponse, health as sandboxHealth, sessionOf } from "./sandbox.mjs";
 import { WorkflowKit } from "./workflow-kit.mjs";
 import Fastify from "fastify";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -367,7 +367,7 @@ export async function buildApp(opts = {}) {
     await activity(db, null, "settings", `${who(req).user} changed ${req.params.section} settings`);
     return out;
   });
-  // A file a worker made in Claude's sandbox (report, chart, spreadsheet…), downloaded through the engine.
+  // Older conversations: a file Claude made on Anthropic's side, downloaded through the engine.
   app.get("/api/files/:id", R, async (req, reply) => {
     const s = await ctx.settings.get();
     const prof = (s.model.profiles ?? []).find((p) => p.id === req.query.profile && p.provider === "anthropic") ?? (s.model.profiles ?? []).find((p) => p.provider === "anthropic");
@@ -391,8 +391,17 @@ export async function buildApp(opts = {}) {
   app.post("/api/steps/try", A, async (req) => { try { return { ok: true, ...(await ctx.steps.run(req.body?.step ?? {}, { vars: req.body?.with ?? {}, steps: req.body?.steps ?? {}, trigger: req.body?.trigger ?? {} })) }; } catch (e) { return { ok: false, error: e.message }; } });
   app.get("/api/usage", R, async () => ctx.usage.summary(14));
 
-  // Try a code step's JavaScript with sample values (sandboxed, nothing is saved).
-  app.post("/api/code/try", A, async (req) => runCode(String(req.body?.code ?? ""), { steps: req.body?.steps ?? {}, vars: req.body?.vars ?? {}, trigger: req.body?.trigger ?? {}, input: req.body?.input ?? null }, { timeoutMs: 1000 }));
+  // Try a code step's Python with sample values, in the platform sandbox (nothing is saved).
+  app.post("/api/code/try", A, async (req) => runCode(String(req.body?.code ?? ""), { steps: req.body?.steps ?? {}, vars: req.body?.vars ?? {}, trigger: req.body?.trigger ?? {}, input: req.body?.input ?? null }, { session: "try" }));
+  app.get("/api/sandbox", R, async () => sandboxHealth());
+  // Files a worker or workflow made in the platform sandbox (reports, charts, exports).
+  app.get("/api/sandbox-files/:session/:name", R, async (req, reply) => {
+    const r = await fileResponse(sessionOf(req.params.session), req.params.name);
+    if (!r.ok) return reply.code(r.status).send({ error: "file not found" });
+    reply.header("content-type", r.headers.get("content-type") ?? "application/octet-stream");
+    reply.header("content-disposition", r.headers.get("content-disposition") ?? `attachment; filename="${req.params.name}"`);
+    return reply.send(Buffer.from(await r.arrayBuffer()));
+  });
 
   // Models this key can use, for the Model dropdown (no chat request is made).
   app.post("/api/settings/model/models", A, async (req) => {

@@ -16,15 +16,16 @@
 | Part | Runs on site | Needs internet |
 |---|---|---|
 | Worker engine, event log, app, Postgres | Yes | Never |
+| Code sandbox (Python, workflow code nodes, Excel/Word/PDF/PowerPoint reports) | Yes, on an internal network with no route out | Never |
 | HTTPS (Caddy) | Yes, `CADDY_TLS=internal` or your own certificate | Only for Let's Encrypt |
 | Model | Local: Ollama (`--profile llm`) or any OpenAI-compatible server on site | Claude and other cloud models need internet |
 | VMS, Home Assistant, ERP, People, training | Yours, on site | Depends on each module |
 | Sumi calls | On site with a local SIP/GSM gateway | Cloud telephony needs internet |
 | WhatsApp, Telegram | — | Always (they are cloud services) |
 
-On a site with no internet, choose **Settings → Model → Local model (Ollama on this server)**. Also give the Follow-up Agent channels that stay on site: calls through a local gateway, job cards in the People module, the PA and beacons.
+On a site with no internet, choose **Settings → Model → Local model (Ollama on this server)**. Workers keep every local tool: Python, files, reports and all workflow nodes. Only nodes that call an API outside the site network, and Claude's web search, need the internet; with `AIRGAP=1` the workflow check refuses such nodes. Also give the Follow-up Agent channels that stay on site: calls through a local gateway, job cards in the People module, the PA and beacons.
 
-A site that has internet but must keep enterprise data on site can still use Claude: only the conversation text goes to the model. The event log, memory, settings and dashboards stay on the server.
+A site that has internet but must keep enterprise data on site can still use Claude: only the conversation text goes to the model. No code runs at the model provider. The event log, memory, files, reports and dashboards stay on the server.
 
 ## Internet is needed once, to prepare
 
@@ -52,6 +53,8 @@ The siren, PA and messages don't wait for the model, because the workflow runner
 - An 8B model on one 16 GB GPU is a reasonable start.
 - CPU-only works for workflows and short questions, but replies are slow.
 - Tool use (calling enterprise systems) needs a model that supports function calling. Qwen3 and Llama 3.1+ do.
+- Small-model mode turns on by itself for a model server on the site network: fewer tools per message, shorter instructions, temperature 0.2, and tool calls written as text are still run. See the user guide.
+- Pull models with `./scripts/pull-model.sh qwen3:8b` (or put them in the offline bundle with `LLM_MODELS`).
 
 ## Fonts
 

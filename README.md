@@ -16,7 +16,7 @@
 
 AI Frontline Worker is a self-hosted platform for **persistent AI workers**. Each worker has its own job, model, tools, memory, schedule and channels. Workers act **through the enterprise's existing systems**: cameras and VMS, Home Assistant devices, ERP (SAP, Oracle, Dynamics 365), CRM (Zoho, Salesforce, HubSpot), fleet and shipping, the people roster, and Sumi calls and WhatsApp. People talk to them in the app, on WhatsApp or on Telegram. Other software talks to them over an OpenAI-compatible API or MCP.
 
-Run it on a laptop with Docker, on your own servers (including fully offline), or on AWS. Use Claude or any OpenAI-compatible model, including a local one.
+Run it on a laptop with Docker, **on your own servers with local models and no internet**, or on AWS. Use a local small model (Qwen3, Llama 3.1 through Ollama or vLLM), Claude, or any OpenAI-compatible model. The model only reads and writes text: **all code, files and reports run on the platform itself.**
 
 **Safety is enforced in code, not left to the model.** No worker can switch conveyors, cranes or power isolation (except a stop where the site allows it). Each worker may only switch its own devices, and risky actions wait for a person to approve them.
 
@@ -28,8 +28,9 @@ Run it on a laptop with Docker, on your own servers (including fully offline), o
 - Workers hand work to each other and keep chasing people until the job is done.
 
 **A real agent, not a chatbot**
-- **Claude capabilities** per worker: web search and reading pages (with sources), a Python and Bash sandbox (pandas, charts, files that persist through the conversation), and finished **Excel, Word, PowerPoint and PDF files** the person downloads from the chat. Switch them off for sites where no data may leave the premises.
-- **Runs its own code**: a sandboxed JavaScript tool for sums, conversions, thresholds and data reshaping, on any model, including on-premise.
+- **Built-in code sandbox on the platform.** Every worker can run Python (pandas, numpy, matplotlib, openpyxl, python-docx, python-pptx, reportlab) on the platform's own sandbox service: on-prem, no internet, each run a separate locked-down process with time, memory and file limits. Files made in a conversation stay there and come to the chat as download cards.
+- **Reports in any format.** `report_create` makes a finished **Excel, Word, PDF or PowerPoint** file with tables, totals and charts from a simple description, so even a small local model produces a clean report without writing code. Workers gather the facts with their tools first; figures are never invented.
+- **Works with small local models.** For Qwen3 8B or Llama 3.1 8B the engine sends only the tools a message needs, shortens the instructions, lowers the temperature and picks up tool calls the model writes as text. Claude is optional; with Claude and internet, workers can also search the web.
 - **Skills** in the Agent Skills format: know-how a worker loads only when a task needs it. Ships with shift handover, incident investigation (5 whys), safety announcements, data reports and SOP writing; add your own, or let workers propose new ones for approval.
 - **Guardrails enforced in code**: outside data can never give instructions (prompt-injection shield), messages per person per hour, blocked words, ID and card numbers hidden, daily model budget per worker, API calls only to allowed hosts, and every change to the outside world waits for a person.
 - **Rules for every worker** (company tone, who decides what) on top of each worker's own instructions.
@@ -38,7 +39,8 @@ Run it on a laptop with Docker, on your own servers (including fully offline), o
 - Alert → AI check → siren / PA → WhatsApp or call → wait for acknowledgement → work order → close with proof, run step by step in code.
 - **Built and changed by chat.** Describe a workflow in your words. The worker drafts it, checks it (every path covered, required details, safety, roles), and posts it in the chat with what is added and changed. A person approves it, and it becomes the next version.
 - Visual workflow panel inside each worker's chat; running jobs keep the version they started with.
-- **Read value, Code and Custom steps**: read sensor values or any API, compute and decide in code (for example *add two temperatures and take the "above 150" path*), and build your own reusable steps (code or an API call) in a step library. Workers can design these steps in chat too.
+- **Code nodes and custom nodes.** *Read value* reads a sensor or any API; a *Code* node runs Python on the platform sandbox and picks the path (for example `'above' if value('t1') + value('t2') > vars['limit'] else 'below'`); *Custom* nodes come from your step library: reusable Python or API calls with their own inputs and paths. Workers design new nodes in chat, test them, and a person approves them.
+- **Internet only where you add it.** Code nodes and on-site APIs run locally. A node that calls an API outside the site network is marked **internet** in the workflow view and is refused on an air-gapped site (`AIRGAP=1`).
 
 **Learning with a person in charge**
 - When the model is unsure, a person reviews the alert. Every answer goes back to model training, the threshold moves, and more alerts run automatically over time.
@@ -58,7 +60,7 @@ Run it on a laptop with Docker, on your own servers (including fully offline), o
 - Light and dark mode.
 
 **Deploy anywhere**
-- Docker Compose on a Mac or Linux server, AWS in one script, or fully on-premise with no internet. Encrypted secrets, sign-in with admin and operator roles, audit trail of every step.
+- Docker Compose on a Mac or Linux server, AWS in one script, or fully on-premise with a local model and no internet (`./scripts/pull-model.sh`, then `AIRGAP=1`). Encrypted secrets, sign-in with admin and operator roles, audit trail of every step.
 
 ## Screens
 
@@ -69,8 +71,9 @@ Run it on a laptop with Docker, on your own servers (including fully offline), o
 | ![Reviews](docs/screenshots/reviews-learning.png) **Reviews**: people's answers train the model and raise automation | ![People](docs/screenshots/people.png) **People**: how to reach everyone, and which workers may |
 | ![Integrations](docs/screenshots/integrations.png) **Integrations**: ERP, CRM, fleet, shipping, MCP, OpenAPI | ![Approvals](docs/screenshots/safety-approvals.png) **Safety**: what runs automatically, what needs a person |
 | ![Team live](docs/screenshots/team-live.png) **Team live**: the activity log, one worker at a time | ![One worker](docs/screenshots/live-one-worker.png) **Live view for one worker** |
-| ![Excel in chat](docs/screenshots/excel-in-chat.png) **Files from the chat**: a worker makes an Excel report and you download it | ![Custom step](docs/screenshots/custom-step.png) **Custom steps**: your own code or API step, tested before saving |
-| ![Agent settings](docs/screenshots/agent-guardrails.png) **Agent**: capabilities, rules for every worker, guardrails, model use | ![Skills](docs/screenshots/skills.png) **Skills**: know-how workers load when a task needs it |
+| ![Excel in chat](docs/screenshots/excel-in-chat.png) **Reports from the chat**: Excel, Word, PDF or PowerPoint, made on the platform, downloaded from the chat | ![Custom step](docs/screenshots/custom-step.png) **Custom nodes**: your own Python or API node, tested on the platform sandbox before saving |
+| ![Agent settings](docs/screenshots/agent-guardrails.png) **Agent**: sandbox status, rules for every worker, guardrails, model use | ![Skills](docs/screenshots/skills.png) **Skills**: know-how workers load when a task needs it |
+| ![Worker tools](docs/screenshots/worker-tools.png) **Worker tools**: local tools (Python, reports, enterprise systems) on by default; internet extras only where you tick them | |
 | ![Dark mode](docs/screenshots/dark-chat.png) **Dark mode** | ![Live view dark](docs/screenshots/live-view-dark.png) **Live view, dark** |
 
 ## Quick start
@@ -86,9 +89,9 @@ docker compose --profile mocks up -d --build
 
 Open http://localhost:3000 and sign in as `admin` with the password that `setup.sh` printed (`grep ADMIN_PASSWORD .env` shows it again). Then:
 
-1. **Settings → Model**: choose Claude, paste an API key from console.anthropic.com (it starts with `sk-ant-api03-`), pick a model from the list (**Load models** shows every model your key can use), press **Test**, then **Save**. Each worker can use a different model (Edit worker → Model). OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, Azure or a local model with Ollama work too, and each worker can use its own.
+1. **Settings → Model**. On-prem with a local model: run `./scripts/pull-model.sh` (starts Ollama and pulls `qwen3:8b`), then choose **Local model (Ollama on this server)**, pick the model, **Test**, **Save**. With Claude: paste an API key from console.anthropic.com, pick a model (**Load models** lists them), **Test**, **Save**. OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, vLLM or LM Studio work too. Each worker can use its own model (Edit worker → Model).
 2. **Control panel → Simulate an alert → Person in conveyor zone**. The Brain runs the workflow through the sample enterprise; open **Live view** to watch it.
-3. Chat with a worker: "enterprise status", "who is on shift?", "look at camera 14", or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
+3. Chat with a worker: "enterprise status", "who is on shift?", "look at camera 14", *"Make a PDF report of today's jobs with a chart by status"*, or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
 
 The `mocks` profile starts a sample enterprise (VMS, Home Assistant, ERP, People, Sumi, model training) for demos. Leave it out when real systems are connected. Without a model the app runs in **offline mode**: workflows still run and simple questions are answered, but workers can't reason or design workflows.
 
@@ -150,7 +153,8 @@ Backups: `./scripts/backup.sh` (the AWS setup schedules it nightly).
 | Part | What it does | Port |
 |---|---|---|
 | `apps/chat-web` | The app: sign-in, chat with workers, workflows panel, Control panel, Team live, Live view, Reviews, People, Settings | 3000 |
-| `services/brain` | **Worker engine.** Agent loop (Claude or any OpenAI-compatible model), tools, safety guard, approvals, memory, routines, follow-ups, workflow runner and workflow kit, WhatsApp/Telegram, OpenAI-compatible API, MCP | 8070 |
+| `services/brain` | **Worker engine.** Agent loop (local model, Claude or any OpenAI-compatible model), tools, safety guard, approvals, memory, routines, follow-ups, workflow runner and workflow kit, WhatsApp/Telegram, OpenAI-compatible API, MCP | 8070 |
+| `services/sandbox` | **Code sandbox** (Python): workflow code and custom nodes, the workers' Python, report files. No internet, runs each job as an unprivileged user with limits | 8100 (internal) |
 | `services/event-log` | Jobs and workflows (insert-only event log), dashboards, telemetry rules, REST + MCP + OpenAPI | 8080 |
 | `services/mock-modules` | Sample enterprise for demos | 8090 |
 | `prompts/` | Each worker type's instructions | |

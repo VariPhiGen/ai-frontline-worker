@@ -314,3 +314,5 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--act);box
 .skic{width:30px;height:30px;flex:none;border-radius:8px;background:var(--accent-soft);color:var(--accent-text);display:inline-flex;align-items:center;justify-content:center;font:700 12px var(--mono)}
 .rowi.off{opacity:.5}
 .toolgroups{display:flex;flex-direction:column;gap:12px}.toolsect{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r)}.toolsect>b{font-size:14px}
+
+.wfn .net{font-size:10px;font-weight:600;fill:var(--amber,#b45309)}

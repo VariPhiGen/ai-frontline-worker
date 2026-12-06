@@ -12,4 +12,4 @@ description: Investigates an incident or near miss and writes a root-cause repor
 5. Actions: each with an owner role, a due date and how to check it worked. Prefer engineering and process fixes over "be careful".
 6. If a workflow change would have helped, propose it (workflow_get → edit → workflow_check → workflow_propose_change) and give the proposal id.
 7. Save one shared lesson with memory_save (shared=true).
-8. If the person wants a document, make a Word or PDF report with the document skills and give the file.
+8. If the person wants a document, make a Word or PDF report with report_create (sections: what happened, timeline table, causes, actions) and give the file.

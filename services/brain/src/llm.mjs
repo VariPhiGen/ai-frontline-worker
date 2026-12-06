@@ -24,7 +24,9 @@ export const PRESETS = [
   { id: "deepseek", label: "DeepSeek", provider: "openai", base_url: "https://api.deepseek.com/v1", models: [], needs_key: true },
   { id: "mistral", label: "Mistral", provider: "openai", base_url: "https://api.mistral.ai/v1", models: [], needs_key: true },
   { id: "openrouter", label: "OpenRouter (many models)", provider: "openai", base_url: "https://openrouter.ai/api/v1", models: [], needs_key: true },
-  { id: "ollama", label: "Local model (Ollama on this server)", provider: "openai", base_url: "http://llm:11434/v1", models: ["llama3.1", "qwen2.5"], needs_key: false },
+  { id: "ollama", label: "Local model (Ollama on this server, on-prem)", provider: "openai", base_url: "http://llm:11434/v1", models: ["qwen3:8b", "qwen2.5:7b", "llama3.1:8b", "qwen3:14b", "qwen2.5vl:7b"], small: true,
+    labels: { "qwen3:8b": "Qwen3 8B · best small all-rounder with tools (recommended, ~6 GB)", "qwen2.5:7b": "Qwen2.5 7B · reliable tool calling, light", "llama3.1:8b": "Llama 3.1 8B · good English, tools", "qwen3:14b": "Qwen3 14B · stronger, needs a GPU with 16 GB", "qwen2.5vl:7b": "Qwen2.5-VL 7B · can look at camera stills" }, needs_key: false },
+  { id: "vllm", label: "Local model server (vLLM, LM Studio, llama.cpp)", provider: "openai", base_url: "http://llm:8000/v1", models: [], small: true, needs_key: false },
   { id: "custom", label: "Other OpenAI-compatible", provider: "openai", base_url: "", models: [], needs_key: false },
   { id: "offline", label: "Offline (no model)", provider: "offline", base_url: "", models: [], needs_key: false }
 ];
@@ -102,11 +104,10 @@ export function serverToolsFor(caps, opts = {}) {
     return t;
   };
   if (caps.has("web")) {
-    tools.push(domains({ type: "web_search_20260209", name: "web_search", max_uses: opts.max_searches ?? 5 }));
-    tools.push(domains({ type: "web_fetch_20260209", name: "web_fetch", max_uses: opts.max_fetches ?? 5, max_content_tokens: 40000 }));
+    // Basic versions: no code runs on Claude's side (all code runs in the platform sandbox).
+    tools.push(domains({ type: "web_search_20250305", name: "web_search", max_uses: opts.max_searches ?? 5 }));
+    tools.push(domains({ type: "web_fetch_20250910", name: "web_fetch", max_uses: opts.max_fetches ?? 5, max_content_tokens: 40000 }));
   }
-  if (caps.has("web") || caps.has("sandbox") || caps.has("documents")) tools.push({ type: "code_execution_20260120", name: "code_execution" });
-  if (caps.has("documents")) for (const id of ["xlsx", "docx", "pptx", "pdf"]) skills.push({ type: "anthropic", skill_id: id, version: "latest" });
   return { tools, skills };
 }
 
@@ -212,7 +213,10 @@ function openaiProvider(cfg) {
       }
       if (!base) throw new Error("No model server URL. Set it in Settings → Model.");
       const body = { model: model || cfg.model, max_tokens: maxTokens || env.maxTokens, messages: out };
-      if (tools?.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
+      // Small local models follow tools better when they are less creative.
+      const temp = cfg.temperature ?? (cfg.small ? 0.2 : undefined);
+      if (temp !== undefined && temp !== null && temp !== "") body.temperature = Number(temp);
+      if (tools?.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: cfg.small ? shortDesc(t.description) : t.description, parameters: t.input_schema } }));
       const res = await fetch(`${base}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}) },
@@ -222,16 +226,62 @@ function openaiProvider(cfg) {
       if (!res.ok) throw new Error(`model server ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const data = await res.json();
       const msg = data.choices?.[0]?.message ?? {};
+      const names = new Set((tools ?? []).map((t) => t.name));
+      let text = stripThinking(msg.content ?? "");
+      let calls = (msg.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function?.name, input: parseArgs(c.function?.arguments) }));
+      // Small models often write the tool call as text instead of using the tool interface.
+      if (!calls.length && text && names.size) { const found = toolCallsInText(text, names); if (found.calls.length) { calls = found.calls; text = found.rest; } }
       const content = [];
-      if (msg.content) { content.push({ type: "text", text: msg.content }); onText?.(msg.content); }
-      for (const c of msg.tool_calls ?? []) {
-        let input = {};
-        try { input = JSON.parse(c.function.arguments || "{}"); } catch { /* bad json from model */ }
-        content.push({ type: "tool_use", id: c.id, name: c.function.name, input });
-      }
-      return { content, stop_reason: msg.tool_calls?.length ? "tool_use" : "end_turn", usage: data.usage ?? {} };
+      if (text) { content.push({ type: "text", text }); onText?.(text); }
+      let k = 0;
+      for (const c of calls.filter((c) => c.name)) content.push({ type: "tool_use", id: c.id || `call_${Date.now().toString(36)}_${k++}`, name: c.name, input: c.input ?? {} });
+      return { content, stop_reason: content.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn", usage: data.usage ?? {} };
     }
   };
+}
+
+// ── Helpers for small local models ──
+/** Removes <think>…</think> reasoning that some local models print. */
+export function stripThinking(t) { return String(t ?? "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^[\s\S]*?<\/think>/, "").trim(); }
+
+/** Tool arguments as an object, forgiving the usual small-model mistakes. */
+export function parseArgs(a) {
+  if (a && typeof a === "object") return a;
+  const s = String(a ?? "").trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+  if (!s) return {};
+  for (const t of [s, s.replace(/,\s*([}\]])/g, "$1"), s.replace(/'/g, '"')]) { try { const v = JSON.parse(t); return typeof v === "string" ? parseArgs(v) : v; } catch { /* next */ } }
+  return {};
+}
+
+/** Finds tool calls a model wrote as text: <tool_call>{…}</tool_call>, ```json {…}```, or a bare {"name":…,"arguments":…}. */
+export function toolCallsInText(text, names) {
+  const calls = [];
+  let rest = String(text);
+  const take = (raw, whole) => {
+    const o = parseArgs(raw);
+    const list = Array.isArray(o) ? o : [o];
+    let ok = false;
+    for (const x of list) {
+      const name = x?.name ?? x?.tool ?? x?.function?.name ?? x?.tool_name;
+      if (!name || !names.has(name)) continue;
+      calls.push({ name, input: parseArgs(x.arguments ?? x.parameters ?? x.input ?? x.args ?? x.function?.arguments ?? {}) });
+      ok = true;
+    }
+    if (ok) rest = rest.replace(whole, "");
+  };
+  for (const m of [...rest.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)]) take(m[1], m[0]);
+  if (!calls.length) for (const m of [...rest.matchAll(/```(?:json|tool_call)?\s*([\[{][\s\S]*?[}\]])\s*```/g)]) take(m[1], m[0]);
+  if (!calls.length) { const m = rest.match(/^\s*([\[{][\s\S]*[}\]])\s*$/); if (m) take(m[1], m[0]); }
+  return { calls, rest: rest.trim() };
+}
+
+/** First sentence or two of a tool description, so small models see the point, not the essay. */
+export function shortDesc(d) {
+  const s = String(d ?? "");
+  if (s.length <= 220) return s;
+  const cut = s.slice(0, 220);
+  const i = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"));
+  return (i > 80 ? cut.slice(0, i + 1) : cut + "…");
 }
 
 // ── Offline: no model. Understands a few plain requests and calls the right tools. ──

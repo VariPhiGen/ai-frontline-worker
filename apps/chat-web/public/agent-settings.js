@@ -38,10 +38,14 @@
       var byW = {}; rows.forEach(function (r) { var k = r.worker_id; byW[k] = byW[k] || { today: 0, week: 0, calls: 0 }; var n = Number(r.input_tokens) + Number(r.output_tokens); byW[k].week += n; byW[k].calls += r.calls; if (String(r.day).slice(0, 10) === new Date().toISOString().slice(0, 10)) byW[k].today += n; });
       Object.keys(byW).forEach(function (k) { var w = (U().cfg().workers || []).filter(function (x) { return x.id === k; })[0]; usage.append(h("div", { class: "mrow" }, h("span", null, w ? w.name : k), h("b", null, byW[k].today.toLocaleString("en-IN") + " today · " + byW[k].week.toLocaleString("en-IN") + " in 14 days · " + byW[k].calls + " calls"))); });
     }).catch(function () { usage.textContent = ""; });
+    var sbox = h("div", { class: "mrow" }, h("span", null, "Code sandbox (Python, files, reports)"), h("b", null, "checking…"));
+    api("GET", "/api/sandbox").then(function (r) { sbox.lastChild.textContent = r && r.ok ? "Running · Python " + (r.python || "") + " · no internet" : "Not reachable — start the sandbox service"; })
+      .catch(function () { sbox.lastChild.textContent = "Not reachable — start the sandbox service"; });
     return h("div", { class: "stack" },
       h("div", { class: "panel" }, h("h2", null, "Capabilities"),
-        h("div", { class: "sub" }, "With Claude, workers can search the web, read pages, run Python in a sandbox, and make Excel, Word, PowerPoint and PDF files. Pick which workers have each one in Edit worker → Tools. Code runs on Anthropic's side, never on this server."),
-        h("div", { class: "rowi" }, cloud, h("div", { class: "grow" }, h("b", null, "Allow Claude-side capabilities"), h("br"), h("small", { class: "muted" }, "Turn off for sites where no data may leave the premises. Workers then use only this server's tools."))),
+        h("div", { class: "sub" }, "Python, files and reports (Excel, Word, PDF, PowerPoint) run on this platform's own sandbox, with any model, also fully offline. With a Claude model and internet, workers can also search the web and read pages. Pick which workers have each one in Edit worker → Tools."),
+        sbox,
+        h("div", { class: "rowi" }, cloud, h("div", { class: "grow" }, h("b", null, "Allow web search (Claude, needs internet)"), h("br"), h("small", { class: "muted" }, "Turn off for on-prem sites where no data may leave the premises. Everything else keeps working with the local model."))),
         h("div", { class: "fgrid" }, field("Web: only these sites", allow, "Comma-separated. Empty = any site, except the blocked ones."), field("Web: never these sites", block, "Used only when the allowed list is empty."),
           field("Searches per message", maxS), field("Pages read per message", maxF))),
       h("div", { class: "panel" }, h("h2", null, "Rules for every worker"),
@@ -111,7 +115,7 @@
       api("GET", "/api/steps").then(function (list) {
         box.textContent = "";
         box.append(h("div", { class: "panel" },
-          h("div", { class: "row-h" }, h("div", null, h("h2", null, "Custom steps"), h("div", { class: "sub" }, "Your own workflow steps: JavaScript that calculates or decides, or a call to any API. Use them in any workflow (type Custom step), or ask the Manager to build one in chat.")),
+          h("div", { class: "row-h" }, h("div", null, h("h2", null, "Custom steps"), h("div", { class: "sub" }, "Your own workflow steps: Python that calculates or decides (it runs on the platform's own sandbox, with no internet), or a call to any API. Use them in any workflow (type Custom step), or ask the Manager to build one in chat.")),
             h("button", { class: "btn primary", onclick: function () { form(null); } }, "+ New step")),
           list.length ? h("div", { class: "rows" }, list.map(function (s) {
             return h("div", { class: "rowi" }, h("span", { class: "skic" }, s.kind === "http" ? "⇄" : "{ }"),
@@ -119,16 +123,16 @@
                 h("br"), h("small", null, "Inputs: " + ((s.inputs || []).map(function (i) { return i.name; }).join(", ") || "none") + " · Paths: " + ((s.outcomes || []).join(", ") || "done"))),
               h("button", { class: "copy", onclick: function () { form(s); } }, "Edit"),
               h("button", { class: "copy danger-t", onclick: function () { if (confirm("Delete " + s.name + "? Workflows that use it will fail at that step.")) api("DELETE", "/api/steps/" + encodeURIComponent(s.id)).then(draw); } }, "Delete"));
-          })) : h("small", { class: "muted" }, "None yet. Example: \"Sum and threshold\": inputs a, b, limit; code sum(input.a, input.b) > input.limit ? 'above' : 'below'; paths above, below.")));
+          })) : h("small", { class: "muted" }, "None yet. Example: \"Sum and threshold\": inputs a, b, limit; code 'above' if float(input['a']) + float(input['b']) > float(input['limit']) else 'below'; paths above, below.")));
       }).catch(function (e) { box.textContent = e.message; });
     }
     function form(s) {
       s = s || { name: "", description: "", kind: "code", inputs: [], outcomes: [], code: "", http: { method: "GET", url: "", body: "", result_path: "" } };
       var http = s.http || { method: "GET" };
       var name = inp(s.name, "e.g. Sum and threshold"), desc = inp(s.description, "What it does");
-      var kind = h("select", null, [["code", "Code (JavaScript)"], ["http", "Call an API"]].map(function (k) { return h("option", { value: k[0], selected: s.kind === k[0] ? "selected" : null }, k[1]); }));
+      var kind = h("select", null, [["code", "Code (Python, platform sandbox)"], ["http", "Call an API"]].map(function (k) { return h("option", { value: k[0], selected: s.kind === k[0] ? "selected" : null }, k[1]); }));
       var inputs = inp((s.inputs || []).map(function (i) { return i.name; }).join(", "), "a, b, limit"), outs = inp((s.outcomes || []).join(", "), "above, below (empty = done)");
-      var code = ta(s.code, "Code steps: return a value or one of the paths.\nsum(input.a, input.b) > input.limit ? 'above' : 'below'\n\nAPI steps (optional): pick the path from the reply in `input`.\ninput.status === 'ok' ? 'ok' : 'problem'", 8, "codebox");
+      var code = ta(s.code, "Python. One line can be just the answer; longer code sets result.\n'above' if float(input['a']) + float(input['b']) > float(input['limit']) else 'below'\n\nAPI steps (optional): pick the path from the reply in input.\n'ok' if input['status'] == 'ok' else 'problem'", 8, "codebox");
       var method = h("select", null, ["GET", "POST", "PUT", "PATCH"].map(function (m) { return h("option", { selected: (http.method || "GET") === m ? "selected" : null }, m); }));
       var url = inp(http.url, "https://erp.local/api/assets/{{asset}}"), body = ta(http.body, "{\"asset\": \"{{asset}}\", \"value\": {{value}}}", 3, "codebox"), path = inp(http.result_path, "data.temperature");
       var secret = inp(http.secret, "token (optional, stored encrypted)", "password");
@@ -138,12 +142,12 @@
       function spec() { return { name: name.value.trim(), description: desc.value.trim(), kind: kind.value, inputs: split(inputs.value), outcomes: split(outs.value), code: code.value, http: kind.value === "http" ? { method: method.value, url: url.value.trim(), body: body.value, result_path: path.value.trim(), secret: secret.value } : null }; }
       var ov, f = h("form", { class: "wform" }, h("h2", null, s.id ? "Custom step · " + s.name : "New custom step"),
         h("div", { class: "fgrid" }, field("Name", name), field("What it does", desc), field("Kind", kind), field("Inputs", inputs, "Comma-separated names the workflow fills in"), field("Paths", outs, "The step returns one of these; edges in the workflow follow them")),
-        httpBox, field("Code", code, "Sandboxed JavaScript: no files or network. Sees input, steps, trigger; helpers sum(), avg(), round()."),
+        httpBox, field("Code", code, "Python, run on the platform sandbox (any model, also offline). Sees input, steps, trigger; helpers avg(), total(), value('step_id')."),
         h("div", { class: "fld" }, h("span", null, "Try it"), h("div", { class: "inl" }, tryIn, h("button", { class: "btn", type: "button", onclick: function () {
           var w = {}; try { w = tryIn.value.trim() ? JSON.parse(tryIn.value) : {}; } catch (e) { tryOut.textContent = "Inputs must be JSON"; return; }
-          tryOut.textContent = "Running…";
+          tryOut.textContent = "Running on the platform sandbox…";
           api("POST", "/api/steps/try", { step: Object.assign({ id: "try" }, spec(), { http: spec().http && Object.assign({}, spec().http, { secret: secret.value.indexOf("••••") === 0 ? "" : secret.value }) }), with: w }).then(function (r) {
-            tryOut.textContent = r.ok ? "Returns " + JSON.stringify(r.value) + (r.logs && r.logs.length ? " · log: " + r.logs.join(" | ") : "") : "✗ " + r.error; tryOut.className = r.ok ? "okt" : "errt";
+            tryOut.textContent = r.ok ? "Returns " + JSON.stringify(r.value) : "✗ " + r.error; tryOut.className = r.ok ? "okt" : "errt";
           });
         } }, "Run")), tryOut),
         h("div", { class: "factions" }, h("button", { class: "btn primary", type: "submit" }, "Save"), h("button", { class: "btn", type: "button", onclick: function () { ov.remove(); } }, "Cancel")));

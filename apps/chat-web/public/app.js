@@ -221,7 +221,8 @@
       body, foot.childNodes.length ? foot : null);
   }
   function fileCard(c) {
-    var url = "/api/files/" + encodeURIComponent(c.file_id) + (c.profile ? "?profile=" + encodeURIComponent(c.profile) : "");
+    var url = c.session ? "/api/sandbox-files/" + encodeURIComponent(c.session) + "/" + encodeURIComponent(c.name)
+      : "/api/files/" + encodeURIComponent(c.file_id) + (c.profile ? "?profile=" + encodeURIComponent(c.profile) : "");
     var ext = String(c.name || "").split(".").pop().toLowerCase();
     var kind = { xlsx: "Excel", xls: "Excel", csv: "CSV", docx: "Word", pptx: "PowerPoint", pdf: "PDF", png: "Image", jpg: "Image", jpeg: "Image", svg: "Image", json: "JSON", txt: "Text", md: "Text", html: "Web page", zip: "Archive" }[ext] || "File";
     var size = c.size ? (c.size > 1048576 ? (c.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(c.size / 1024)) + " KB") : "";
