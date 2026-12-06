@@ -381,6 +381,10 @@ test("integrations: sign in without app IDs where vendors allow it, app tokens w
     await assert.rejects(startSignIn(ctx, { id: "noapp", type: "mcp", url: `http://127.0.0.1:${as.address().port}/mcp` }), /wants an app ID/);
   } finally { as.close(); }
 
+  // Zoho gives one server two address forms; the same host is enough, another host is not.
+  const z = new McpSignIn(ctx, { id: "z" });
+  assert.equal(String(await z.validateResourceURL("https://a.zohomcp.com/mcp/message?key=K", "https://a.zohomcp.com/mcp/K/message")), "https://a.zohomcp.com/mcp/K/message");
+  await assert.rejects(z.validateResourceURL("https://a.zohomcp.com/mcp/message", "https://evil.example.com/mcp"), /not https:\/\/a\.zohomcp\.com/);
   // Freshdesk takes its API key as is.
   assert.equal(authHeaders({ auth: "raw", token: "k123" }).authorization, "k123");
   assert.equal(authHeaders({ auth: "bearer", token: "k123" }).authorization, "Bearer k123");

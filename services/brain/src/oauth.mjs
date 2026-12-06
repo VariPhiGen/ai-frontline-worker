@@ -93,6 +93,14 @@ export class McpSignIn {
   }
   async saveCodeVerifier(v) { await save(this.ctx, this.c.id, { code_verifier: v }); }
   async codeVerifier() { return (await load(this.ctx, this.c.id)).code_verifier; }
+  /** Which resource the token is for. Some servers (Zoho) give the same server two address forms,
+   *  e.g. /mcp/message?key=K and /mcp/K/message; the same host is enough. */
+  async validateResourceURL(serverUrl, resource) {
+    if (!resource) return undefined;
+    const r = new URL(resource), s = new URL(serverUrl);
+    if (r.origin !== s.origin) throw new Error(`The server says its sign-in is for ${r.origin}, not ${s.origin}`);
+    return r;
+  }
   async invalidateCredentials(scope) {
     if (scope === "all" || scope === "tokens") await save(this.ctx, this.c.id, { tokens: null });
     if (scope === "all" || scope === "client") await save(this.ctx, this.c.id, { client: null });
@@ -178,6 +186,13 @@ export async function startSignIn(ctx, c) {
   let r;
   try { r = await auth(p, { serverUrl: c.url, ...(c.scope ? { scope: c.scope } : {}) }); }
   catch (e) {
+    // A web page instead of the server's MCP address: the "sign-in" requests land on pages that don't exist.
+    if (/Invalid OAuth error response|INVALID_URL_PATTERN|HTTP 404|HTTP 405/i.test(e?.message ?? "")) {
+      const zoho = /zoho/.test(c.template ?? "");
+      throw Object.assign(new Error(zoho && !/\.zohomcp\./.test(c.url ?? "")
+        ? "That link is a page of the Zoho console, not your server's MCP URL. In mcp.zoho.in open your server → Connect and copy the MCP URL: it is on zohomcp.in (or zohomcp.com) and ends in /message."
+        : "No sign-in was found at that address. Check that it is the server's MCP URL (from the vendor's Connect or setup page), not a web page."), { status: 422 });
+    }
     if (/dynamic client registration|registration_endpoint/i.test(e?.message ?? "") && !c.client_id) {
       throw Object.assign(new Error("This vendor wants an app ID before you can sign in. Open \"App ID from the vendor\" on the card, follow its steps, then press Save & sign in again."), { status: 422 });
     }

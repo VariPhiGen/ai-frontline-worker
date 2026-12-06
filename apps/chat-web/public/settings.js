@@ -360,7 +360,7 @@
       var headers = Object.assign({}, c.headers || {});
       (tpl.fields || []).forEach(function (f) {
         var v = inputs[f.key].value;
-        if (f.header) { if (v.trim()) headers[f.header] = v.trim(); else delete headers[f.header]; } else o[f.key] = v;
+        if (f.header) { if (v.trim()) headers[f.header] = v.trim(); else delete headers[f.header]; } else o[f.key] = f.key === "env" ? v : v.trim();
       });
       if (Object.keys(headers).length) o.headers = headers;
       if (mode === "oauth") Object.keys(oauthIn).forEach(function (k) { if (oauthIn[k].value.trim()) o[k] = oauthIn[k].value.trim(); });
