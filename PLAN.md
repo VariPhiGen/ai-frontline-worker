@@ -1,0 +1,50 @@
+# AI Frontline Worker: plan, end to end
+
+VariPhi · status on 6 Dec 2026 · ProTecht 2.0 stall demo 14–15 Dec (build week 6–11 Dec)
+
+## The idea
+
+The idea is AI teammates for plants, built like Grok Bot. Each worker is a persistent bot with a job, a model, tools, memory and a schedule. Workers work **through the systems the plant already has**: cameras, sirens and PA, Home Assistant, ERP, the people roster, and Sumi for calls and WhatsApp. They also work through any other system that has an OpenAPI file or an MCP server. People talk to workers in our app, on WhatsApp or on Telegram. Other software talks to them through an OpenAI-compatible API or MCP.
+
+## Status
+
+| # | Capability | Status |
+|---|---|---|
+| 1 | **Worker engine**: Claude (Sonnet/Opus/Haiku 5.5) or any OpenAI-compatible model (OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, Azure, local Ollama); model chosen per worker | Built |
+| 2 | **Settings page**: model profiles with a Test button, encrypted keys, channels, safety rules, connected systems, plant knowledge, users | Built |
+| 3 | **Tools**: every module API becomes a tool automatically. Outside systems connect through `config/connectors.json` (OpenAPI or MCP) | Built |
+| 4 | **Safety in code**: conveyor, crane and power isolation are blocked for every worker; each worker switches only its own devices; approvals for gates, changes and outside writes | Built and tested |
+| 5 | **Alerts → workflows**: steps run directly in code (siren in under 1 s); the model only answers "decide" steps | Built and tested |
+| 6 | **Follow-up Agent**: WhatsApp → call → email on a schedule, checks if the work order is closed, escalates to the plant head | Built and tested |
+| 7 | **Memory**: per worker, plus shared plant knowledge (assets, people, SOPs, lessons) | Built |
+| 8 | **Routines**: "every weekday 09:00 send a shift briefing" (set up by chat); delivered in the app, WhatsApp or Telegram | Built |
+| 9 | **Team**: workers hand work to each other; Team live shows everything they do | Built |
+| 10 | **Vision**: a worker takes a camera still and looks at it | Built (the sample camera sends a picture the model can't read; real JPEG cameras work) |
+| 11 | **Learning with a person in charge**: after-action review, lesson, proposed workflow change for an admin to accept | Built |
+| 12 | **Outside access**: `/v1/chat/completions`, `/mcp`, OpenAPI | Built and tested |
+| 13 | **WhatsApp Cloud API and Telegram**: signed webhooks, allow-list, chosen worker per person | Built; needs your Meta/Telegram accounts to go live |
+| 14 | **Sign-in**: admin and operator roles | Built |
+| 15 | **AWS deploy**: one script, HTTPS, nightly backups | Built; needs a server and a domain |
+| 16 | **Fully on-prem**: air-gapped check covering everything | Passed 33/33 |
+
+## Next (after the stall)
+
+1. **Voice:** turn a WhatsApp voice note into text, and spoken replies on the PA. This needs a speech service (cloud, or local Whisper).
+2. **PLC/SCADA tags:** read-only, through a small edge gateway that serves MCP. A connector example is in place; the gateway still has to be built.
+3. **Trend warnings:** predict that a limit will be crossed before it is (today: threshold, rate and state rules).
+4. **Shift handover pack:** a PDF in the morning briefing.
+5. **Multi-plant:** one server, several sites, each with its own workers and keys.
+
+## Build week checklist (6–11 Dec)
+
+- [ ] Add the Claude key in Settings, then test each worker by chat
+- [ ] Rehearse the stall script: conveyor alert → siren → WhatsApp → nobody acknowledges → follow-up call → escalation → after-action review
+- [ ] Decide AWS or laptop for the stall; if AWS, launch m7g.large in Mumbai and point a domain at it
+- [ ] Optional: connect a demo WhatsApp number (Meta test number) so visitors can message a worker
+- [ ] Back-up plan without internet: switch the model to offline in Settings. Workflows still run.
+
+## Where things are
+
+- Code: github.com/VariPhiGen/ai-frontline-worker
+- Run: `README.md` · AWS: `DEPLOY-AWS.md` · No internet: `ONPREM.md`
+- How each worker behaves: `prompts/` · Workflows: `workflows/` · Plant setup: `config/site.json`
