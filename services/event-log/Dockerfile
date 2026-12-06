@@ -5,7 +5,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src
-RUN npm run build && cp src/schema.sql dist/schema.sql
+RUN npm run build
 
 FROM node:22-alpine
 ENV NODE_ENV=production
