@@ -38,9 +38,15 @@
       var models = null;
 
       var picked = (cur && cur.tools) || [];
-      var toolBox = h("div", { class: "checks" }, groups.map(function (g) {
-        return h("label", { class: "check" }, h("input", { type: "checkbox", name: "tool", value: g.id, checked: picked.indexOf(g.id) >= 0 ? "checked" : null }), h("span", null, g.label + (g.writes ? " (can change things)" : "")));
-      }));
+      // Show what the worker really has: its own list, or its type's defaults. "Always on" can't be unticked.
+      var kindNow = (cur && cur.kind) || "watch";
+      var on = function (g) { return g.always || (picked.length ? picked.indexOf(g.id) >= 0 : (g.kinds || []).indexOf(kindNow) >= 0); };
+      var box = function (g) { return h("label", { class: "check" }, h("input", { type: "checkbox", name: g.always ? "tool-always" : "tool", value: g.id, checked: on(g) ? "checked" : null, disabled: g.always ? "disabled" : null }), h("span", null, g.label.replace(/ \(Claude\)$/, "") + (g.writes && !g.always ? " · can change things" : ""))); };
+      var sect = function (title, list, hint) { return list.length ? h("div", { class: "toolsect" }, h("b", null, title), hint ? h("small", { class: "muted" }, hint) : null, h("div", { class: "checks" }, list.map(box))) : null; };
+      var toolBox = h("div", { class: "toolgroups" },
+        sect("Claude capabilities", groups.filter(function (g) { return g.cloud; }), "Run on Anthropic's side; need Claude and Settings → Agent switched on."),
+        sect("Enterprise systems and actions", groups.filter(function (g) { return !g.cloud && !g.always; })),
+        sect("Always on", groups.filter(function (g) { return g.always; })));
       var chans = (cur && cur.channels) || [];
       var chanBox = h("div", { class: "checks" }, ["whatsapp", "telegram"].map(function (c) {
         return h("label", { class: "check" }, h("input", { type: "checkbox", name: "channel", value: c, checked: chans.indexOf(c) >= 0 ? "checked" : null }), h("span", null, c === "whatsapp" ? "WhatsApp" : "Telegram"));
@@ -58,7 +64,7 @@
           field("May switch", text("may_control", cur && join(cur.may_control), "e.g. siren.conveyor_2, pa.zone_2"), "Conveyor, crane and power isolation can never be added."),
           field("Model", h("span", { class: "inl" }, modelIn, models), "Default uses the model in Settings. Add more models or providers in Settings → Model."),
           field("Extra instructions", h("textarea", { name: "instructions", rows: "4", placeholder: "How this worker should behave, in plain words. E.g. Always WhatsApp Meena first. Speak Hindi to workers, English to managers." }, (cur && cur.instructions) || ""), null, true),
-          field("Tools", toolBox, "None ticked = the usual tools for its type. Enterprise status, memory, team and routines are always on.", true),
+          field("Tools", toolBox, "Ticked = what this worker can use. Untick to take a tool away.", true),
           field("Answers on", chanBox, "Set up WhatsApp and Telegram in Settings → Channels.", false),
           field("Custom settings", h("textarea", { name: "settings_text", rows: "4", placeholder: "One per line: name = value\nshift_start = 06:00\nescalate_after_min = 10\nsupervisor = Ravi K." }, Object.keys((cur && cur.settings) || {}).map(function (k) { return k + " = " + cur.settings[k]; }).join("\n")), "The worker reads these and uses them. Change them any time.", true),
           field("This worker's approval rules", h("div", { class: "checks pol" }, POL.map(function (p) {

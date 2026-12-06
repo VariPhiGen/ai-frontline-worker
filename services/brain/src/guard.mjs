@@ -19,7 +19,7 @@ export function isStop(input) {
 }
 
 export const DEFAULT_APPROVALS = {
-  tools: ["vms__vmsGate", "erp__erpCloseWorkOrder", "worker_create", "worker_update", "worker_delete", "workflow_start"],
+  tools: ["vms__vmsGate", "erp__erpCloseWorkOrder", "worker_create", "worker_update", "worker_delete", "workflow_start", "skill_save", "custom_step_save"],
   devices: ["gate.*", "pa.all*"],
   external_writes: true
 };
@@ -52,6 +52,11 @@ export function checkTool({ worker, tool, input, site, caller = {} }) {
   // 3. Outside chat users (WhatsApp/Telegram) never change anything without a person approving.
   if (tool.write && caller.channel && caller.channel !== "app" && caller.channel !== "routine" && caller.channel !== "runner" && !tool.safe_for_outside) {
     return { approval: true, reason: `Asked from ${caller.channel} by ${caller.author ?? "an outside user"}` };
+  }
+
+  // 3b. An API call that changes something (POST, PUT, PATCH, DELETE) always waits for a person.
+  if (tool.name === "http_request" && String(input?.method ?? "GET").toUpperCase() !== "GET") {
+    return { approval: true, reason: `${String(input.method).toUpperCase()} to ${String(input?.url ?? "").replace(/^https?:\/\//, "").split("/")[0]} changes something outside` };
   }
 
   // 4. The admin's policy per action (Settings → Safety): auto | ask | never.

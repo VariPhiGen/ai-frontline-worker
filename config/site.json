@@ -45,6 +45,14 @@
     {
       "id": "training",
       "name": "Model training"
+    },
+    {
+      "id": "telemetry",
+      "name": "Readings"
+    },
+    {
+      "id": "code",
+      "name": "Code"
     }
   ],
   "modules": [

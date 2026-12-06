@@ -1,6 +1,7 @@
 // Runs workflows step by step when an alert comes in, and chases follow-ups.
 // Fixed steps run directly in code (fast, no model on the siren path). The model is used only to
 // answer "decide" questions and to write the after-action review.
+import { runCode } from "./sandbox.mjs";
 import { allows } from "./people.mjs";
 import { el, mod } from "./clients.mjs";
 import { activity } from "./db.mjs";
@@ -8,7 +9,10 @@ import { anyMatch, isStop } from "./guard.mjs";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Default system each step type talks to (the step's own "module" wins). */
-const STEP_SYSTEM = { human_review: "people", ai_check: "vms", act: "home_assistant", talk: "sumi", assign: "people", record: "erp", wait_human: "people", decide: "erp", follow_up: "sumi", learn: "training", close: "eventlog" };
+const STEP_SYSTEM = { read: "telemetry", human_review: "people", ai_check: "vms", act: "home_assistant", talk: "sumi", assign: "people", record: "erp", wait_human: "people", decide: "erp", follow_up: "sumi", learn: "training", close: "eventlog" };
+
+/** a.b.c from an object (also a.0.b for lists). */
+const pick = (o, path) => String(path ?? "").split(".").filter(Boolean).reduce((x, k) => (x == null ? undefined : x[k]), o);
 
 export class Runner {
   constructor(ctx) { this.ctx = ctx; this.acks = new Map(); this.active = new Map(); }
@@ -55,7 +59,7 @@ export class Runner {
   async run(start, trigger) {
     const id = start.event_id;
     const queue = [...start.next];
-    const memo = { trigger, people: {} };
+    const memo = { trigger, people: {}, steps: {} };
     const report = (b) => el(`/api/runs/${id}/steps`, "POST", b);
     while (queue.length) {
       const s = queue.shift();
@@ -69,7 +73,10 @@ export class Runner {
       if (sys) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "running", device: s.device ?? null });
       try {
         const out = await this.step(s, id, memo, report);
-        r = await report({ step_id: s.id, status: "done", ...out });
+        // What this step produced, for later read / code steps (steps.<id>.value / .outcome / .result).
+        memo.steps[s.id] = { value: out.value ?? out.confidence ?? null, outcome: out.outcome ?? "done", result: out.result ?? null };
+        const { value: _v, ...sent } = out;
+        r = await report({ step_id: s.id, status: "done", ...sent });
         if (sys) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "done", result: out.result ?? out.outcome ?? null });
       } catch (err) {
         if (err.status === 403) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "refused", reason: "A person must do this" });
@@ -199,6 +206,60 @@ export class Runner {
         return { outcome: "timeout", actor: "ai:brain", result: `No answer in ${s.timeout_s ?? 60} s` };
       }
       case "decide": return this.decide(s, id, memo);
+      case "read": {
+        // A value for later steps: a machine reading, a field of the alert, or a module API.
+        let value, from;
+        if (s.source === "trigger" || (!s.asset && !s.path && s.field)) { value = pick(t, s.field); from = `alert.${s.field}`; }
+        else if (s.path) {
+          const data = await mod(site, s.module ?? "erp", s.path.replace(/\{(\w+)\}/g, (_, k) => encodeURIComponent(t[k] ?? "")));
+          value = s.field ? pick(data, s.field) : data; from = `${s.module}${s.path}`;
+        } else {
+          const asset = s.asset ?? t.asset ?? t.zone;
+          const rows = await el(`/api/telemetry/${encodeURIComponent(asset)}?${new URLSearchParams({ ...(s.metric ? { metric: s.metric } : {}), limit: "1" })}`);
+          if (!rows.length) throw new Error(`no ${s.metric ?? "reading"} for ${asset} yet`);
+          value = rows[0].value; from = `${asset}.${rows[0].metric}`;
+        }
+        if (value == null) throw new Error(`${from} has no value`);
+        const num = typeof value === "string" && value.trim() !== "" && !Number.isNaN(Number(value)) ? Number(value) : value;
+        return { outcome: "done", actor: "system:read", value: num, result: `${from} = ${typeof num === "object" ? JSON.stringify(num).slice(0, 60) : num}${s.unit ? " " + s.unit : ""}` };
+      }
+      case "custom": {
+        // A reusable step from the Step library (Settings → Custom steps): code or an API call.
+        const def = await this.ctx.steps.get(s.step);
+        if (!def) throw new Error(`custom step "${s.step}" is not in the step library`);
+        // Inputs can use earlier results: "{{steps.t1.value}}", "{{trigger.zone}}" (a whole value keeps its type).
+        const scope = { steps: memo.steps, trigger: t };
+        const resolve = (v) => {
+          if (typeof v !== "string") return v;
+          const whole = v.match(/^\{\{\s*([\w.-]+)\s*\}\}$/);
+          if (whole) return pick(scope, whole[1]);
+          return v.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, k) => { const x = pick(scope, k); return x == null ? "" : String(x); });
+        };
+        const vars = Object.fromEntries(Object.entries(s.with ?? {}).map(([k, v]) => [k, resolve(v)]));
+        const r = await this.ctx.steps.run(def, { vars, steps: memo.steps, trigger: t });
+        const outs = Array.isArray(s.outcomes) && s.outcomes.length ? s.outcomes : (def.outcomes?.length ? def.outcomes : ["done"]);
+        let outcome = "done", value = r.value, text = null;
+        const v = r.value;
+        if (typeof v === "string" && outs.includes(v)) outcome = v;
+        else if (v && typeof v === "object" && !Array.isArray(v) && ("outcome" in v || "value" in v || "result" in v)) { outcome = v.outcome ?? "done"; value = v.value ?? null; text = v.result ?? null; }
+        if (!outs.includes(outcome)) throw new Error(`${def.name} returned "${outcome}", not one of its paths (${outs.join(", ")})`);
+        const shown = text ?? `${def.name}: ${outcome}${value != null && value !== outcome ? " · " + (typeof value === "object" ? JSON.stringify(value).slice(0, 80) : value) : ""}`;
+        return { outcome, actor: `system:${def.kind}`, value, result: shown.slice(0, 200) };
+      }
+      case "code": {
+        // Custom JavaScript: transforms values and picks the path. Sees steps.<id>.value, trigger, vars.
+        const r = await runCode(s.code, { steps: memo.steps, trigger: t, vars: s.vars ?? {} }, { timeoutMs: Math.min(Number(s.timeout_ms ?? 1000), 5000) });
+        if (!r.ok) throw new Error(`code: ${r.error}`);
+        const v = r.value;
+        const outs = Array.isArray(s.outcomes) && s.outcomes.length ? s.outcomes : ["done"];
+        let outcome = "done", value = v, text = null;
+        if (typeof v === "string" && outs.includes(v)) outcome = v;
+        else if (v && typeof v === "object" && !Array.isArray(v) && ("outcome" in v || "value" in v || "result" in v)) { outcome = v.outcome ?? "done"; value = v.value ?? null; text = v.result ?? null; }
+        else if (typeof v === "boolean" && outs.length === 2 && !outs.includes("done")) outcome = v ? outs[0] : outs[1];
+        if (!outs.includes(outcome) && outcome !== "failed") throw new Error(`code returned "${outcome}", which is not one of its paths (${outs.join(", ")})`);
+        const shown = text ?? `${outcome}${value != null && value !== outcome ? " · " + (typeof value === "object" ? JSON.stringify(value).slice(0, 80) : value) : ""}`;
+        return { outcome, actor: "system:code", value, result: (r.logs?.length ? shown + " · " + r.logs.slice(-1)[0] : shown).slice(0, 200) };
+      }
       case "follow_up": {
         const p = await this.person(s.to ?? "supervisor", zone, memo);
         const f = await el("/api/followups", "POST", {

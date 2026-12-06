@@ -60,6 +60,16 @@ export function defaults() {
     modules: {},
     connectors: [],
     inboxes: [],
+    // Claude-side capabilities. Switch off for sites that must not send data outside (on-prem).
+    capabilities: { cloud: env.offlineOnly ? false : true, allowed_domains: [], blocked_domains: [], max_searches: 5, max_fetches: 5 },
+    // Built-in guardrails, enforced in code for every worker.
+    guardrails: { shield_untrusted: true, max_messages_per_person_hour: 10, blocked_terms: [], mask_ids: true, daily_token_budget: 0, http_allowed_hosts: [] },
+    // Instructions every worker follows, on top of its own.
+    instructions: { text: "" },
+    // Skills workers can load when a task needs them (name, description, instructions).
+    skills: [],
+    // Custom workflow steps (code or HTTP), reusable in any workflow.
+    steps: []
   };
 }
 
@@ -94,7 +104,7 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
     if (section === "model") for (const pr of next.profiles ?? []) for (const k of Object.keys(pr)) if (k.startsWith("_")) delete pr[k]; // screen-only fields

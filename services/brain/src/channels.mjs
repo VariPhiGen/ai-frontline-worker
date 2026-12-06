@@ -1,4 +1,5 @@
 // Outside channels: WhatsApp (Meta Cloud API), Telegram, and Sumi for calls / local-language voice / email.
+import { maskIds, scrubTerms } from "./extras.mjs";
 import { allows } from "./people.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mod } from "./clients.mjs";
@@ -28,6 +29,21 @@ export class Channels {
     // A name from the People directory: use that person's own number, chat id or email.
     const person = to && !/^[-+\d\s]+$/.test(String(to)) ? await this.ctx.people?.get(to).catch(() => null) : null;
     const worker = as ?? from?.id;
+    // Guardrails: blocked words, ID numbers, and no more than N messages to one person per hour.
+    const g = (await this.ctx.settings.get()).guardrails ?? {};
+    const sc = scrubTerms(text, g.blocked_terms ?? []);
+    if (sc.hit) { text = sc.text; await activity(this.ctx.db, worker ?? null, "guardrail", `Blocked term "${sc.hit}" removed from a ${channel} message`); }
+    if (g.mask_ids !== false) text = maskIds(text);
+    const who = String(person?.name ?? to ?? "").toLowerCase();
+    const limit = Number(g.max_messages_per_person_hour ?? 10);
+    if (limit > 0 && who) {
+      const n = (await this.ctx.db.query(`SELECT count(*)::int n FROM brain_activity WHERE kind='sent' AND lower(data->>'to')=$1 AND at > now() - interval '1 hour'`, [who])).rows[0].n;
+      if (n >= limit) {
+        await activity(this.ctx.db, worker ?? null, "guardrail", `Message to ${person?.name ?? to} held: ${limit} messages in the last hour`);
+        throw Object.assign(new Error(`${person?.name ?? to} already got ${limit} messages in the last hour (Settings → Agent → Guardrails). Not sent.`), { status: 429 });
+      }
+      await activity(this.ctx.db, worker ?? null, "sent", `${channel} to ${person?.name ?? to}`, { to: person?.name ?? String(to), channel });
+    }
     if (person && !allows(person, worker)) throw Object.assign(new Error(`${person.name} is not reachable by this worker. Change it in People → Who can reach them.`), { status: 403 });
     if (person) {
       language ??= person.language ?? undefined;

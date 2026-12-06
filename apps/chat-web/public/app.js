@@ -220,6 +220,18 @@
       h("div", { class: "ch" }, h("span", null, (live ? "● " : "") + (c.label || c.kind || "")), h("span", { class: "mono" }, c.ref || "")),
       body, foot.childNodes.length ? foot : null);
   }
+  function fileCard(c) {
+    var url = "/api/files/" + encodeURIComponent(c.file_id) + (c.profile ? "?profile=" + encodeURIComponent(c.profile) : "");
+    var ext = String(c.name || "").split(".").pop().toLowerCase();
+    var kind = { xlsx: "Excel", xls: "Excel", csv: "CSV", docx: "Word", pptx: "PowerPoint", pdf: "PDF", png: "Image", jpg: "Image", jpeg: "Image", svg: "Image", json: "JSON", txt: "Text", md: "Text", html: "Web page", zip: "Archive" }[ext] || "File";
+    var size = c.size ? (c.size > 1048576 ? (c.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(c.size / 1024)) + " KB") : "";
+    var img = /^(png|jpe?g|svg)$/.test(ext) ? h("img", { class: "fileprev", src: url + (url.indexOf("?") < 0 ? "?" : "&") + "inline=1", alt: c.name }) : null;
+    return h("div", { class: "card filecard" },
+      img,
+      h("div", { class: "cb row" }, h("span", { class: "fileic" }, ext.slice(0, 4).toUpperCase() || "FILE"),
+        h("div", { class: "grow" }, h("div", { class: "ct sm" }, c.name), h("div", { class: "cs" }, [kind, size].filter(Boolean).join(" · "))),
+        h("a", { class: "btn", href: url, download: c.name }, "Download")));
+  }
   function detailsCard(c) {
     return h("div", { class: "card" }, h("div", { class: "cb row" }, h("div", { class: "grow" }, h("div", { class: "ct sm" }, c.title)), h("button", { class: "btn soft", onclick: function () { details(c.page, c.event_id); } }, "Open details")));
   }
@@ -330,6 +342,7 @@
         $("msgs").insertBefore(approvalCard(ev.approval), typing); engineRefresh();
       } else if (ev.type === "card") {
         if (ev.card.type === "details") $("msgs").insertBefore(detailsCard(ev.card), typing);
+        else if (ev.card.type === "file") $("msgs").insertBefore(fileCard(ev.card), typing);
       } else if (ev.type === "error") {
         bubble.className = "msg err"; bubble.textContent = ev.message;
       } else if (ev.type === "done") {

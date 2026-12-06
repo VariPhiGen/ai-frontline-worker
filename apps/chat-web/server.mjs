@@ -273,7 +273,10 @@ app.get("/api/proposal-card/:id", async (req, reply) => { try { return await pro
 pass("GET", "/routines"); pass("POST", "/routines"); pass("PATCH", "/routines/:id"); pass("DELETE", "/routines/:id"); pass("POST", "/routines/:id/run");
 pass("GET", "/memories"); pass("POST", "/memories"); pass("DELETE", "/memories/:id");
 pass("GET", "/activity"); pass("GET", "/tools"); pass("GET", "/tool-groups");
-pass("GET", "/settings", { adminOnly: true }); pass("PUT", "/settings/:section", { adminOnly: true }); pass("POST", "/settings/model/test", { adminOnly: true }); pass("POST", "/settings/model/models", { adminOnly: true });
+pass("GET", "/settings", { adminOnly: true }); pass("PUT", "/settings/:section", { adminOnly: true }); pass("POST", "/settings/model/test", { adminOnly: true }); pass("POST", "/settings/model/models", { adminOnly: true }); pass("POST", "/code/try", { adminOnly: true });
+pass("GET", "/skills"); pass("PUT", "/skills/:name", { adminOnly: true }); pass("DELETE", "/skills/:name", { adminOnly: true });
+pass("GET", "/steps"); pass("PUT", "/steps/:id", { adminOnly: true }); pass("DELETE", "/steps/:id", { adminOnly: true }); pass("POST", "/steps/try", { adminOnly: true });
+pass("GET", "/usage", { adminOnly: true });
 pass("GET", "/users", { adminOnly: true }); pass("POST", "/users", { adminOnly: true }); pass("PATCH", "/users/:u", { adminOnly: true }); pass("DELETE", "/users/:u", { adminOnly: true });
 pass("GET", "/contacts", { adminOnly: true }); pass("PATCH", "/contacts/:channel/:id", { adminOnly: true }); pass("DELETE", "/contacts/:channel/:id", { adminOnly: true });
 pass("POST", "/channels/telegram/setup", { adminOnly: true });
@@ -290,6 +293,15 @@ pass("PUT", "/integrations/modules/:id", { adminOnly: true });
 pass("PUT", "/integrations/inboxes/:id", { adminOnly: true }); pass("DELETE", "/integrations/inboxes/:id", { adminOnly: true }); pass("POST", "/integrations/inboxes/test", { adminOnly: true }); pass("POST", "/live/link", { adminOnly: true });
 
 // Camera still for a review (binary, so not through pass()).
+app.get("/api/files/:id", async (req, reply) => {
+  try {
+    const q = new URLSearchParams(req.query).toString();
+    const r = await fetch(`${BRAIN_URL}/api/files/${encodeURIComponent(req.params.id)}${q ? "?" + q : ""}`, { headers: headersFor(req), signal: AbortSignal.timeout(60000) });
+    if (!r.ok) return reply.code(r.status).send(await r.json().catch(() => ({ error: "file not available" })));
+    for (const h of ["content-type", "content-disposition"]) if (r.headers.get(h)) reply.header(h, r.headers.get(h));
+    return reply.header("cache-control", "private, max-age=3600").send(Buffer.from(await r.arrayBuffer()));
+  } catch (e) { return reply.code(502).send({ error: e.message }); }
+});
 app.get("/api/reviews/:id/image", async (req, reply) => {
   try {
     const r = await fetch(`${BRAIN_URL}/api/reviews/${encodeURIComponent(req.params.id)}/image`, { headers: headersFor(req), signal: AbortSignal.timeout(15000) });

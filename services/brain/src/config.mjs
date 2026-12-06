@@ -13,6 +13,7 @@ function pickProvider() {
 }
 
 export const env = {
+  offlineOnly: /^(1|true|yes)$/i.test(e.AIRGAP ?? ""), // on-prem with no internet: Claude-side tools stay off
   port: num(e.PORT, 8070),
   host: e.HOST ?? "0.0.0.0",
   databaseUrl: e.DATABASE_URL ?? "postgres://afw:change-me@localhost:5433/afw",
@@ -21,6 +22,7 @@ export const env = {
   publicUrl: (e.BRAIN_PUBLIC_URL ?? "").replace(/\/$/, ""),
   chatPublicUrl: (e.CHAT_PUBLIC_URL ?? "").replace(/\/$/, ""),
   siteConfig: e.SITE_CONFIG ?? "/config/site.json",
+  skillsDir: e.SKILLS_DIR ?? (existsSync("/skills") ? "/skills" : new URL("../../../skills", import.meta.url).pathname),
   connectorsFile: e.CONNECTORS_FILE ?? "/config/connectors.json",
   openapiDir: e.OPENAPI_DIR ?? "/tools/openapi",
 

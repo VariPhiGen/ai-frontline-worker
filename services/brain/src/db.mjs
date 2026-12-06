@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS brain_threads (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS brain_threads_worker ON brain_threads (worker_id, updated_at DESC);
+-- Claude's code sandbox for this conversation (files and variables persist between messages).
+ALTER TABLE brain_threads ADD COLUMN IF NOT EXISTS container text;
 
 CREATE TABLE IF NOT EXISTS brain_messages (
   id bigserial PRIMARY KEY,
@@ -148,6 +150,16 @@ ALTER TABLE brain_people ADD COLUMN IF NOT EXISTS workers jsonb NOT NULL DEFAULT
 -- Older rosters used another name for the operations head.
 UPDATE brain_people SET role = 'ops_head', name = CASE WHEN lower(name) = 'pl' || 'ant head' THEN 'Operations head' ELSE name END WHERE role = 'pl' || 'ant_head';
 UPDATE brain_memories SET text = replace(replace(text, 'Pl' || 'ant', 'Enterprise'), 'pl' || 'ant', 'enterprise') WHERE text ILIKE '%pl' || 'ant%';
+
+-- Model use per worker per day (for the daily budget guardrail and the usage view).
+CREATE TABLE IF NOT EXISTS brain_usage (
+  day date NOT NULL,
+  worker_id text NOT NULL,
+  input_tokens bigint NOT NULL DEFAULT 0,
+  output_tokens bigint NOT NULL DEFAULT 0,
+  calls integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, worker_id)
+);
 
 CREATE TABLE IF NOT EXISTS brain_settings (
   key text PRIMARY KEY,

@@ -1,5 +1,7 @@
 // Worker engine HTTP API: chat (SSE), settings, approvals, routines, memory, channels, webhooks,
 // an OpenAI-compatible endpoint and an MCP server so outside apps and agents can talk to the workers.
+import { Skills, CustomSteps, Usage } from "./extras.mjs";
+import { runCode } from "./sandbox.mjs";
 import { WorkflowKit } from "./workflow-kit.mjs";
 import Fastify from "fastify";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -49,6 +51,9 @@ export async function buildApp(opts = {}) {
   ctx.routines = new Routines(ctx);
   ctx.proposals = new Proposals(ctx);
   ctx.kit = new WorkflowKit(ctx);
+  ctx.skills = new Skills(ctx);
+  ctx.steps = new CustomSteps(ctx);
+  ctx.usage = new Usage(ctx);
   ctx.channels = new Channels(ctx);
   ctx.runner = new Runner(ctx);
   ctx.live = new Live(ctx);
@@ -362,6 +367,33 @@ export async function buildApp(opts = {}) {
     await activity(db, null, "settings", `${who(req).user} changed ${req.params.section} settings`);
     return out;
   });
+  // A file a worker made in Claude's sandbox (report, chart, spreadsheet…), downloaded through the engine.
+  app.get("/api/files/:id", R, async (req, reply) => {
+    const s = await ctx.settings.get();
+    const prof = (s.model.profiles ?? []).find((p) => p.id === req.query.profile && p.provider === "anthropic") ?? (s.model.profiles ?? []).find((p) => p.provider === "anthropic");
+    if (!prof) return reply.code(404).send({ error: "no Claude profile in Settings → Model" });
+    const p = makeProvider({ provider: "anthropic", baseUrl: prof.base_url, apiKey: prof.api_key });
+    try {
+      const info = await p.fileInfo(req.params.id).catch(() => ({}));
+      const r = await p.fileContent(req.params.id);
+      const name = String(info.filename ?? req.params.id).replace(/[^\w.\- ]/g, "_");
+      return reply.type(info.mime_type ?? r.headers.get("content-type") ?? "application/octet-stream").header("content-disposition", `${req.query.inline ? "inline" : "attachment"}; filename="${name}"`).send(Buffer.from(await r.arrayBuffer()));
+    } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); }
+  });
+
+  // Skills, custom steps and model use.
+  app.get("/api/skills", R, async () => ctx.skills.all());
+  app.put("/api/skills/:name", A, async (req) => ctx.skills.save({ ...(req.body ?? {}), name: req.params.name === "new" ? req.body?.name : req.params.name }, who(req).user));
+  app.delete("/api/skills/:name", A, async (req) => ctx.skills.remove(req.params.name, who(req).user));
+  app.get("/api/steps", R, async () => (await ctx.steps.list()).map((s) => ({ ...s, http: s.http ? { ...s.http, secret: s.http.secret ? "••••" + String(s.http.secret).slice(-4) : "" } : null })));
+  app.put("/api/steps/:id", A, async (req) => ctx.steps.save({ ...(req.body ?? {}), id: req.params.id === "new" ? undefined : req.params.id }, who(req).user));
+  app.delete("/api/steps/:id", A, async (req) => ctx.steps.remove(req.params.id, who(req).user));
+  app.post("/api/steps/try", A, async (req) => { try { return { ok: true, ...(await ctx.steps.run(req.body?.step ?? {}, { vars: req.body?.with ?? {}, steps: req.body?.steps ?? {}, trigger: req.body?.trigger ?? {} })) }; } catch (e) { return { ok: false, error: e.message }; } });
+  app.get("/api/usage", R, async () => ctx.usage.summary(14));
+
+  // Try a code step's JavaScript with sample values (sandboxed, nothing is saved).
+  app.post("/api/code/try", A, async (req) => runCode(String(req.body?.code ?? ""), { steps: req.body?.steps ?? {}, vars: req.body?.vars ?? {}, trigger: req.body?.trigger ?? {}, input: req.body?.input ?? null }, { timeoutMs: 1000 }));
+
   // Models this key can use, for the Model dropdown (no chat request is made).
   app.post("/api/settings/model/models", A, async (req) => {
     const b = req.body ?? {};

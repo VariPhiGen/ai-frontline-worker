@@ -8,7 +8,8 @@
   var TYPES = {
     trigger: "Alert comes in", ai_check: "AI check (score)", human_review: "Person reviews (feedback to training)", act: "Switch a device",
     talk: "Message or call someone", assign: "Assign a job", wait_human: "Wait for acknowledgement", decide: "Decide (question)",
-    follow_up: "Follow-up (keep chasing)", record: "Work order", learn: "Send to model training", close: "Close the job"
+    follow_up: "Follow-up (keep chasing)", record: "Work order", learn: "Send to model training", close: "Close the job",
+    read: "Read a value (sensor, alert, API)", code: "Code (calculate, transform, decide)", custom: "Custom step (from your step library)"
   };
   var OUTCOMES = { ai_check: ["pass", "low_confidence", "failed"], wait_human: ["acknowledged", "timeout"], human_review: ["confirmed", "rejected", "timeout"] };
   var FIELDS = {
@@ -22,19 +23,26 @@
     decide: [["question", "Question", "Does the person have a valid permit?"], ["options", "Answers (comma-separated)", "yes, no"]],
     follow_up: [["to", "Chase (role)", "supervisor"], ["channels", "Channels in order", "whatsapp, call, email"], ["max_tries", "Tries", "3", "number"], ["cadence_s", "Every (seconds)", "600", "number"], ["until", "Until", "work_order_closed"], ["tell_after_max", "Then tell (role)", "ops_head"]],
     record: [["title", "Work order title", "Conveyor danger zone"], ["kind", "Kind", "safety"]],
-    learn: [["reason", "Reason", "Low confidence clip"]]
+    learn: [["reason", "Reason", "Low confidence clip"]],
+    read: [["source", "From", "telemetry / trigger / module"], ["asset", "Asset (telemetry)", "conveyor_2"], ["metric", "Metric", "motor_temp_c"], ["field", "Field (alert or API reply)", "confidence"], ["module", "Module (API)", "erp"], ["path", "API path", "/assets/{zone}"], ["unit", "Unit", "°C"]],
+    custom: [["step", "Step from the library (id)", "sum-and-threshold"], ["with", "Its inputs (JSON)", "{\"limit\": 150}", "json"]],
+    code: [["code", "Code (JavaScript)", "sum(steps.t1.value, steps.t2.value) > vars.limit ? 'above' : 'below'", "code"], ["outcomes", "Paths it can take (comma-separated)", "above, below"], ["vars", "Constants (JSON)", "{\"limit\": 80}", "json"]]
   };
-  var META = null, list = [], spec = null, sel = null, dirty = false;
+  var META = null, list = [], spec = null, sel = null, dirty = false, LIB = {};
 
-  function outcomes(st) { return st.type === "decide" ? (st.options || ["yes", "no"]).concat(["failed"]) : OUTCOMES[st.type] || ["done", "failed"]; }
+  function outcomes(st) {
+    if (st.type === "custom") { var d = LIB[st.step]; var o = d && d.outcomes && d.outcomes.length ? d.outcomes : (st.outcomes && st.outcomes.length ? st.outcomes : ["done"]); return o.concat(["failed"]); }
+    if (st.type === "code") return (st.outcomes && st.outcomes.length ? st.outcomes : ["done"]).concat(["failed"]);
+    return st.type === "decide" ? (st.options || ["yes", "no"]).concat(["failed"]) : OUTCOMES[st.type] || ["done", "failed"];
+  }
 
   function open(el, o) {
     if (el) root = el;
     opts = o || {}; preview = opts.preview || null;
     if (preview) { spec = JSON.parse(JSON.stringify(preview.spec)); sel = null; dirty = false; }
     root.textContent = "Loading workflows…";
-    Promise.all([api("GET", "/api/workflows"), META ? Promise.resolve(META) : api("GET", "/api/lanes")]).then(function (x) {
-      list = x[0]; META = x[1];
+    Promise.all([api("GET", "/api/workflows"), META ? Promise.resolve(META) : api("GET", "/api/lanes"), api("GET", "/api/steps").catch(function () { return []; })]).then(function (x) {
+      list = x[0]; META = x[1]; LIB = {}; (x[2] || []).forEach(function (d) { LIB[d.id] = d; });
       if (!spec && list.length) return load(list[0].workflow_id);
       if (!preview && spec && !dirty) return load(spec.workflow_id);
       draw();
@@ -129,6 +137,15 @@
       h("h3", null, "Step"),
       fld("Name", bind(s, "name")), fld("Type", typeSel), fld("Module", modSel),
       (FIELDS[s.type] || []).map(function (f) { return f[3] === "check" ? h("label", { class: "check" }, chk(s, f[0]), h("span", null, f[1])) : fld(f[1], bind(s, f[0], f[2], f[3])); }),
+      s.type === "code" ? h("div", { class: "codetest" }, h("button", { class: "btn small", type: "button", onclick: function (e) {
+        var out = e.target.parentNode.querySelector("small");
+        var sample = {}; spec.steps.forEach(function (x) { if (x.id !== s.id) sample[x.id] = { value: x.type === "read" ? 50 : x.type === "ai_check" ? 0.9 : null, outcome: "done", result: null }; });
+        out.textContent = "Running…";
+        api("POST", "/api/code/try", { code: s.code || "", steps: sample, vars: s.vars || {}, trigger: spec.trigger || {} }).then(function (r) {
+          out.textContent = r.ok ? "Returns " + JSON.stringify(r.value) + " with sample values (each read = 50)" + (r.logs && r.logs.length ? " · log: " + r.logs.join(" | ") : "") : "✗ " + r.error;
+          out.className = r.ok ? "okt" : "errt";
+        });
+      } }, "Try the code"), h("small", { class: "muted" }, "Runs in a sandbox with sample values.")) : null,
       blockedStep(s) ? h("div", { class: "notice" }, "This device is blocked for AI: the step will be marked “a person must do this”." + (/conveyor/.test(s.device) ? " Use action stop to let the AI stop it (Settings → Safety)." : "")) : null,
       s.type !== "close" ? h("div", null, h("h3", null, "Then"), nextBox,
         h("button", { class: "btn small", type: "button", onclick: function () { var t = spec.steps.filter(function (x) { return x.id !== s.id && x.type !== "trigger"; })[0]; if (!t) return; spec.edges.push({ from: s.id, to: t.id, on: outcomes(s)[0] }); dirty = true; draw(); } }, "+ Add a next step")) : null,
@@ -139,11 +156,14 @@
   function fld(l, el, hint) { return h("label", { class: "fld" }, h("span", null, l), el, hint ? h("small", null, hint) : null); }
   function bind(o, k, ph, type) {
     var v = o[k]; if (Array.isArray(v)) v = v.join(", ");
-    var i = h("input", { type: type || "text", value: v == null ? "" : v, placeholder: ph || "" });
+    if (type === "json" && v && typeof v === "object") v = JSON.stringify(v);
+    var i = type === "code" ? h("textarea", { rows: "6", class: "codebox", spellcheck: "false", placeholder: ph || "" }) : h("input", { type: type === "json" ? "text" : (type || "text"), value: v == null ? "" : v, placeholder: ph || "" });
+    if (type === "code") i.value = v == null ? "" : v;
     i.oninput = function () {
       var x = i.value;
       if (type === "number") x = x === "" ? undefined : Number(x);
-      if (k === "options" || k === "channels") x = x.split(",").map(function (y) { return y.trim(); }).filter(Boolean);
+      if (type === "json") { if (x.trim() === "") x = undefined; else { try { x = JSON.parse(x); i.classList.remove("bad"); } catch (e) { i.classList.add("bad"); return; } } }
+      if (k === "options" || k === "channels" || k === "outcomes") x = x.split(",").map(function (y) { return y.trim(); }).filter(Boolean);
       if (x === "" || x === undefined) delete o[k]; else o[k] = x;
       dirty = true; status("Unsaved changes");
     };

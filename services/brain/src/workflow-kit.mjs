@@ -2,6 +2,7 @@
 // modules, roles and devices; deeper checks than the event log's; and automatic versioning.
 import { el } from "./clients.mjs";
 import { globMatch } from "./guard.mjs";
+import { compileError } from "./sandbox.mjs";
 
 export const STEPS = {
   trigger: { does: "Where the job starts: the alert. Exactly one, with no edges into it.", fields: { module: "module the alert comes from (vms, telemetry, chat…)", name: "short label" }, outcomes: ["done", "failed"] },
@@ -15,9 +16,12 @@ export const STEPS = {
   follow_up: { does: "Keeps chasing a person until the work is done, then escalates.", fields: { to: "role", channels: "[\"whatsapp\",\"call\",\"email\"]", max_tries: "number", cadence_s: "seconds between tries", until: "work_order_closed | acknowledged", tell_after_max: "role to tell if nobody answers (e.g. ops_head)" }, outcomes: ["done", "failed"] },
   record: { does: "Opens a work order, incident or log entry in the ERP.", fields: { title: "title", kind: "safety | maintenance…", action: "work_order | incident | log" }, outcomes: ["done", "failed"] },
   learn: { does: "Sends the clip and outcome to model training.", fields: { reason: "why" }, outcomes: ["done", "failed"] },
+  read: { does: "Reads a value for later steps: a machine reading (telemetry), a field of the alert, or a module API. Its value is steps.<id>.value.", fields: { source: "telemetry (default) | trigger | module", asset: "asset id, e.g. conveyor_2 (telemetry)", metric: "metric, e.g. motor_temp_c", field: "alert field (source trigger) or dot path in the API reply", module: "module id (source module)", path: "API path, e.g. /assets/{zone} — {x} is filled from the alert", unit: "unit for display, e.g. °C" }, outcomes: ["done", "failed"] },
+  code: { does: "Runs your JavaScript to calculate, transform or decide. It sees steps.<id>.value / .outcome / .result for earlier steps, trigger (the alert) and vars; helpers sum(), avg(), round(), console.log(). Return one of its outcomes (e.g. 'above'), or { outcome, value, result }. Sandboxed: no network or files, 1 s limit.", fields: { code: "JavaScript, e.g. sum(steps.t1.value, steps.t2.value) > vars.limit ? 'above' : 'below'", outcomes: "its paths, e.g. [\"above\", \"below\"] (failed is added)", vars: "constants, e.g. { \"limit\": 80 }", timeout_ms: "up to 5000" }, outcomes: ["<each of its outcomes>", "failed"] },
+  custom: { does: "Runs a reusable step from this site's step library (custom_step_list): code or an API call. Its value is steps.<id>.value and its paths are the library step's outcomes.", fields: { step: "library step id", with: "its inputs, e.g. { \"a\": \"{{steps.t1.value}}\", \"b\": \"{{steps.t2.value}}\", \"limit\": 150 }; {{steps.<id>.value}} and {{trigger.<field>}} are filled in when it runs" }, outcomes: ["<the library step's outcomes>", "failed"] },
   close: { does: "Closes the job with proof. At least one.", fields: { proof: "snapshot | work_order | none" }, outcomes: [] }
 };
-const NEEDS = { act: ["device"], talk: ["to"], assign: ["to"], follow_up: ["to"], human_review: ["question"], decide: ["question"] };
+const NEEDS = { custom: ["step"], code: ["code"], act: ["device"], talk: ["to"], assign: ["to"], follow_up: ["to"], human_review: ["question"], decide: ["question"] };
 const STOP = /^(stop|turn_off|off|emergency_stop|halt)$/;
 
 export class WorkflowKit {
@@ -35,6 +39,7 @@ export class WorkflowKit {
         "Edges: { from, to, on } where on is one of the from-step's outcomes. Cover failed/timeout/low_confidence paths too.",
         "Every step: id (short, kebab), type, module (one of the modules below), name (2–4 words).",
         "trigger at the top level: { module, alert, zone? } — the alert type that starts it.",
+        "Calculations and thresholds: read the values with read steps, then a code step that returns the path, e.g. sum(steps.t1.value, steps.t2.value) > vars.limit ? 'above' : 'below' with outcomes [\"above\",\"below\"]. Test the code first with run_code.",
         "Version and new_in are set for you. Check with workflow_check, then send with workflow_propose_change; a person approves it in the chat."
       ],
       steps: STEPS,
@@ -43,6 +48,7 @@ export class WorkflowKit {
       blocked_devices: [...(site.safety?.blocked_devices ?? []), ...(s.safety?.extra_blocked_devices ?? [])],
       stop_allowed_on: s.safety?.allow_stop ?? site.safety?.allow_stop ?? [],
       existing: list.map((w) => ({ id: w.workflow_id, name: w.name, version: w.version })),
+      custom_steps: (await this.ctx.steps?.list().catch(() => []) ?? []).map((x) => ({ id: x.id, name: x.name, description: x.description, kind: x.kind, inputs: (x.inputs ?? []).map((i) => i.name), outcomes: x.outcomes })),
       example: {
         workflow_id: "gate-tailgating", name: "Tailgating at main gate", trigger: { module: "vms", alert: "tailgating", zone: "main-gate" },
         steps: [
@@ -75,6 +81,11 @@ export class WorkflowKit {
       for (const s of out.steps ?? []) { if (!had.has(s.id)) s.new_in = out.version; else if (s.new_in && s.new_in >= out.version) delete s.new_in; }
     }
     delete out.created_at; delete out.note; delete out.by;
+    // Custom steps carry their paths so the event log can check the edges.
+    for (const st of out.steps ?? []) if (st.type === "custom" && st.step) {
+      const def = await this.ctx.steps?.get(st.step).catch(() => null);
+      if (def) st.outcomes = def.outcomes?.length ? def.outcomes : ["done"];
+    }
     return { spec: out, current };
   }
 
@@ -92,6 +103,15 @@ export class WorkflowKit {
     if (!spec.trigger?.alert && !spec.trigger?.rule) errors.push("trigger needs an alert type: { module, alert, zone? }");
     for (const st of spec.steps ?? []) {
       for (const f of NEEDS[st.type] ?? []) if (st[f] == null || st[f] === "") errors.push(`step "${st.id}" (${st.type}) needs ${f}`);
+      if (st.type === "code" && st.code) {
+        const ce = compileError(st.code);
+        if (ce) errors.push(`step "${st.id}": the code does not compile (${ce})`);
+        const used = [...String(st.code).matchAll(/steps\.([A-Za-z0-9_-]+)|steps\[["']([^"']+)["']\]/g)].map((m) => m[1] ?? m[2]);
+        for (const u of used) if (!(spec.steps ?? []).some((x) => x.id === u)) errors.push(`step "${st.id}": the code uses steps.${u}, but there is no step "${u}"`);
+        if (/steps\.[a-z0-9_]*-/i.test(st.code)) errors.push(`step "${st.id}": use steps["id-with-dash"] for step ids with a dash`);
+      }
+      if (st.type === "custom" && st.step && !(await this.ctx.steps?.get(st.step).catch(() => null))) errors.push(`step "${st.id}": there is no custom step "${st.step}" in the step library (custom_step_list)`);
+      if (st.type === "read" && !st.asset && !st.field && !st.path) errors.push(`step "${st.id}" (read) needs asset+metric, field, or module+path`);
       if (st.module && modules.size && !modules.has(st.module)) warnings.push(`step "${st.id}": module "${st.module}" is not set up on this site (${[...modules].join(", ")})`);
       if (st.type === "act" && st.device && blocked.some((p) => globMatch(p, st.device))) {
         const isStop = STOP.test(String(st.service ?? st.action ?? ""));

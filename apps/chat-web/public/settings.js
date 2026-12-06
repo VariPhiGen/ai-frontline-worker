@@ -6,7 +6,7 @@
   var toast = function (m, b) { return U().toast(m, b); };
   var root = document.getElementById("settings");
   var tab = "model", S = null;
-  var TABS = [["model", "Model"], ["channels", "Channels"], ["safety", "Safety & runner"], ["integrations", "Integrations"], ["knowledge", "Enterprise knowledge"], ["users", "Users"]];
+  var TABS = [["model", "Model"], ["agent", "Agent"], ["skills", "Skills"], ["steps", "Custom steps"], ["channels", "Channels"], ["safety", "Safety & runner"], ["integrations", "Integrations"], ["knowledge", "Enterprise knowledge"], ["users", "Users"]];
 
   function field(label, input, hint) { return h("label", { class: "fld" }, h("span", null, label), input, hint ? h("small", null, hint) : null); }
   function inp(value, ph, type) { return h("input", { type: type || "text", value: value == null ? "" : value, placeholder: ph || "" }); }
@@ -22,7 +22,8 @@
     root.textContent = "";
     root.append(h("div", null, h("h1", null, "Settings"), h("p", { class: "lead" }, "Saved on the server. Keys are stored encrypted and only shown masked.")),
       h("div", { class: "tabs" }, TABS.map(function (t) { return h("button", { class: "tab" + (tab === t[0] ? " on" : ""), onclick: function () { tab = t[0]; render(); } }, t[1]); })),
-      ({ model: model, channels: channels, safety: safety, integrations: integrations, knowledge: knowledge, users: users })[tab]());
+      ({ model: model, channels: channels, safety: safety, integrations: integrations, knowledge: knowledge, users: users,
+        agent: function () { return window.AFWAgentSettings.agent(S, save); }, skills: function () { return window.AFWAgentSettings.skills(); }, steps: function () { return window.AFWAgentSettings.steps(); } })[tab]());
   }
 
   // ── Model ──

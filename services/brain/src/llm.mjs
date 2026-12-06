@@ -49,7 +49,7 @@ function anthropicProvider(cfg) {
   return {
     name: "anthropic",
     ready: !!cfg.apiKey,
-    async create({ system, messages, tools, model, maxTokens, onText, signal }) {
+    async create({ system, messages, tools, model, maxTokens, onText, signal, server, container }) {
       if (!cfg.apiKey) throw new Error("No Claude API key. Add it in Settings → Model.");
       const body = {
         model: model || cfg.model || "claude-sonnet-5-5",
@@ -59,6 +59,10 @@ function anthropicProvider(cfg) {
         stream: true
       };
       if (tools?.length) body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
+      // Claude's own tools that run on Anthropic's side: web search, web fetch, code sandbox, document skills.
+      if (server?.tools?.length) body.tools = [...(body.tools ?? []), ...server.tools];
+      if (server?.skills?.length) body.container = { ...(container ? { id: container } : {}), skills: server.skills };
+      else if (container && server?.tools?.some((t) => String(t.type).startsWith("code_execution"))) body.container = container;
       const res = await fetch(`${base}/v1/messages`, {
         method: "POST",
         headers: { "x-api-key": cfg.apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
@@ -74,8 +78,36 @@ function anthropicProvider(cfg) {
         throw err;
       }
       return readAnthropicStream(res.body, onText);
-    }
+    },
+    /** A file made in the code sandbox: { name, size, type } and its bytes. */
+    async fileInfo(id) { return filesApi(base, cfg.apiKey, `/v1/files/${encodeURIComponent(id)}`, "json"); },
+    async fileContent(id) { return filesApi(base, cfg.apiKey, `/v1/files/${encodeURIComponent(id)}/content`, "raw"); }
   };
+}
+
+async function filesApi(base, key, path, kind) {
+  const go = (beta) => fetch(base + path, { headers: { "x-api-key": key, "anthropic-version": "2023-06-01", ...(beta ? { "anthropic-beta": "files-api-2025-04-14" } : {}) }, signal: AbortSignal.timeout(60000) });
+  let r = await go(false);
+  if (r.status === 400 || r.status === 404) { const r2 = await go(true); if (r2.ok) r = r2; }
+  if (!r.ok) throw Object.assign(new Error(`Files API ${r.status}`), { status: r.status });
+  return kind === "json" ? r.json() : r;
+}
+
+/** Server tool definitions for a worker's capabilities (Claude only). */
+export function serverToolsFor(caps, opts = {}) {
+  const tools = [], skills = [];
+  const domains = (t) => {
+    if (opts.allowed_domains?.length) t.allowed_domains = opts.allowed_domains;
+    else if (opts.blocked_domains?.length) t.blocked_domains = opts.blocked_domains;
+    return t;
+  };
+  if (caps.has("web")) {
+    tools.push(domains({ type: "web_search_20260209", name: "web_search", max_uses: opts.max_searches ?? 5 }));
+    tools.push(domains({ type: "web_fetch_20260209", name: "web_fetch", max_uses: opts.max_fetches ?? 5, max_content_tokens: 40000 }));
+  }
+  if (caps.has("web") || caps.has("sandbox") || caps.has("documents")) tools.push({ type: "code_execution_20260120", name: "code_execution" });
+  if (caps.has("documents")) for (const id of ["xlsx", "docx", "pptx", "pdf"]) skills.push({ type: "anthropic", skill_id: id, version: "latest" });
+  return { tools, skills };
 }
 
 /** Plain-language hint for the usual Claude API errors. */
@@ -93,7 +125,7 @@ export function explain(status, msg = "") {
 /** A content block that can be sent back to the Claude API as it is. */
 export function validBlock(b) {
   if (!b || !b.type) return false;
-  if (b.type === "text") return !!b.text;
+  if (b.type === "text") { if (b.citations) delete b.citations; return !!b.text; }
   if (b.type === "thinking") return !!(b.thinking && b.signature);
   if (b.type === "redacted_thinking") return !!b.data;
   return true;
@@ -102,16 +134,16 @@ export function validBlock(b) {
 export async function readAnthropicStream(stream, onText) {
   const blocks = [];
   const partial = {};
-  let stop_reason = null;
+  let stop_reason = null, container = null;
   let usage = {};
   const decoder = new TextDecoder();
   let buf = "";
   const handle = (ev) => {
     switch (ev.type) {
-      case "message_start": usage = { ...ev.message?.usage }; break;
+      case "message_start": usage = { ...ev.message?.usage }; if (ev.message?.container) container = ev.message.container; break;
       case "content_block_start":
         blocks[ev.index] = { ...ev.content_block };
-        if (ev.content_block.type === "tool_use") { partial[ev.index] = ""; blocks[ev.index].input = {}; }
+        if (ev.content_block.type === "tool_use" || ev.content_block.type === "server_tool_use") { partial[ev.index] = ""; if (!blocks[ev.index].input || !Object.keys(blocks[ev.index].input).length) blocks[ev.index].input = {}; }
         if (ev.content_block.type === "text") blocks[ev.index].text = ev.content_block.text ?? "";
         // Newer models may reason before acting. Keep the reasoning and its signature exactly,
         // because the API needs them back unchanged in the same turn.
@@ -130,6 +162,8 @@ export async function readAnthropicStream(stream, onText) {
         break;
       case "message_delta":
         stop_reason = ev.delta?.stop_reason ?? stop_reason;
+        if (ev.delta?.container) container = ev.delta.container;
+        if (ev.container) container = ev.container;
         usage = { ...usage, ...ev.usage };
         break;
       case "error": throw new Error(`Claude API stream error: ${ev.error?.message ?? "unknown"}`);
@@ -147,7 +181,7 @@ export async function readAnthropicStream(stream, onText) {
   }
   // Keep only blocks the API accepts back: no empty text, no reasoning without its signature.
   const content = blocks.filter(Boolean).filter(validBlock);
-  return { content, stop_reason, usage };
+  return { content, stop_reason, usage, container: container?.id ?? (typeof container === "string" ? container : null) };
 }
 
 // ── OpenAI-compatible (Ollama, vLLM, LM Studio, any gateway) ──

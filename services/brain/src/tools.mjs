@@ -1,5 +1,6 @@
 // Every tool a worker can use: built-ins, enterprise modules (from their OpenAPI files),
 // and outside connectors (any OpenAPI service or MCP server listed in config/connectors.json).
+import { runCode } from "./sandbox.mjs";
 import { allows } from "./people.mjs";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -13,14 +14,20 @@ const MAX_RESULT = 12000;
 
 /** Tool groups each kind of worker gets when its "tools" list is empty. */
 export const KIND_TOOLS = {
-  brain: ["enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors"],
-  manager: ["enterprise", "memory", "team", "workflows", "workers", "routines"],
+  brain: ["web", "sandbox", "documents", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors"],
+  manager: ["web", "sandbox", "documents", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines"],
   follow_up: ["enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
   watch: ["enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups"],
   inspector: ["enterprise", "memory", "team", "vision", "vms", "training"]
 };
 const RENAMED = { ["pl" + "ant"]: "enterprise", ["pl" + "ant_status"]: "enterprise_status" };
-export const ALWAYS = ["enterprise", "memory", "team", "routines", "directory"];
+/** Capabilities that run on Claude's side (not tools in this engine). Picked like tool groups. */
+export const CAPS = {
+  web: "Web search and reading web pages (Claude)",
+  sandbox: "Python and Bash sandbox with files and charts (Claude)",
+  documents: "Make Excel, Word, PowerPoint and PDF files (Claude)"
+};
+export const ALWAYS = ["enterprise", "memory", "team", "routines", "directory", "code", "skills"];
 
 export const GROUPS = {
   enterprise: "Enterprise status, jobs and dashboards",
@@ -34,7 +41,11 @@ export const GROUPS = {
   vision: "Look at camera stills",
   telemetry: "Machine readings",
   connectors: "Outside systems (OpenAPI / MCP)",
-  directory: "People directory"
+  directory: "People directory",
+  code: "Run code (sandboxed calculations and data work)",
+  skills: "Skills (load know-how; propose new skills)",
+  steps: "Custom workflow steps (list; propose new ones)",
+  http: "Call web APIs (allowed hosts only)"
 };
 
 // ── Built-in tools ────────────────────────────────────────
@@ -83,6 +94,62 @@ function builtins(ctx) {
       description: "Latest readings for an asset (e.g. conveyor_2), optionally one metric (motor_temp_c, state, speed).",
       input_schema: S({ asset: str("asset id"), metric: str("metric"), limit: { type: "integer" } }, ["asset"]),
       run: async (i) => el(`/api/telemetry/${encodeURIComponent(i.asset)}?${new URLSearchParams({ ...(i.metric ? { metric: i.metric } : {}), limit: String(i.limit ?? 20) })}`)
+    },
+
+    // Code
+    {
+      name: "run_code", group: "code", title: "Run code", safe_for_outside: true,
+      description: "Runs JavaScript in a sandbox for calculations and data work: sums, averages, unit conversions, thresholds, filtering or reshaping data you got from other tools, comparing readings, date maths. Put the data in `input`; the code sees `input`, and helpers sum(), avg(), round(x, d), console.log(). Return the result (an expression like `sum(input.a, input.b) > 80`, or statements with `return`). No network, files or packages; 1 s and 32 MB limit. Use it instead of doing arithmetic in your head.",
+      input_schema: S({ code: str("JavaScript; an expression or statements with return"), input: { description: "data the code works on (any JSON)" } }, ["code"]),
+      run: async (i) => { const r = await runCode(i.code, { input: i.input ?? null }, { timeoutMs: 1000 }); if (!r.ok) throw new Error(r.error); return { value: r.value, logs: r.logs }; }
+    },
+
+    // Skills
+    {
+      name: "skill_load", group: "skills", title: "Use a skill", short: "Skill", safe_for_outside: true,
+      description: "Loads the full instructions of one of your skills (listed in your instructions under Skills). Load the skill before doing a task it covers, then follow it.",
+      input_schema: S({ name: str("skill name") }, ["name"]),
+      run: async (i, c) => { const s = await ctx.skills.get(i.name, c.worker.id); if (!s) throw new Error(`no skill "${i.name}" for this worker`); return `# Skill: ${s.name}\n\n${s.body}`; }
+    },
+    {
+      name: "skill_save", group: "skills", title: "Save a skill", write: true,
+      description: "Saves a new or improved skill (reusable know-how for a kind of task). A person approves it first. name: lowercase-with-dashes; description: what it does AND when to use it; body: clear step-by-step instructions with examples.",
+      input_schema: S({ name: str("e.g. conveyor-restart-check"), description: str("what it does and when to use it"), body: str("instructions in Markdown"), workers: { type: "array", items: { type: "string" }, description: "worker ids who may use it; empty = all" } }, ["name", "description", "body"]),
+      run: async (i, c) => ctx.skills.save(i, c.worker.name)
+    },
+
+    // Custom workflow steps
+    {
+      name: "custom_step_list", group: "steps", title: "Custom steps", safe_for_outside: true,
+      description: "The custom workflow steps on this site (code or HTTP calls): id, what each does, its inputs and its paths. Use them in workflows as { type: \"custom\", step: \"<id>\", with: { …inputs } }.",
+      input_schema: S(), run: async () => (await ctx.steps.list()).map((s) => ({ id: s.id, name: s.name, description: s.description, kind: s.kind, inputs: s.inputs, outcomes: s.outcomes }))
+    },
+    {
+      name: "custom_step_save", group: "steps", title: "Save a custom step", write: true,
+      description: "Creates or changes a reusable custom workflow step. kind code: JavaScript that sees `input` (its inputs), `steps`, `trigger` and returns a value or one of its outcomes. kind http: calls an API (method, url with {{input}} placeholders, body template, result_path) and optional code to pick the outcome from the reply (`input` = reply). Test code with run_code first. A person approves it.",
+      input_schema: S({ name: str("short name"), description: str("what it does"), kind: { type: "string", enum: ["code", "http"] }, inputs: { type: "array", items: { type: "string" } }, outcomes: { type: "array", items: { type: "string" }, description: "paths, e.g. [\"above\",\"below\"]; empty = done" }, code: str("JavaScript"), http: { type: "object", description: "{ method, url, body, result_path, headers }" } }, ["name", "kind"]),
+      run: async (i, c) => ctx.steps.save(i, c.worker.name)
+    },
+
+    // HTTP
+    {
+      name: "http_request", group: "http", title: "Call a web API", short: "API call",
+      description: "Calls an HTTP API on an allowed host (Settings → Agent → allowed hosts). GET reads freely; POST/PUT/PATCH/DELETE need a person's approval. Returns status and the reply (JSON or text, first 20 kB).",
+      input_schema: S({ method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE"] }, url: str("https://…"), body: { description: "JSON body for POST/PUT/PATCH" }, headers: { type: "object" } }, ["url"]),
+      write: false,
+      run: async (i) => {
+        const g = (await ctx.settings.get()).guardrails ?? {};
+        const u = new URL(i.url);
+        const allowed = g.http_allowed_hosts ?? [];
+        if (!/^https?:$/.test(u.protocol)) throw new Error("only http and https");
+        if (!allowed.length) throw new Error("No hosts are allowed yet. An admin adds them in Settings → Agent → Guardrails → allowed hosts.");
+        if (!allowed.some((a) => u.host === a || u.host.endsWith("." + a))) throw new Error(`${u.host} is not an allowed host`);
+        const method = (i.method ?? "GET").toUpperCase();
+        const res = await fetch(u, { method, headers: { accept: "application/json", ...(i.body ? { "content-type": "application/json" } : {}), ...(i.headers ?? {}) }, body: i.body && method !== "GET" ? (typeof i.body === "string" ? i.body : JSON.stringify(i.body)) : undefined, signal: AbortSignal.timeout(15000) });
+        const text = (await res.text()).slice(0, 20000);
+        let data; try { data = JSON.parse(text); } catch { data = text; }
+        return { status: res.status, ok: res.ok, data };
+      }
     },
 
     // Memory
@@ -461,7 +528,15 @@ export class Tools {
       const x = g.get(t.group);
       x.tools++; if (t.write) x.writes++;
     }
-    return [...g.values()];
+    const kinds = (id) => Object.keys(KIND_TOOLS).filter((k) => KIND_TOOLS[k].includes(id));
+    return [...g.values(), ...Object.entries(CAPS).map(([id, label]) => ({ id, label, tools: 0, writes: 0, cloud: true }))]
+      .map((x) => ({ ...x, always: ALWAYS.includes(x.id), kinds: kinds(x.id) }));
+  }
+
+  /** Claude-side capabilities this worker has (web, sandbox, documents). */
+  capsFor(worker) {
+    const picked = worker.tools?.length ? worker.tools : (KIND_TOOLS[worker.kind] ?? KIND_TOOLS.watch);
+    return new Set(picked.filter((t) => CAPS[t]));
   }
 }
 

@@ -307,3 +307,10 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--act);box
 .card.wfchange .ch span:first-child{color:var(--amber-text)}
 .wfask{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px;border:1px dashed var(--strong);border-radius:var(--r);background:var(--sunken)}.wfask small{flex-basis:100%}
 .mfield{display:flex;flex-direction:column;gap:6px}.mpick{display:flex;gap:6px;align-items:center}.mpick select{flex:1;height:40px;border:1px solid var(--strong);border-radius:var(--r);padding:0 10px;font-size:15px;background:var(--surface)}
+.codebox{font-family:var(--mono);font-size:13px;line-height:1.5;padding:8px 10px;border:1px solid var(--strong);border-radius:var(--r);background:var(--sunken);resize:vertical;width:100%;tab-size:2}
+.fld input.bad{border-color:var(--red)}
+.codetest{display:flex;flex-direction:column;gap:4px}
+.filecard .cb.row{align-items:center;gap:12px}.fileic{width:44px;height:44px;border-radius:8px;background:var(--act-soft);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font:700 11px var(--mono);color:var(--muted);flex:none}.fileprev{display:block;max-width:100%;max-height:360px;border-bottom:1px solid var(--border);background:#fff}
+.skic{width:30px;height:30px;flex:none;border-radius:8px;background:var(--accent-soft);color:var(--accent-text);display:inline-flex;align-items:center;justify-content:center;font:700 12px var(--mono)}
+.rowi.off{opacity:.5}
+.toolgroups{display:flex;flex-direction:column;gap:12px}.toolsect{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r)}.toolsect>b{font-size:14px}

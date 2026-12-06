@@ -98,6 +98,7 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       # Model: easiest is Settings → Model in the app. These are only first-start defaults.
       LLM_PROVIDER: ${LLM_PROVIDER:-}
+      AIRGAP: ${AIRGAP:-}
       LLM_MODEL: ${LLM_MODEL:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
@@ -111,6 +112,7 @@ services:
     volumes:
       - ./config:/config:ro
       - ./tools/openapi:/tools/openapi:ro
+      - ./skills:/skills:ro
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${BRAIN_PORT:-8070}:8070"
     extra_hosts:

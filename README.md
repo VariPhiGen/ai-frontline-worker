@@ -27,10 +27,18 @@ Run it on a laptop with Docker, on your own servers (including fully offline), o
 - Memory per worker plus shared enterprise knowledge; routines on a schedule ("every weekday at 9:00, send me a shift briefing").
 - Workers hand work to each other and keep chasing people until the job is done.
 
+**A real agent, not a chatbot**
+- **Claude capabilities** per worker: web search and reading pages (with sources), a Python and Bash sandbox (pandas, charts, files that persist through the conversation), and finished **Excel, Word, PowerPoint and PDF files** the person downloads from the chat. Switch them off for sites where no data may leave the premises.
+- **Runs its own code**: a sandboxed JavaScript tool for sums, conversions, thresholds and data reshaping, on any model, including on-premise.
+- **Skills** in the Agent Skills format: know-how a worker loads only when a task needs it. Ships with shift handover, incident investigation (5 whys), safety announcements, data reports and SOP writing; add your own, or let workers propose new ones for approval.
+- **Guardrails enforced in code**: outside data can never give instructions (prompt-injection shield), messages per person per hour, blocked words, ID and card numbers hidden, daily model budget per worker, API calls only to allowed hosts, and every change to the outside world waits for a person.
+- **Rules for every worker** (company tone, who decides what) on top of each worker's own instructions.
+
 **Workflows**
 - Alert → AI check → siren / PA → WhatsApp or call → wait for acknowledgement → work order → close with proof, run step by step in code.
 - **Built and changed by chat.** Describe a workflow in your words. The worker drafts it, checks it (every path covered, required details, safety, roles), and posts it in the chat with what is added and changed. A person approves it, and it becomes the next version.
 - Visual workflow panel inside each worker's chat; running jobs keep the version they started with.
+- **Read value, Code and Custom steps**: read sensor values or any API, compute and decide in code (for example *add two temperatures and take the "above 150" path*), and build your own reusable steps (code or an API call) in a step library. Workers can design these steps in chat too.
 
 **Learning with a person in charge**
 - When the model is unsure, a person reviews the alert. Every answer goes back to model training, the threshold moves, and more alerts run automatically over time.
@@ -61,6 +69,8 @@ Run it on a laptop with Docker, on your own servers (including fully offline), o
 | ![Reviews](docs/screenshots/reviews-learning.png) **Reviews**: people's answers train the model and raise automation | ![People](docs/screenshots/people.png) **People**: how to reach everyone, and which workers may |
 | ![Integrations](docs/screenshots/integrations.png) **Integrations**: ERP, CRM, fleet, shipping, MCP, OpenAPI | ![Approvals](docs/screenshots/safety-approvals.png) **Safety**: what runs automatically, what needs a person |
 | ![Team live](docs/screenshots/team-live.png) **Team live**: the activity log, one worker at a time | ![One worker](docs/screenshots/live-one-worker.png) **Live view for one worker** |
+| ![Excel in chat](docs/screenshots/excel-in-chat.png) **Files from the chat**: a worker makes an Excel report and you download it | ![Custom step](docs/screenshots/custom-step.png) **Custom steps**: your own code or API step, tested before saving |
+| ![Agent settings](docs/screenshots/agent-guardrails.png) **Agent**: capabilities, rules for every worker, guardrails, model use | ![Skills](docs/screenshots/skills.png) **Skills**: know-how workers load when a task needs it |
 | ![Dark mode](docs/screenshots/dark-chat.png) **Dark mode** | ![Live view dark](docs/screenshots/live-view-dark.png) **Live view, dark** |
 
 ## Quick start
@@ -144,6 +154,7 @@ Backups: `./scripts/backup.sh` (the AWS setup schedules it nightly).
 | `services/event-log` | Jobs and workflows (insert-only event log), dashboards, telemetry rules, REST + MCP + OpenAPI | 8080 |
 | `services/mock-modules` | Sample enterprise for demos | 8090 |
 | `prompts/` | Each worker type's instructions | |
+| `skills/` | Built-in skills (SKILL.md each); more can be added in Settings → Skills | |
 | `workflows/` | Starting workflows (later versions are made in the app, with approval) | |
 | `tools/openapi/` | One OpenAPI file per enterprise module; each operation becomes a tool | |
 | `config/site.json` | Enterprise name, branding, modules, blocked devices, telemetry rules, starting workers | |

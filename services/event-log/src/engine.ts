@@ -5,7 +5,8 @@
 
 export const STEP_TYPES = [
   "trigger", "ai_check", "decide", "act", "talk", "assign",
-  "record", "wait_human", "learn", "close", "follow_up", "human_review"
+  "record", "wait_human", "learn", "close", "follow_up", "human_review",
+  "read", "code", "custom"
 ] as const;
 export type StepType = (typeof STEP_TYPES)[number];
 
@@ -37,6 +38,9 @@ export function outcomesFor(step: Step): string[] {
     case "wait_human": return ["acknowledged", "timeout"];
     case "human_review": return ["confirmed", "rejected", "timeout"];
     case "decide": return [...(step.options ?? ["yes", "no"]), "failed"];
+    // A code step names its own paths (for example ["above", "below"]); "failed" is always one.
+    case "custom":
+    case "code": return [...new Set([...((step.outcomes as string[] | undefined)?.length ? (step.outcomes as string[]) : ["done"]), "failed"])];
     default: return ["done", "failed"];
   }
 }

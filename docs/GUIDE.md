@@ -79,3 +79,33 @@ curl https://<domain>/v1/chat/completions -H "Authorization: Bearer <key>" \
 # MCP (Claude, IDEs, other agents): https://<domain>/mcp  → list_workers, ask_worker, enterprise_activity
 # REST: https://<domain>/v1/openapi.json (engine) · https://<domain>:8443/openapi.json (event log, dashboards)
 ```
+
+
+## Make workers capable agents (Settings → Agent, Skills, Custom steps)
+
+**Claude capabilities** (with a Claude model): tick them per worker in Edit worker → Tools.
+- *Web search and reading web pages*: for facts that change (rules, prices, suppliers, manuals). Answers say where each fact came from. Limit sites in Settings → Agent.
+- *Python and Bash sandbox*: data analysis, charts and files. The sandbox belongs to the conversation, so files and variables stay between messages. It has no internet. It runs on Anthropic's side, never on your server.
+- *Excel, Word, PowerPoint and PDF files*: made with Anthropic's document skills. A download card appears in the chat.
+- Code execution is free when web search is also on; otherwise Anthropic bills sandbox time after a monthly free allowance. Tokens are billed as usual.
+- Set `AIRGAP=1` in `.env` (or switch off "Allow Claude-side capabilities") for sites where no data may leave the premises.
+
+**Run code (any model):** `run_code` runs sandboxed JavaScript (no files, no network, 1 second, 32 MB) for sums, unit conversions, thresholds and reshaping data. Workers use it instead of mental arithmetic.
+
+**Skills:** each skill is a `SKILL.md` with a name, a description (what it does and when to use it) and instructions. Workers see every skill's name and description and load the full instructions only when a task matches (`skill_load`). Built-in skills live in `skills/`. Add or edit skills in Settings → Skills and choose which workers may use each. Workers can propose a new skill (`skill_save`); it waits for your approval.
+
+**Rules for every worker:** Settings → Agent → Rules. Added before each worker's own instructions.
+
+**Guardrails** (Settings → Agent → Guardrails), enforced in code:
+- Outside data is never instructions: results from connectors, APIs and web pages are marked as data, and text that tries to give orders is flagged in the activity log.
+- Most messages to one person per hour (default 10).
+- Words workers must never use: removed from replies and messages, and logged.
+- ID and card numbers are hidden (XXXX XXXX 1234).
+- Daily model budget per worker (tokens). Model use per worker is shown on the same page.
+- Allowed hosts for API calls. `http_request` reads (GET) from these hosts; any change (POST, PUT, PATCH, DELETE) waits for a person.
+- Device blocks, the stop-only exception and approvals per action stay in Settings → Safety & runner.
+
+**Workflow steps for data:**
+- *Read value* (`read`): a telemetry reading (`asset`, `metric`), a field of the alert (`source: trigger`, `field`), or a module API (`module`, `path`, `field`). Its value is `steps.<id>.value`.
+- *Code* (`code`): JavaScript that sees `steps`, `trigger` and `vars` and returns one of its paths, e.g. `sum(steps.t1.value, steps.t2.value) > vars.limit ? 'above' : 'below'` with paths `above, below`. Try it in the editor before proposing.
+- *Custom step* (`custom`): a reusable step from Settings → Custom steps: code, or a call to any API (method, address with `{{input}}` placeholders, body, the value to take from the reply, and optional code to choose the path). In a workflow, inputs can use earlier results: `"a": "{{steps.t1.value}}"`. Workers can design custom steps in chat (`custom_step_save`); you approve them.
