@@ -3,7 +3,9 @@
   var U = function () { return window.AFWUI; };
   var h = function () { return U().h.apply(null, arguments); };
   var root = document.getElementById("control"), team = document.getElementById("team");
-  var timer = null, teamTimer = null, last = null, lastTeam = null;
+  var timer = null, teamTimer = null, last = null, lastTeam = null, liveWorker = "", teamWorker = "";
+  var workers = function () { return U().cfg().workers || []; };
+  var wname = function (id) { var w = workers().filter(function (x) { return x.id === id; })[0]; return w ? w.name : (id || "System"); };
   var api = function (m, p, b) { return U().api(m, p, b); };
   var toast = function (m, b) { return U().toast(m, b); };
   var isAdmin = function () { return U().cfg().user.role === "admin"; };
@@ -46,9 +48,14 @@
       h("div", { class: "panel showcase" },
         h("div", { class: "row-h" }, h("div", null, h("h2", null, "Live view for clients"), h("div", { class: "sub" }, "A full-screen view of the workers and the systems they work through, moving as things happen. Put it on a TV.")),
           h("div", { class: "btns" },
-            h("a", { class: "btn primary", href: "/live", target: "_blank", rel: "noopener" }, "Open Live view"),
+            (function () {
+              var sel = h("select", { class: "wfpick", "aria-label": "Which worker" }, [h("option", { value: "" }, "All workers")].concat(workers().map(function (w) { return h("option", { value: w.id, selected: w.id === liveWorker ? "selected" : null }, w.name); })));
+              sel.onchange = function () { liveWorker = sel.value; var a = sel.parentNode.querySelector("a.btn"); if (a) a.href = "/live" + (liveWorker ? "?worker=" + encodeURIComponent(liveWorker) : ""); };
+              return sel;
+            })(),
+            h("a", { class: "btn primary", href: "/live" + (liveWorker ? "?worker=" + encodeURIComponent(liveWorker) : ""), target: "_blank", rel: "noopener" }, "Open Live view"),
             admin ? act("Copy TV link", function () {
-              api("POST", "/api/live/link", {}).then(function (r) { copy(location.origin + "/live?kiosk=1&t=" + r.token); toast("TV link copied. It shows the Live view without signing in; make a new one to turn the old one off."); }).catch(function (e) { toast(e.message, true); });
+              api("POST", "/api/live/link", {}).then(function (r) { copy(location.origin + "/live?kiosk=1" + (liveWorker ? "&worker=" + encodeURIComponent(liveWorker) : "") + "&t=" + r.token); toast("TV link copied. It shows the Live view without signing in; make a new one to turn the old one off."); }).catch(function (e) { toast(e.message, true); });
             }) : null))),
       h("div", { class: "grid2" },
         h("div", { class: "panel" },
@@ -128,12 +135,20 @@
   function renderTeam(a) {
     team.textContent = "";
     team.append(
-      h("div", null, h("h1", null, "Team live"), h("p", { class: "lead" }, "Everything the workers are doing, as it happens: messages, actions, hand-offs, refusals and approvals.")),
+      h("div", null, h("h1", null, "Team live"), h("p", { class: "lead" }, "The activity log for operators: what each worker did, as it happens. For clients, use the Live view.")),
+      h("div", { class: "wchips" }, [["", "All workers"]].concat(workers().map(function (w) { return [w.id, w.name]; })).map(function (x) {
+        var n = x[0] ? (a.team || []).filter(function (t) { return t.worker_id === x[0]; }).length : (a.team || []).length;
+        return h("button", { type: "button", class: "wchip" + (teamWorker === x[0] ? " on" : ""), onclick: function () { teamWorker = x[0]; renderTeam(a); } }, x[1], h("small", null, String(n)));
+      })),
       h("div", { class: "grid2" },
-        h("div", { class: "panel" }, h("h2", null, "Workers"),
-          h("div", { class: "feed tall" }, (a.team || []).map(function (x) {
-            return h("div", { class: "fi k-" + x.kind }, h("span", { class: "fic" }, KIND_ICON[x.kind] || "•"), h("span", { class: "ft" }, time(x.at)), h("b", null, (x.worker_id || "system") + " "), x.text);
-          }))),
+        h("div", { class: "panel" }, h("div", { class: "row-h" }, h("h2", null, teamWorker ? wname(teamWorker) : "All workers"),
+            teamWorker ? h("a", { class: "copy", href: "/live?worker=" + encodeURIComponent(teamWorker), target: "_blank", rel: "noopener" }, "Live view") : null),
+          (function () {
+            var rows = (a.team || []).filter(function (x) { return !teamWorker || x.worker_id === teamWorker; });
+            return rows.length ? h("div", { class: "feed tall" }, rows.map(function (x) {
+              return h("div", { class: "fi k-" + x.kind }, h("span", { class: "fic" }, KIND_ICON[x.kind] || "•"), h("span", { class: "ft" }, time(x.at)), teamWorker ? null : h("b", null, wname(x.worker_id) + " "), x.text);
+            })) : h("small", { class: "muted" }, "Nothing from this worker yet.");
+          })()),
         h("div", { class: "panel" }, h("h2", null, "Enterprise systems"), h("div", { class: "sub" }, "What the modules were asked to do."),
           h("div", { class: "feed tall" },
             (a.jobs || []).slice(0, 5).map(function (r) {

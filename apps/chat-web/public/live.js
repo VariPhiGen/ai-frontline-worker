@@ -11,6 +11,8 @@
   if (kiosk) document.body.classList.add("kiosk");
   // A TV link can pin the look: ?theme=light or ?theme=dark.
   var tq = qs.get("theme");
+  // One worker: ?worker=<id> puts it in the centre and shows only its own work.
+  var focus = qs.get("worker") || "";
   if (tq === "light" || tq === "dark") document.documentElement.setAttribute("data-theme", tq);
 
   function svg(tag, attrs, parent) {
@@ -29,8 +31,9 @@
     var g = { rings: $("rings"), links: $("links"), nodes: $("nodes") };
     g.rings.textContent = g.links.textContent = g.nodes.textContent = "";
     pos = {}; names = {};
-    var workers = S.workers.filter(function (w) { return w.id !== "brain"; });
-    var brain = S.workers.filter(function (w) { return w.id === "brain"; })[0] || S.workers[0];
+    var fw = focus ? S.workers.filter(function (w) { return w.id === focus; })[0] : null;
+    var workers = fw ? [] : S.workers.filter(function (w) { return w.id !== "brain"; });
+    var brain = fw || S.workers.filter(function (w) { return w.id === "brain"; })[0] || S.workers[0];
     var systems = S.systems;
     svg("ellipse", { cx: CX, cy: CY, rx: 210, ry: 175, class: "orbit" }, g.rings);
     svg("ellipse", { cx: CX, cy: CY, rx: 500, ry: 312, class: "orbit" }, g.rings);
@@ -61,11 +64,11 @@
     // Worker nodes.
     S.workers.forEach(function (w) {
       var p = pos[w.id]; if (!p) return;
-      var gg = svg("g", { class: "wk " + (w.id === "brain" ? "brain " : "") + (w.paused ? "paused " : "") + (w.status || "idle"), id: "n-" + cssId(w.id), transform: "translate(" + p.x + "," + p.y + ")" }, g.nodes);
+      var gg = svg("g", { class: "wk " + (w.id === "brain" || w.id === focus ? "brain " : "") + (w.paused ? "paused " : "") + (w.status || "idle"), id: "n-" + cssId(w.id), transform: "translate(" + p.x + "," + p.y + ")" }, g.nodes);
       svg("circle", { r: p.r + 26, fill: "url(#" + (w.id === "brain" ? "glowM" : "glowI") + ")", opacity: ".35", class: "halo" }, gg);
       svg("circle", { r: p.r + 8, class: "ring" }, gg);
       svg("circle", { r: p.r, class: "core" }, gg);
-      var t = svg("text", { y: 7, "text-anchor": "middle", style: w.id === "brain" ? "font-size:24px" : "" }, gg); t.textContent = w.initials || w.name[0];
+      var t = svg("text", { y: 7, "text-anchor": "middle", style: p.r > 50 ? "font-size:24px" : "" }, gg); t.textContent = w.initials || w.name[0];
       var n = svg("text", { y: p.r + 24, "text-anchor": "middle", class: "nm" }, gg); n.textContent = w.name;
       var d = svg("text", { y: p.r + 42, "text-anchor": "middle", class: "dg", id: "d-" + cssId(w.id) }, gg); d.textContent = w.doing ? trim(w.doing, 30) : "";
     });
@@ -124,14 +127,14 @@
       '<div class="steps">' + steps.map(function (s) { return '<div class="st ' + s.status + '" data-step="' + esc(s.id) + '"><span class="ic"></span><span>' + esc(s.name) + (s.result ? "<small>" + esc(trim(s.result, 60)) + "</small>" : s.status === "blocked" ? "<small>A person must do this</small>" : "") + "</span></div>"; }).join("") + "</div>";
   }
   function approvals() {
-    var a = S.approvals || [], r = S.reviews || [];
+    var a = (S.approvals || []).filter(function (x) { return !focus || x.worker === focus; }), r = focus && focus !== "brain" ? [] : (S.reviews || []);
     $("appr").hidden = !a.length && !r.length;
     $("appr").innerHTML = "<h3>Needs a person</h3>" + a.map(function (x) { return '<div class="ai"><b>✋</b> ' + esc(names[x.worker] || x.worker) + " asks to " + esc(x.title) + "</div>"; }).join("") +
       r.map(function (x) { return '<div class="ai"><b>👁</b> Review: ' + esc(x.question) + ' <span class="muted">(score ' + esc(x.score) + " / " + esc(x.threshold) + ")</span></div>"; }).join("");
   }
   function learning() {
     var m = (S.models || []).filter(function (x) { return x.alerts; });
-    $("learn").hidden = !m.length;
+    $("learn").hidden = !m.length || (focus && focus !== "brain");
     $("learn").innerHTML = "<h3>Learning from people</h3>" + m.map(function (x) {
       return '<div class="lm"><b>' + esc(x.model) + '</b><div class="bar"><i style="width:' + (x.automation_pct || 0) + '%"></i></div><div class="lmr"><span>' + (x.automation_pct || 0) + "% automatic</span><span>threshold " + esc(x.threshold) + (x.threshold < x.start_threshold ? " ↓ from " + esc(x.start_threshold) : "") + "</span><span>" + (x.precision_pct == null ? "" : x.precision_pct + "% agreed") + "</span></div></div>";
     }).join("");
@@ -160,6 +163,8 @@
   var refreshTimer = null;
   function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(load, 700); }
   function onEvent(e) {
+    // In one-worker view, skip what other workers do (hand-offs to this worker still show).
+    if (focus && e.worker && e.worker !== focus && e.to !== focus) return;
     switch (e.kind) {
       case "worker": setDoing(e.worker, e.status, e.doing); break;
       case "alert":
@@ -238,7 +243,11 @@
       S = st;
       if (first || shapeKey !== load.key) { load.key = shapeKey; layout(); }
       if (st.brand) { $("bname").textContent = st.brand.name || "VariPhi"; $("btag").textContent = st.brand.tagline || "AI Frontline Worker"; }
-      $("site").textContent = (st.site && st.site.name) || "";
+      var fwk = focus && st.workers.filter(function (w) { return w.id === focus; })[0];
+      $("site").textContent = ((st.site && st.site.name) || "") + (fwk ? " · " + fwk.name : "");
+      if ($("wpick") && $("wpick").options.length !== st.workers.length + 1) {
+        $("wpick").innerHTML = '<option value="">All workers</option>' + st.workers.map(function (w) { return '<option value="' + esc(w.id) + '"' + (w.id === focus ? " selected" : "") + ">" + esc(w.name) + "</option>"; }).join("");
+      }
       kpis(); job(); approvals(); learning();
       if (first) (st.recent || []).slice(-12).forEach(function (e) { if (["alert", "job", "handoff"].indexOf(e.kind) >= 0 || e.status === "refused") replayQuiet(e); });
     }).catch(function () {});
@@ -266,6 +275,11 @@
         .catch(function (e) { caption(esc(e.message), "bad"); });
     };
   }
+  if ($("wpick")) $("wpick").onchange = function () {
+    var q = new URLSearchParams(location.search);
+    if (this.value) q.set("worker", this.value); else q.delete("worker");
+    location.search = q.toString();
+  };
   if ($("mode")) $("mode").onclick = function () {
     var dark = document.documentElement.getAttribute("data-theme") === "dark" || (!document.documentElement.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
     window.AFWTheme.set(dark ? "light" : "dark");

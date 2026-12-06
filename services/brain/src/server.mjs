@@ -357,7 +357,7 @@ export async function buildApp(opts = {}) {
     const b = req.body ?? {};
     const s = await ctx.settings.get();
     const stored = (s.model.profiles ?? []).find((p) => p.id === b.id) ?? {};
-    const key = !b.api_key || String(b.api_key).startsWith("••••") ? stored.api_key : b.api_key;
+    const key = !b.api_key || String(b.api_key).startsWith("••••") ? stored.api_key : String(b.api_key).trim();
     const cfg = { provider: b.provider, baseUrl: b.base_url, apiKey: key, model: b.model };
     if (cfg.provider === "offline") return { ok: true, reply: "Offline mode needs no model." };
     const t0 = Date.now();

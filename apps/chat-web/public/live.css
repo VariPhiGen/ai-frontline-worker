@@ -61,6 +61,7 @@
 .toolbar{position:fixed;right:500px;top:100px;display:flex;gap:8px}
 .toolbar button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;height:38px;padding:0 14px;font:inherit;font-size:14px;cursor:pointer}
 .toolbar button:hover{border-color:var(--text)}
+.toolbar select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;height:38px;padding:0 10px;font:inherit;font-size:14px}
 body.kiosk{cursor:none}
 /* SVG */
 .sys rect{fill:var(--sysfill);stroke:var(--sysstroke);stroke-width:1.5}

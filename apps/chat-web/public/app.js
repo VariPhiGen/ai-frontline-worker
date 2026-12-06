@@ -127,6 +127,7 @@
 
   function pick(id) {
     current = cfg.workers.filter(function (w) { return w.id === id; })[0] || cfg.workers[0];
+    if ($("wlive") && current) $("wlive").href = "/live?worker=" + encodeURIComponent(current.id);
     if (!current) return;
     store("afw-worker", current.id);
     show("chat");

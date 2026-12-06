@@ -34,7 +34,7 @@ export async function listModels(cfg) {
   const anthropic = cfg.provider === "anthropic";
   const base = (cfg.baseUrl || (anthropic ? "https://api.anthropic.com" : "")).replace(/\/$/, "");
   const url = anthropic ? `${base}/v1/models?limit=100` : `${base}/models`;
-  const headers = anthropic ? { "x-api-key": cfg.apiKey, "anthropic-version": "2023-06-01" } : (cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {});
+  const headers = anthropic ? { "x-api-key": String(cfg.apiKey ?? "").trim(), "anthropic-version": "2023-06-01" } : (cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {});
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`${res.status}: ${(await res.text()).slice(0, 200)}`);
   const d = await res.json();
@@ -43,6 +43,7 @@ export async function listModels(cfg) {
 
 // ── Claude (Anthropic Messages API) ───────────────────────
 function anthropicProvider(cfg) {
+  cfg = { ...cfg, apiKey: String(cfg.apiKey ?? "").trim() };
   const base = (cfg.baseUrl || "https://api.anthropic.com").replace(/\/$/, "");
   return {
     name: "anthropic",
@@ -67,13 +68,25 @@ function anthropicProvider(cfg) {
         const t = await res.text();
         let msg = t;
         try { msg = JSON.parse(t).error?.message ?? t; } catch { /* text */ }
-        const err = new Error(`Claude API ${res.status}: ${msg}`);
+        const err = new Error(`Claude API ${res.status}: ${msg}${explain(res.status, msg)}`);
         err.status = res.status;
         throw err;
       }
       return readAnthropicStream(res.body, onText);
     }
   };
+}
+
+/** Plain-language hint for the usual Claude API errors. */
+export function explain(status, msg = "") {
+  const m = String(msg).toLowerCase();
+  if (status === 401) return " — the key was not accepted. Copy it again from console.anthropic.com → API keys (whole key, starts with sk-ant-), paste it, Save, then Test.";
+  if (m.includes("credit balance")) return " — the key works, but the Anthropic account has no credit. Add credit in console.anthropic.com → Billing.";
+  if (status === 403) return " — this key's organisation or workspace is not allowed to use this. Check the key's workspace in console.anthropic.com.";
+  if (status === 404 || m.includes("model")) return " — this model name is not available to this key. Try claude-sonnet-5-5, or pick from the list after Test.";
+  if (status === 429) return " — rate limit reached. Wait a minute or raise the limit in console.anthropic.com.";
+  if (status === 529 || status >= 500) return " — Anthropic is busy right now. Try again shortly.";
+  return "";
 }
 
 export async function readAnthropicStream(stream, onText) {

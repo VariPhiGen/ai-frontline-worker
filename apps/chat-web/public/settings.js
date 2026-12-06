@@ -37,7 +37,7 @@
         var presetSel = h("select", null, presets.map(function (x) { return h("option", { value: x.id, selected: x.id === p.preset ? "selected" : null }, x.label); }));
         presetSel.onchange = function () { var x = presets.filter(function (y) { return y.id === presetSel.value; })[0]; p.preset = x.id; p.provider = x.provider; p.base_url = x.base_url; if (x.models.length) p.model = x.models[0]; draw(); };
         var base = inp(p.base_url, "https://…"); base.oninput = function () { p.base_url = base.value; };
-        var key = inp(p.api_key, pre.needs_key ? "Paste the API key" : "Not needed", "password"); key.oninput = function () { p.api_key = key.value; };
+        var key = inp(p.api_key, pre.needs_key ? "Paste the API key" : "Not needed", "password"); key.setAttribute("autocomplete", "new-password"); key.setAttribute("spellcheck", "false"); key.setAttribute("data-1p-ignore", ""); key.oninput = function () { p.api_key = key.value.trim(); };
         var dl = h("datalist", { id: "ml-" + idx }, (pre.models || []).map(function (x) { return h("option", { value: x }); }));
         var mod = inp(p.model, "Model name"); mod.setAttribute("list", "ml-" + idx); mod.oninput = function () { p.model = mod.value; };
         var id = inp(p.id, "short name"); id.oninput = function () { p.id = id.value.replace(/[^a-z0-9_-]/gi, "").toLowerCase(); };

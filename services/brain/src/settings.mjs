@@ -97,7 +97,8 @@ export class Settings {
     if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
-    const stored = walk(next, (k, v) => (SECRET_FIELDS.has(k) && v ? encrypt(v) : v));
+    // Pasted keys often carry a space or line break; those make the provider reject them.
+    const stored = walk(next, (k, v) => (SECRET_FIELDS.has(k) && v ? encrypt(String(v).trim()) : v));
     await this.db.query(
       `INSERT INTO brain_settings (key, value, updated_by) VALUES ($1,$2,$3)
        ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
