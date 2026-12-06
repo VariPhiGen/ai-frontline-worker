@@ -290,13 +290,17 @@
     var copyBtn = h("button", { type: "button", class: "copy", onclick: function () { navigator.clipboard && navigator.clipboard.writeText(I.redirect_url); toast("Copied"); } }, "Copy");
     var oauthBox = h("div", { class: "stack" },
       h("small", { class: "muted" }, tpl.type === "mcp"
-        ? "Press Sign in and log in at the vendor with an account that has the rights the workers need. Most servers register this app on their own; fill in an app ID only if the vendor asks for one."
+        ? "Paste the server's URL, press Save & sign in, and log in on the vendor's own page. Workers get the same rights as the account you sign in with."
         : "Make an app at the vendor (their developer or API console), allow the return address below, and fill in its details."),
-      h("div", { class: "fgrid" },
-        tpl.type === "openapi" ? field("Sign-in page (authorize URL)", oauthIn.authorize_url) : null,
-        tpl.type === "openapi" ? field("Token URL", oauthIn.token_url) : null,
-        field("App client ID", oauthIn.client_id), field("App client secret", oauthIn.client_secret), field("Scopes", oauthIn.scope)),
-      h("div", { class: "rowi" }, h("small", null, "Return address to allow at the vendor: "), h("code", null, I.redirect_url || ""), copyBtn),
+      // REST APIs always need the app's details; for MCP servers they are rarely needed, so they sit under Advanced.
+      tpl.type === "openapi" ? h("div", { class: "stack" },
+        h("div", { class: "fgrid" }, field("Sign-in page (authorize URL)", oauthIn.authorize_url), field("Token URL", oauthIn.token_url),
+          field("App client ID", oauthIn.client_id), field("App client secret", oauthIn.client_secret), field("Scopes", oauthIn.scope)),
+        h("div", { class: "rowi" }, h("small", null, "Return address to allow at the vendor: "), h("code", null, I.redirect_url || ""), copyBtn))
+      : h("details", { open: (c.client_id || /slack|google|teams/.test(tpl.id || "")) ? "open" : null },
+          h("summary", null, "Advanced: app ID from the vendor (only if they ask for one)"),
+          h("div", { class: "fgrid" }, field("App client ID", oauthIn.client_id), field("App client secret", oauthIn.client_secret), field("Scopes", oauthIn.scope)),
+          h("div", { class: "rowi" }, h("small", null, "Return address to allow at the vendor: "), h("code", null, I.redirect_url || ""), copyBtn)),
       cur && cur.signin ? h("small", { class: cur.signin.signed_in ? "okt" : "muted" }, cur.signin.signed_in
         ? "✓ Signed in" + (cur.signin.at ? " on " + new Date(cur.signin.at).toLocaleString() : "") + (cur.signin.can_renew ? " · renews on its own" : "")
         : "Not signed in yet") : null);

@@ -316,3 +316,6 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--act);box
 .toolgroups{display:flex;flex-direction:column;gap:12px}.toolsect{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r)}.toolsect>b{font-size:14px}
 
 .wfn .net{font-size:10px;font-weight:600;fill:var(--amber,#b45309)}
+.wform details{border:1px solid var(--border);border-radius:10px;padding:10px 14px}
+.wform details summary{cursor:pointer;color:var(--muted);font-size:14px}
+.wform details[open] summary{margin-bottom:10px}

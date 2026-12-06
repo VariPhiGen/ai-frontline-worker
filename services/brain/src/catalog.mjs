@@ -65,15 +65,16 @@ export const CATALOG = [
     id: "zoho-crm", logo: "/static/logo-zoho.svg", name: "Zoho CRM", vendor: "Zoho", category: "CRM", status: "official", type: "mcp",
     summary: "Leads, deals, contacts, tasks and notes through Zoho CRM's built-in MCP servers.",
     fields: [url("url", "MCP server URL", "From Zoho CRM: Setup → Developer Hub → MCP for AI agents"), url("token", "Access token", "OAuth access token", { secret: true })],
-    defaults: { auth: "bearer" },
-    notes: "Zoho CRM has pre-built MCP servers (data, insights, customization, automation). Pick the one with only the rights the workers need.",
+    defaults: { auth: "oauth", auth_token: "bearer" },
+    notes: "In Zoho CRM open Setup → Developer Hub → MCP, pick a server (data, insights, customization or automation) and copy its URL here. Then press Save & sign in and log in with your Zoho account: no app ID or secret needed. Workers get the same rights as that Zoho user.",
     docs: "https://www.zoho.com/crm/developer/docs/mcp/overview.html"
   },
   {
     id: "zoho-mcp", logo: "/static/logo-zoho.svg", name: "Zoho apps (Books, Desk, Cliq…)", vendor: "Zoho", category: "CRM", status: "official", type: "mcp",
     summary: "One MCP server across Zoho apps such as Books, Desk, Mail, Projects and Cliq, built in the Zoho MCP console.",
-    fields: [url("url", "MCP server URL", "From the Zoho MCP console"), url("token", "Access token", "OAuth access token", { secret: true })],
-    defaults: { auth: "bearer" }, notes: "Choose the tools the server exposes in the Zoho MCP console; workers only see those.", docs: "https://www.zoho.com/mcp"
+    fields: [url("url", "MCP server URL", "From mcp.zoho.in (India) or mcp.zoho.com: your server → Connect → MCP URL"), url("token", "Access token", "OAuth access token", { secret: true })],
+    defaults: { auth: "oauth", auth_token: "bearer" },
+    notes: "Go to mcp.zoho.in (or mcp.zoho.com for US accounts), sign in, create an MCP server and add the tools you want (Books, Desk, Mail, Cliq…). Copy its MCP URL from Connect, paste it here, press Save & sign in and allow access on the Zoho page: no app ID or secret needed. Keep the URL private.", docs: "https://help.zoho.com/portal/en/kb/mcp/getting-started/articles/zoho-mcp-help-documentation"
   },
   {
     id: "hubspot", logo: "/static/logo-hubspot.svg", name: "HubSpot", vendor: "HubSpot", category: "CRM", status: "official", type: "mcp",

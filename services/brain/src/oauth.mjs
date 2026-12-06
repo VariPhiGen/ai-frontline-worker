@@ -131,6 +131,10 @@ export const restSignIn = {
 export async function startSignIn(ctx, c) {
   if (c.type === "openapi") return { url: await restSignIn.start(ctx, c) };
   if (c.type !== "mcp") throw Object.assign(new Error("Sign-in works for MCP links and REST APIs"), { status: 422 });
+  // Pressing Sign in starts fresh: the vendor may have forgotten an earlier automatic registration,
+  // and old tokens are replaced anyway.
+  if (!c.client_id) await save(ctx, c.id, { client: null, tokens: null, code_verifier: null });
+  else await save(ctx, c.id, { tokens: null, code_verifier: null });
   const p = new McpSignIn(ctx, c);
   const r = await auth(p, { serverUrl: c.url, ...(c.scope ? { scope: c.scope } : {}) });
   return r === "REDIRECT" && p.authUrl ? { url: p.authUrl } : { connected: true };
