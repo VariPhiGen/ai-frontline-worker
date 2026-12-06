@@ -58,19 +58,18 @@ nav{padding:6px 12px 16px;display:flex;flex-direction:column;gap:1px}
 .av{width:28px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;position:relative}
 .item.ctl .av{color:var(--rail-muted);font-size:14px}
 .item.on.ctl .av{color:var(--text)}
-/* Worker mark: the VariPhi rhombus. Its colour tells what the worker is doing right now. */
-.item[data-worker] .av::before{content:"";position:absolute;inset:2px;background:var(--mark);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);z-index:-1;transition:background .3s}
-.item[data-worker] .av{z-index:0}
-.item.on[data-worker] .av::before{background:var(--act)}
-.item.on[data-worker] .av,.item[data-state=thinking] .av{color:var(--on-act)}
-.item[data-state=acting] .av,.item[data-state=finishing] .av{color:#fff}
-.item[data-state=thinking] .av::before{background:var(--act);animation:pulse 1.4s ease-in-out infinite}
-.item[data-state=acting] .av::before{background:var(--accent);animation:pulse .9s ease-in-out infinite}
-.item[data-state=finishing] .av::before{background:var(--accent)}
 .item .doing{display:block;font-size:12px;color:var(--rail-muted);font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}
+/* Worker mark: a solid circle in the worker's own colour. A ring shows what it is doing now. */
+.item[data-worker] .av{border-radius:50%;background:var(--wc,var(--mark));color:#fff;font-size:10.5px;letter-spacing:.02em}
+.item[data-worker] .av::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid transparent;transition:border-color .3s}
+.item.on[data-worker] .av::after{border-color:var(--strong)}
+.item[data-state=thinking] .av::after{border-color:var(--muted);border-top-color:transparent;animation:spin 1.1s linear infinite}
+.item[data-state=acting] .av::after{border-color:var(--accent);border-top-color:transparent;animation:spin .8s linear infinite}
+.item[data-state=finishing] .av::after{border-color:var(--accent)}
+@keyframes spin{to{transform:rotate(360deg)}}
 .item.on .doing{color:var(--muted)}
 @keyframes pulse{50%{transform:scale(.82);opacity:.75}}
-.item.add{color:var(--rail-muted)}.item.add .av::before{background:none;border:0}.av.plus{border:1.5px dashed var(--rail-muted);border-radius:4px;transform:rotate(45deg);width:20px;height:20px;margin:4px}
+.item.add{color:var(--rail-muted)}.av.plus{border:1.5px dashed var(--rail-muted);border-radius:4px;transform:rotate(45deg);width:20px;height:20px;margin:4px}
 .item.paused{opacity:.5}
 .badge{margin-left:auto;min-width:22px;height:20px;border-radius:10px;background:var(--amber-line);color:var(--amber-text);font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 6px}
 .wsearch{margin:0 10px 6px;height:34px;border:1px solid var(--rail-line);border-radius:var(--r);padding:0 10px;font-size:14px;background:var(--surface);color:var(--text)}
@@ -307,3 +306,4 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--act);box
 .dl.add b{color:var(--green)}.dl.del b{color:var(--red)}.dl.del span{text-decoration:line-through;color:var(--muted)}.dl.chg b{color:var(--amber)}.dl.path{color:var(--muted);font-size:13.5px}
 .card.wfchange .ch span:first-child{color:var(--amber-text)}
 .wfask{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px;border:1px dashed var(--strong);border-radius:var(--r);background:var(--sunken)}.wfask small{flex-basis:100%}
+.mfield{display:flex;flex-direction:column;gap:6px}.mpick{display:flex;gap:6px;align-items:center}.mpick select{flex:1;height:40px;border:1px solid var(--strong);border-radius:var(--r);padding:0 10px;font-size:15px;background:var(--surface)}

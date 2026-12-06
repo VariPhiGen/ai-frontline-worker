@@ -362,6 +362,16 @@ export async function buildApp(opts = {}) {
     await activity(db, null, "settings", `${who(req).user} changed ${req.params.section} settings`);
     return out;
   });
+  // Models this key can use, for the Model dropdown (no chat request is made).
+  app.post("/api/settings/model/models", A, async (req) => {
+    const b = req.body ?? {};
+    const s = await ctx.settings.get();
+    const stored = (s.model.profiles ?? []).find((p) => p.id === b.id) ?? {};
+    const key = !b.api_key || String(b.api_key).startsWith("••••") ? stored.api_key : String(b.api_key).trim();
+    if (b.provider === "offline") return { models: [] };
+    try { return { models: (await listModels({ provider: b.provider, baseUrl: b.base_url, apiKey: key })).slice(0, 200) }; }
+    catch (err) { return { models: [], error: err.message }; }
+  });
   app.post("/api/settings/model/test", A, async (req) => {
     const b = req.body ?? {};
     const s = await ctx.settings.get();

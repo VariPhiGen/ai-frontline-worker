@@ -37,7 +37,7 @@
 .caption.hot{border-color:var(--m);box-shadow:0 0 30px var(--flash)}.caption.bad{border-color:var(--red);box-shadow:0 0 30px rgba(210,52,52,.25)}
 .legend{position:absolute;left:24px;bottom:16px;display:flex;gap:18px;font-size:13px;color:var(--muted)}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px}
-.legend .lw{background:var(--i)}.legend .ls{background:var(--sysstroke);border-radius:3px}.legend .lp.m{background:var(--pk-m)}.legend .lp.i{background:var(--pk-i)}.legend .lp.r{background:var(--pk-r)}
+.legend .lw{background:linear-gradient(90deg,#BE0FCD 50%,#E8590C 50%)}.legend .ls{background:var(--sysstroke);border-radius:3px}.legend .lp.m{background:var(--pk-m)}.legend .lp.i{background:var(--pk-i)}.legend .lp.r{background:var(--pk-r)}
 .side{border-left:1px solid var(--line);padding:18px;display:flex;flex-direction:column;gap:14px;min-height:0;background:var(--panel2)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px 18px;box-shadow:var(--card-shadow)}
 .card h3{margin:0 0 10px;font-size:15px;font-weight:600;color:var(--muted)}
@@ -68,10 +68,10 @@ body.kiosk{cursor:none}
 .sys.ok rect{stroke:var(--sysok)}.sys.down rect{stroke:var(--red)}
 .sys text{fill:var(--systext);font:600 17px var(--font)}.sys .role{fill:var(--sysrole);font:500 12.5px var(--font)}
 .sys.hit rect{stroke:var(--m2);stroke-width:2.5}
-.wk circle.core{fill:var(--wkfill);stroke:var(--i);stroke-width:2.5}
-.wk text{fill:var(--wktext);font:700 18px var(--font)}.wk .nm{fill:var(--wkname);font:600 15px var(--font)}.wk .dg{fill:var(--wkdg);font:500 13px var(--font)}
-.wk.brain circle.core{fill:var(--wkbrain);stroke:var(--m);stroke-width:3}
-.wk.acting circle.core{stroke:var(--m2)}.wk.thinking circle.core{stroke:var(--i2)}.wk.bad circle.core{stroke:var(--red)}
+.wk circle.core{fill:var(--wkfill);stroke:var(--bg);stroke-width:3}
+.wk text{fill:#fff;font:700 18px var(--font)}.wk .nm{fill:var(--wkname)!important;font:600 15px var(--font)}.wk .dg{fill:var(--wkdg)!important;font:500 13px var(--font)}
+.wk.brain circle.core{stroke:var(--bg);stroke-width:3}
+.wk.bad circle.core{stroke:var(--red)}
 .wk.paused{opacity:.35}
 .wk .ring{fill:none;stroke:var(--i2);stroke-width:3;stroke-dasharray:40 200;opacity:0;transform-box:fill-box;transform-origin:center}
 .wk.thinking .ring,.wk.acting .ring{opacity:1;animation:spin 1.6s linear infinite}.wk.acting .ring{stroke:var(--m2)}

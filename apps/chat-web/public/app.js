@@ -102,7 +102,7 @@
     cfg.workers.filter(function (w) { return !q || (w.name + " " + (w.about || "") + " " + (w.code || "")).toLowerCase().indexOf(q) >= 0; }).forEach(function (w) {
       var st = presence[w.id] || {};
       $("workers").append(h("button", { class: "item" + (w.status === "paused" ? " paused" : ""), "data-worker": w.id, "data-state": st.status || "idle", title: w.status === "paused" ? "Paused" : w.about || "", onclick: function () { pick(w.id); } },
-        h("span", { class: "av" }, w.initials || w.name[0]),
+        h("span", { class: "av", style: "--wc:" + window.AFWColor(w) }, w.initials || w.name[0]),
         h("span", { class: "grow" }, w.name, h("span", { class: "doing", id: "doing-" + w.id }, st.status && st.status !== "idle" ? (st.doing || "") : ""))));
     });
     if (cfg.user.role === "admin") $("workers").append(h("button", { class: "item add", onclick: function () { window.AFWWorkers.openForm(null); } }, h("span", { class: "av plus" }, "+"), "New worker"));

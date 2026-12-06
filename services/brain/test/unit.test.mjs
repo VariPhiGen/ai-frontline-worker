@@ -175,3 +175,26 @@ test("people: who can reach a person", async () => {
   assert.equal(allows({ workers: ["followup"] }, "brain"), false);
   assert.equal(allows({ workers: ["followup"] }, undefined), true);
 });
+
+test("stream: reasoning blocks keep their text and signature", async () => {
+  const { readAnthropicStream } = await import("../src/llm.mjs");
+  const evs = [
+    { type: "message_start", message: { usage: {} } },
+    { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Check who " } },
+    { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "is on shift." } },
+    { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig123" } },
+    { type: "content_block_stop", index: 0 },
+    { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "t1", name: "people_find", input: {} } },
+    { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "{}" } },
+    { type: "content_block_stop", index: 1 },
+    { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }
+  ];
+  const body = (async function* () { for (const e of evs) yield new TextEncoder().encode(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`); })();
+  const r = await readAnthropicStream(body);
+  assert.deepEqual(r.content[0], { type: "thinking", thinking: "Check who is on shift.", signature: "sig123" });
+  assert.equal(r.content[1].name, "people_find");
+  const { normalise } = await import("../src/agent.mjs");
+  const n = normalise([{ role: "user", content: [{ type: "text", text: "hi" }] }, { role: "assistant", content: [{ type: "thinking", thinking: "", signature: "" }, { type: "text", text: "ok" }] }]);
+  assert.deepEqual(n[1].content, [{ type: "text", text: "ok" }]);
+});

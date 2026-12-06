@@ -16,7 +16,8 @@ export function makeProvider(cfg = {}) {
 }
 
 export const PRESETS = [
-  { id: "claude", label: "Claude (Anthropic)", provider: "anthropic", base_url: "https://api.anthropic.com", models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"], needs_key: true },
+  { id: "claude", label: "Claude (Anthropic)", provider: "anthropic", base_url: "https://api.anthropic.com", models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
+    labels: { "claude-sonnet-5-5": "Claude Sonnet 5.5 · balanced (recommended)", "claude-opus-5-5": "Claude Opus 5.5 · most capable, for the Brain", "claude-haiku-5-5": "Claude Haiku 5.5 · fast and low cost", "claude-fable-5-2": "Claude Fable 5.2 · top tier" }, needs_key: true },
   { id: "openai", label: "OpenAI", provider: "openai", base_url: "https://api.openai.com/v1", models: [], needs_key: true },
   { id: "gemini", label: "Google Gemini", provider: "openai", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", models: [], needs_key: true },
   { id: "groq", label: "Groq", provider: "openai", base_url: "https://api.groq.com/openai/v1", models: [], needs_key: true },
@@ -89,6 +90,15 @@ export function explain(status, msg = "") {
   return "";
 }
 
+/** A content block that can be sent back to the Claude API as it is. */
+export function validBlock(b) {
+  if (!b || !b.type) return false;
+  if (b.type === "text") return !!b.text;
+  if (b.type === "thinking") return !!(b.thinking && b.signature);
+  if (b.type === "redacted_thinking") return !!b.data;
+  return true;
+}
+
 export async function readAnthropicStream(stream, onText) {
   const blocks = [];
   const partial = {};
@@ -103,10 +113,15 @@ export async function readAnthropicStream(stream, onText) {
         blocks[ev.index] = { ...ev.content_block };
         if (ev.content_block.type === "tool_use") { partial[ev.index] = ""; blocks[ev.index].input = {}; }
         if (ev.content_block.type === "text") blocks[ev.index].text = ev.content_block.text ?? "";
+        // Newer models may reason before acting. Keep the reasoning and its signature exactly,
+        // because the API needs them back unchanged in the same turn.
+        if (ev.content_block.type === "thinking") { blocks[ev.index].thinking = ev.content_block.thinking ?? ""; blocks[ev.index].signature = ev.content_block.signature ?? ""; }
         break;
       case "content_block_delta":
         if (ev.delta.type === "text_delta") { blocks[ev.index].text += ev.delta.text; onText?.(ev.delta.text); }
         else if (ev.delta.type === "input_json_delta") partial[ev.index] += ev.delta.partial_json;
+        else if (ev.delta.type === "thinking_delta") blocks[ev.index].thinking += ev.delta.thinking ?? "";
+        else if (ev.delta.type === "signature_delta") blocks[ev.index].signature = (blocks[ev.index].signature ?? "") + (ev.delta.signature ?? "");
         break;
       case "content_block_stop":
         if (partial[ev.index] !== undefined) {
@@ -130,8 +145,8 @@ export async function readAnthropicStream(stream, onText) {
       if (data) handle(JSON.parse(data));
     }
   }
-  // Keep only kinds the API accepts back (drop thinking signatures we did not ask for).
-  const content = blocks.filter(Boolean).filter((b) => b.type !== "text" || b.text);
+  // Keep only blocks the API accepts back: no empty text, no reasoning without its signature.
+  const content = blocks.filter(Boolean).filter(validBlock);
   return { content, stop_reason, usage };
 }
 

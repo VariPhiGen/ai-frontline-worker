@@ -76,7 +76,7 @@ docker compose --profile mocks up -d --build
 
 Open http://localhost:3000 and sign in as `admin` with the password that `setup.sh` printed (`grep ADMIN_PASSWORD .env` shows it again). Then:
 
-1. **Settings → Model**: choose Claude, paste an API key from console.anthropic.com (it starts with `sk-ant-api03-`), press **Test**, then **Save**. OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, Azure or a local model with Ollama work too, and each worker can use its own.
+1. **Settings → Model**: choose Claude, paste an API key from console.anthropic.com (it starts with `sk-ant-api03-`), pick a model from the list (**Load models** shows every model your key can use), press **Test**, then **Save**. Each worker can use a different model (Edit worker → Model). OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, Azure or a local model with Ollama work too, and each worker can use its own.
 2. **Control panel → Simulate an alert → Person in conveyor zone**. The Brain runs the workflow through the sample enterprise; open **Live view** to watch it.
 3. Chat with a worker: "enterprise status", "who is on shift?", "look at camera 14", or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
 

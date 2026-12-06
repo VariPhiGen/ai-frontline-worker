@@ -273,7 +273,7 @@ app.get("/api/proposal-card/:id", async (req, reply) => { try { return await pro
 pass("GET", "/routines"); pass("POST", "/routines"); pass("PATCH", "/routines/:id"); pass("DELETE", "/routines/:id"); pass("POST", "/routines/:id/run");
 pass("GET", "/memories"); pass("POST", "/memories"); pass("DELETE", "/memories/:id");
 pass("GET", "/activity"); pass("GET", "/tools"); pass("GET", "/tool-groups");
-pass("GET", "/settings", { adminOnly: true }); pass("PUT", "/settings/:section", { adminOnly: true }); pass("POST", "/settings/model/test", { adminOnly: true });
+pass("GET", "/settings", { adminOnly: true }); pass("PUT", "/settings/:section", { adminOnly: true }); pass("POST", "/settings/model/test", { adminOnly: true }); pass("POST", "/settings/model/models", { adminOnly: true });
 pass("GET", "/users", { adminOnly: true }); pass("POST", "/users", { adminOnly: true }); pass("PATCH", "/users/:u", { adminOnly: true }); pass("DELETE", "/users/:u", { adminOnly: true });
 pass("GET", "/contacts", { adminOnly: true }); pass("PATCH", "/contacts/:channel/:id", { adminOnly: true }); pass("DELETE", "/contacts/:channel/:id", { adminOnly: true });
 pass("POST", "/channels/telegram/setup", { adminOnly: true });

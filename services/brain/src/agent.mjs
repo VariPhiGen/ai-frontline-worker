@@ -1,5 +1,5 @@
 // The agent loop: a worker reads the conversation, calls tools, and answers.
-import { makeProvider } from "./llm.mjs";
+import { makeProvider, validBlock } from "./llm.mjs";
 import { el } from "./clients.mjs";
 import { checkTool } from "./guard.mjs";
 import { shapeResult, searchMemory } from "./tools.mjs";
@@ -57,6 +57,7 @@ export class Agent {
   async system(worker, call, tools) {
     const site = this.ctx.site;
     const tz = site.site?.timezone ?? "Asia/Kolkata";
+    const stopOk = (await this.ctx.settings.get().catch(() => ({})))?.safety?.allow_stop ?? site.safety?.allow_stop ?? [];
     const now = new Date().toLocaleString("en-IN", { timeZone: tz, dateStyle: "full", timeStyle: "short" });
     const mem = await searchMemory(this.ctx.db, worker.id, call.text ?? "", 8).catch(() => []);
     const team = (await el("/api/workers").catch(() => [])).filter((w) => w.id !== worker.id && w.status !== "paused").map((w) => `- ${w.id}: ${w.name} — ${w.about ?? ""}`).join("\n");
@@ -69,6 +70,7 @@ export class Agent {
       "- You work through the enterprise's existing systems using your tools. Check facts with tools; never invent job ids, names or readings.",
       "- Keep replies short and plain: what happened, what you did, what is next. Use the person's language if they write in Hindi or another language.",
       `- Devices you may switch: ${(worker.may_control ?? []).join(", ") || "none"}. Never: ${(site.safety?.blocked_devices ?? []).join(", ")} — ${site.safety?.blocked_reason ?? "a person must do this"}. If asked, say a person must do it and offer to tell the right person.`,
+      stopOk.length ? `- Exception: you MAY stop (never start) ${stopOk.join(", ")}, for example after a person-in-zone alert. Starting is always a person's job.` : "",
       "- Some actions wait for a person to approve. When a tool says it is waiting for approval, tell the user plainly and stop; do not retry.",
       "- When a dashboard would help, call page_link so the user gets a 'Get details' button.",
       "- Remember durable facts and lessons with memory_save. Hand work to a teammate with handoff when it is their specialty.",
@@ -196,7 +198,9 @@ function liveTitle(tool, input = {}) {
 /** Makes stored messages a valid conversation: starts with a user text turn, roles alternate, tool pairs intact. */
 export function normalise(msgs) {
   const out = [];
-  for (const m of msgs) {
+  for (const m0 of msgs) {
+    // Older saved turns may hold reasoning blocks without a signature; the API refuses those.
+    const m = Array.isArray(m0.content) ? { ...m0, content: m0.content.filter(validBlock) } : m0;
     if (!Array.isArray(m.content) || !m.content.length) continue;
     const last = out[out.length - 1];
     if (last && last.role === m.role) last.content = [...last.content, ...m.content];

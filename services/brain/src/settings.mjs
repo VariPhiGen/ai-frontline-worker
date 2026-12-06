@@ -97,6 +97,7 @@ export class Settings {
     if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
+    if (section === "model") for (const pr of next.profiles ?? []) for (const k of Object.keys(pr)) if (k.startsWith("_")) delete pr[k]; // screen-only fields
     // Pasted keys often carry a space or line break; those make the provider reject them.
     const stored = walk(next, (k, v) => (SECRET_FIELDS.has(k) && v ? encrypt(String(v).trim()) : v));
     await this.db.query(

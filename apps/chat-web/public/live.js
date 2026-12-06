@@ -67,7 +67,7 @@
       var gg = svg("g", { class: "wk " + (w.id === "brain" || w.id === focus ? "brain " : "") + (w.paused ? "paused " : "") + (w.status || "idle"), id: "n-" + cssId(w.id), transform: "translate(" + p.x + "," + p.y + ")" }, g.nodes);
       svg("circle", { r: p.r + 26, fill: "url(#" + (w.id === "brain" ? "glowM" : "glowI") + ")", opacity: ".35", class: "halo" }, gg);
       svg("circle", { r: p.r + 8, class: "ring" }, gg);
-      svg("circle", { r: p.r, class: "core" }, gg);
+      svg("circle", { r: p.r, class: "core", style: "fill:" + (window.AFWColor ? window.AFWColor(w) : "") }, gg);
       var t = svg("text", { y: 7, "text-anchor": "middle", style: p.r > 50 ? "font-size:24px" : "" }, gg); t.textContent = w.initials || w.name[0];
       var n = svg("text", { y: p.r + 24, "text-anchor": "middle", class: "nm" }, gg); n.textContent = w.name;
       var d = svg("text", { y: p.r + 42, "text-anchor": "middle", class: "dg", id: "d-" + cssId(w.id) }, gg); d.textContent = w.doing ? trim(w.doing, 30) : "";

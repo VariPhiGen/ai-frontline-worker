@@ -38,8 +38,22 @@
         presetSel.onchange = function () { var x = presets.filter(function (y) { return y.id === presetSel.value; })[0]; p.preset = x.id; p.provider = x.provider; p.base_url = x.base_url; if (x.models.length) p.model = x.models[0]; draw(); };
         var base = inp(p.base_url, "https://…"); base.oninput = function () { p.base_url = base.value; };
         var key = inp(p.api_key, pre.needs_key ? "Paste the API key" : "Not needed", "password"); key.setAttribute("autocomplete", "new-password"); key.setAttribute("spellcheck", "false"); key.setAttribute("data-1p-ignore", ""); key.oninput = function () { p.api_key = key.value.trim(); };
-        var dl = h("datalist", { id: "ml-" + idx }, (pre.models || []).map(function (x) { return h("option", { value: x }); }));
-        var mod = inp(p.model, "Model name"); mod.setAttribute("list", "ml-" + idx); mod.oninput = function () { p.model = mod.value; };
+        // Model: a dropdown of known models plus what this key can use; "Other…" to type one.
+        var labels = pre.labels || {};
+        var known = (pre.models || []).concat(p._live || []).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+        if (p.model && known.indexOf(p.model) < 0) known.push(p.model);
+        var mod = inp(p.model, "Type the model name"); mod.oninput = function () { p.model = mod.value.trim(); };
+        var msel = h("select", null, known.map(function (x) { return h("option", { value: x, selected: x === p.model ? "selected" : null }, labels[x] || x); }).concat([h("option", { value: "__other" }, "Other… (type a name)")]));
+        mod.hidden = known.length > 0;
+        msel.onchange = function () { if (msel.value === "__other") { mod.hidden = false; mod.value = ""; mod.focus(); } else { mod.hidden = true; p.model = msel.value; } };
+        var loadBtn = h("button", { class: "copy", type: "button", onclick: function () {
+          loadBtn.textContent = "Loading…";
+          api("POST", "/api/settings/model/models", { id: p.id, provider: p.provider, base_url: p.base_url, api_key: p.api_key }).then(function (r) {
+            if (r.error || !r.models.length) { loadBtn.textContent = "Load models"; U().toast(r.error ? "Could not list models: " + r.error : "The provider did not list any models; type the name.", true); return; }
+            p._live = r.models.map(function (x) { return x.id || x; }); draw();
+          });
+        } }, "Load models");
+        var dl = h("span", { class: "mpick" }, msel, loadBtn);
         var id = inp(p.id, "short name"); id.oninput = function () { p.id = id.value.replace(/[^a-z0-9_-]/gi, "").toLowerCase(); };
         var result = h("div", { class: "cs" });
         var def = h("label", { class: "check" }, h("input", { type: "radio", name: "defp", checked: m.default_profile === p.id ? "checked" : null, onchange: function () { m.default_profile = p.id; } }), h("span", null, "Default for all workers"));
@@ -48,7 +62,7 @@
           h("div", { class: "fgrid" },
             field("Name", id, "Workers can pick it as name:model"),
             field("Provider", presetSel),
-            p.provider === "offline" ? null : field("Model", h("span", { class: "inl" }, mod, dl), pre.id === "claude" ? "claude-sonnet-5-5 is a good default; claude-opus-5-5 for the Brain; claude-haiku-5-5 for cheap, fast jobs." : "Type the model name your provider uses."),
+            p.provider === "offline" ? null : field("Model", h("span", { class: "mfield" }, dl, mod), (p._live ? p._live.length + " models available to this key. " : "Load models shows every model this key can use. ") + "Each worker can use a different one (Edit worker → Model)."),
             p.provider === "offline" ? null : field("API key", key, p.api_key ? "Saved. Leave as is to keep it." : null),
             p.provider === "offline" || pre.id === "claude" ? null : field("Server address", base, pre.id === "ollama" ? "Ollama on this server: start it with the llm profile (see README)." : "OpenAI-compatible /v1 address")),
           p.provider === "offline" ? h("div", { class: "notice" }, "Offline: workers answer simple questions and run workflows, but can't reason. Good for testing.") : null,
@@ -56,6 +70,7 @@
             h("button", { class: "btn", type: "button", onclick: function () {
               result.textContent = "Testing…";
               api("POST", "/api/settings/model/test", { id: p.id, provider: p.provider, base_url: p.base_url, api_key: p.api_key, model: p.model }).then(function (r) {
+                if (r.ok && r.models && r.models.length && !p._live) { p._live = r.models.map(function (x) { return x.id || x; }); setTimeout(draw, 1500); }
                 result.textContent = r.ok ? "✓ Works · replied “" + r.reply + "” in " + r.ms + " ms" + (r.models && r.models.length ? " · " + r.models.length + " models available" : "") : "✗ " + r.error;
                 result.className = "cs " + (r.ok ? "okt" : "errt");
               });

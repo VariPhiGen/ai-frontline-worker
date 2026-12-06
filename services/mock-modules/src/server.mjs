@@ -6,6 +6,12 @@
 import Fastify from "fastify";
 import { createHmac, randomUUID } from "node:crypto";
 import { SPECS } from "./specs.mjs";
+import { readFileSync } from "node:fs";
+
+// Sample camera stills (JPEG, so vision models can look at them).
+const STILL = Object.fromEntries(["conveyor-person", "conveyor-clear", "yard-person"].map((n) => [n, readFileSync(new URL(`./assets/${n}.jpg`, import.meta.url))]));
+const stillFor = new Map();
+const pickStill = (camera, zone) => /yard/.test(zone ?? "") || /^(6|7)$/.test(String(camera ?? "")) ? "yard-person" : /^(12)$/.test(String(camera ?? "")) ? "conveyor-clear" : "conveyor-person";
 
 const PORT = Number(process.env.PORT ?? 8090);
 const ALERT_TARGET_URL = process.env.ALERT_TARGET_URL ?? "";
@@ -66,13 +72,14 @@ app.get("/vms/alerts", async (req) => alerts.filter((a) => !req.query.zone || a.
 app.post("/vms/alerts/simulate", async (req) => {
   const kind = ALERT_KINDS[req.body?.kind ?? "conveyor"] ?? ALERT_KINDS.conveyor;
   const a = { id: randomUUID(), module: "vms", ...kind, confidence: req.body?.confidence ?? 0.94, snapshot_id: id("snap"), at: new Date().toISOString(), ...(req.body?.override ?? {}) };
+  stillFor.set(a.snapshot_id, pickStill(a.camera, a.zone));
   alerts.unshift(a);
   const delivered = await post(ALERT_TARGET_URL, { type: "vms_alert", ...a }, ALERT_SECRET);
   note("vms", "alert", `${a.text} → ${delivered.sent ? "sent to brain" : delivered.error ?? delivered.status}`);
   return { alert: a, delivered };
 });
-app.post("/vms/snapshot", async (req) => { const sid = id("snap"); note("vms", "snapshot", `cam ${req.body?.camera}`); return { snapshot_id: sid, camera: req.body?.camera, url: `/vms/snapshots/${sid}.svg`, at: new Date().toISOString() }; });
-app.get("/vms/snapshots/:sid", async (req, reply) => reply.type("image/svg+xml").send(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#2a2d33"/><text x="24" y="40" fill="#fff" font-family="sans-serif" font-size="20">Sample still · ${req.params.sid}</text></svg>`));
+app.post("/vms/snapshot", async (req) => { const sid = id("snap"); stillFor.set(sid, pickStill(req.body?.camera, req.body?.zone)); note("vms", "snapshot", `cam ${req.body?.camera}`); return { snapshot_id: sid, camera: req.body?.camera, url: `/vms/snapshots/${sid}.jpg`, media_type: "image/jpeg", at: new Date().toISOString() }; });
+app.get("/vms/snapshots/:sid", async (req, reply) => reply.type("image/jpeg").send(STILL[stillFor.get(String(req.params.sid).replace(/\.(jpg|svg)$/, "")) ?? "conveyor-person"]));
 app.post("/vms/pa/announce", async (req) => { note("vms", "announce", `${req.body?.device}: "${req.body?.text}" (${req.body?.language ?? "en"})`); return { ok: true, device: req.body?.device, played_at: new Date().toISOString(), duration_s: 6 }; });
 app.post("/vms/siren", async (req) => { note("vms", "siren", `${req.body?.device} ${req.body?.duration_s ?? 60} s`); return { ok: true, device: req.body?.device, state: "on" }; });
 app.post("/vms/gate", async (req) => { note("vms", "gate", `${req.body?.device} ${req.body?.action}`); return { ok: true, device: req.body?.device, state: req.body?.action === "open" ? "open" : "closed" }; });

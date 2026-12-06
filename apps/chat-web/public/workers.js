@@ -21,14 +21,21 @@
         all.filter(function (x) { return !cur || x.id !== cur.id; }).map(function (x) { return h("option", { value: x.id, selected: (cur ? cur.reports_to : "brain") === x.id ? "selected" : null }, x.name + " (" + x.code + ")"); }));
       var status = h("select", { name: "status" }, ["active", "paused"].map(function (s) { return h("option", { value: s, selected: cur && cur.status === s ? "selected" : null }, s === "active" ? "Active" : "Paused"); }));
 
-      // Model choices: the profiles in Settings and their usual models.
-      var models = h("datalist", { id: "model-list" });
+      // Model choices: a dropdown of the profiles in Settings and their models.
+      var curModel = (cur && cur.model) || "", opts = [], seen = {};
+      var defP = settings && (settings.model.profiles || []).filter(function (p) { return p.id === settings.model.default_profile; })[0];
+      opts.push(h("option", { value: "" }, "Default" + (defP && defP.model ? " (" + defP.model + ")" : " (from Settings)")));
       if (settings) (settings.model.profiles || []).forEach(function (p) {
         var preset = (settings.presets || []).filter(function (x) { return x.id === p.preset; })[0] || { models: [] };
-        var list = [p.model].concat(preset.models || []).filter(function (m, i, a) { return m && a.indexOf(m) === i; });
-        list.forEach(function (m) { models.append(h("option", { value: p.id + ":" + m }, p.id + " · " + m)); });
+        var labels = preset.labels || {};
+        [p.model].concat(preset.models || []).filter(function (m, i, a) { return m && a.indexOf(m) === i; }).forEach(function (m) {
+          var v = p.id + ":" + m; seen[v] = true;
+          opts.push(h("option", { value: v, selected: v === curModel ? "selected" : null }, (labels[m] || m) + ((settings.model.profiles || []).length > 1 ? "  ·  " + p.id : "")));
+        });
       });
-      var modelIn = h("input", { type: "text", name: "model", list: "model-list", value: (cur && cur.model) || "", placeholder: "Default model (from Settings)" });
+      if (curModel && !seen[curModel]) opts.push(h("option", { value: curModel, selected: "selected" }, curModel));
+      var modelIn = h("select", { name: "model" }, opts);
+      var models = null;
 
       var picked = (cur && cur.tools) || [];
       var toolBox = h("div", { class: "checks" }, groups.map(function (g) {
@@ -49,7 +56,7 @@
           field("Watches", text("zones", cur && join(cur.zones), "Zones or cameras, comma-separated")),
           field("Speaks", text("languages", cur && join(cur.languages), "e.g. Hindi, Gujarati")),
           field("May switch", text("may_control", cur && join(cur.may_control), "e.g. siren.conveyor_2, pa.zone_2"), "Conveyor, crane and power isolation can never be added."),
-          field("Model", h("span", { class: "inl" }, modelIn, models), "Empty = the default in Settings. Use profile:model, e.g. main:claude-opus-5-5."),
+          field("Model", h("span", { class: "inl" }, modelIn, models), "Default uses the model in Settings. Add more models or providers in Settings → Model."),
           field("Extra instructions", h("textarea", { name: "instructions", rows: "4", placeholder: "How this worker should behave, in plain words. E.g. Always WhatsApp Meena first. Speak Hindi to workers, English to managers." }, (cur && cur.instructions) || ""), null, true),
           field("Tools", toolBox, "None ticked = the usual tools for its type. Enterprise status, memory, team and routines are always on.", true),
           field("Answers on", chanBox, "Set up WhatsApp and Telegram in Settings → Channels.", false),
