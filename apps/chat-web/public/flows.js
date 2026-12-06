@@ -74,7 +74,7 @@
   function graph() {
     var L = layout();
     var svg = document.createElementNS(NS, "svg");
-    svg.setAttribute("viewBox", "0 0 " + L.w + " " + L.h); svg.setAttribute("class", "wfsvg"); svg.style.minWidth = Math.min(L.w * 0.8, 1300) + "px";
+    svg.setAttribute("viewBox", "0 0 " + L.w + " " + L.h); svg.setAttribute("class", "wfsvg"); svg.style.minWidth = Math.min(L.w * (root && root.classList.contains("wfpanel") ? 0.55 : 0.8), 1300) + "px";
     var add = function (tag, a, parent) { var e = document.createElementNS(NS, tag); for (var k in a) e.setAttribute(k, a[k]); (parent || svg).appendChild(e); return e; };
     var defs = add("defs", {}); var mk = add("marker", { id: "ah", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" }, defs); add("path", { d: "M0,0 L10,5 L0,10 z", style: "fill:var(--muted)" }, mk);
     L.lanes.forEach(function (l, i) {
@@ -197,7 +197,12 @@
     var pick = h("select", { class: "wfpick" }, list.map(function (w) { return h("option", { value: w.workflow_id, selected: w.workflow_id === spec.workflow_id ? "selected" : null }, w.name + " · v" + w.version); }));
     pick.onchange = function () { load(pick.value); };
     statusEl = h("span", { class: "wfstatus" }, dirty ? "Changes not proposed yet" : "Live · v" + spec.version);
+    var who = opts.worker ? opts.worker.name : "the worker";
     root.append(head(pick), h("div", { class: "wfbody" },
+      h("div", { class: "wfask" },
+        h("button", { class: "btn primary", type: "button", onclick: function () { U().prefill("Build a new workflow: when "); } }, "Describe a new workflow"),
+        h("button", { class: "btn", type: "button", onclick: function () { U().prefill("Change the " + (spec.name || spec.workflow_id) + " workflow: "); } }, "Ask " + who + " to change this"),
+        h("small", { class: "muted" }, "Say it in your words in the chat. " + who + " drafts it, checks it, and puts it here for approval.")),
       h("p", { class: "cs" }, "What happens, step by step, when an alert comes in. " + (admin ? "Edit here or ask in the chat; every change goes to the chat for approval, then becomes a new version." : "Ask the worker in the chat to change it.")),
       admin ? h("div", { class: "wfbar" },
         h("button", { class: "btn", onclick: function () { sel = null; draw(); } }, "Trigger: " + [spec.trigger.module, spec.trigger.alert, spec.trigger.zone].filter(Boolean).join(" · ")),
@@ -206,7 +211,7 @@
           api("POST", "/api/workflows/validate", spec).then(function (r) { status(r.ok ? "✓ Looks right" : "✗ " + r.errors.join(" · "), r.ok ? "okt" : "errt"); });
         } }, "Check"),
         h("button", { class: "btn", onclick: blank }, "+ New"),
-        h("button", { class: "btn primary", onclick: propose }, "Propose change"),
+        h("button", { class: "btn", onclick: propose }, "Propose my edits"),
         statusEl) : null,
       admin ? h("div", { class: "wfwrap" }, h("div", { class: "wfcanvas" }, graph()), editor()) : h("div", { class: "wfcanvas" }, graph())));
   }

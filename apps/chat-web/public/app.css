@@ -306,3 +306,4 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--act);box
 .dl b{font-family:var(--mono);text-align:center}
 .dl.add b{color:var(--green)}.dl.del b{color:var(--red)}.dl.del span{text-decoration:line-through;color:var(--muted)}.dl.chg b{color:var(--amber)}.dl.path{color:var(--muted);font-size:13.5px}
 .card.wfchange .ch span:first-child{color:var(--amber-text)}
+.wfask{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px;border:1px dashed var(--strong);border-radius:var(--r);background:var(--sunken)}.wfask small{flex-basis:100%}

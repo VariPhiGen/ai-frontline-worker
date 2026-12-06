@@ -153,6 +153,17 @@ function builtins(ctx) {
       run: async (i, c) => ctx.proposals.create({ worker_id: c.worker.id, workflow_id: i.spec?.workflow_id, title: i.title ?? `New version of ${i.spec?.workflow_id ?? "workflow"}`, detail: i.title ?? "", spec: i.spec })
     },
     {
+      name: "workflow_reference", group: "workflows", title: "Workflow guide", safe_for_outside: true,
+      description: "Everything needed to design a workflow on this site: step types with their fields and outcomes, the modules, the People roles, devices workers may not switch, existing workflows and a full example. Read it before drafting a new workflow.",
+      input_schema: S(), run: async () => ctx.kit.reference()
+    },
+    {
+      name: "workflow_check", group: "workflows", title: "Check a workflow", safe_for_outside: true,
+      description: "Checks a draft workflow spec without saving: structure, unreachable steps, wrong outcomes, missing fields, devices only a person may switch, unknown roles. Fix every error, then propose it.",
+      input_schema: S({ spec: { type: "object" } }, ["spec"]),
+      run: async (i) => { const r = await ctx.kit.check(i.spec); return { ok: r.ok, errors: r.errors, warnings: r.warnings, version: r.version, new_workflow: r.new_workflow }; }
+    },
+    {
       name: "proposal_get", group: "workflows", title: "Read a proposed change", safe_for_outside: true,
       description: "A proposed workflow change (PR-…): what it changes, who proposed it, and whether it was approved.",
       input_schema: S({ id: str("PR-0001") }, ["id"]),

@@ -1,5 +1,6 @@
 // Worker engine HTTP API: chat (SSE), settings, approvals, routines, memory, channels, webhooks,
 // an OpenAI-compatible endpoint and an MCP server so outside apps and agents can talk to the workers.
+import { WorkflowKit } from "./workflow-kit.mjs";
 import Fastify from "fastify";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { env, loadSite, loadKeys } from "./config.mjs";
@@ -47,6 +48,7 @@ export async function buildApp(opts = {}) {
   ctx.approvals = new Approvals(ctx);
   ctx.routines = new Routines(ctx);
   ctx.proposals = new Proposals(ctx);
+  ctx.kit = new WorkflowKit(ctx);
   ctx.channels = new Channels(ctx);
   ctx.runner = new Runner(ctx);
   ctx.live = new Live(ctx);

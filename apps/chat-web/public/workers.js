@@ -11,7 +11,7 @@
   function text(name, value, ph) { return h("input", { type: "text", name: name, value: value || "", placeholder: ph || "" }); }
 
   function openForm(w) {
-    Promise.all([api("GET", "/api/workers"), api("GET", "/api/tool-groups").catch(function () { return []; }), api("GET", "/api/settings").catch(function () { return null; })]).then(function (r) {
+    Promise.all([api("GET", "/api/workers"), api("GET", "/api/tool-groups").catch(function () { return []; }), (window.AFWUI.cfg().user.role === "admin" ? api("GET", "/api/settings").catch(function () { return null; }) : Promise.resolve(null))]).then(function (r) {
       var all = r[0], groups = r[1], settings = r[2];
       var cur = w ? all.filter(function (x) { return x.id === w.id; })[0] || w : null;
       var isNew = !cur;

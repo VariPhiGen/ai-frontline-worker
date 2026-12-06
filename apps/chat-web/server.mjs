@@ -191,6 +191,15 @@ function diffSpecs(a, b) {
   for (const e of a?.edges ?? []) if (!eb.has(ek(e))) out.paths.push(`− ${name(A, e.from)} → ${name(A, e.to)} (${e.on})`);
   if (JSON.stringify(a?.trigger ?? null) !== JSON.stringify(b.trigger ?? null) && a) out.changed.push(`Starts on: ${short(a.trigger)} → ${short(b.trigger)}`);
   out.new_workflow = !a;
+  if (!a) {
+    const order = [], seen = new Set(), start = (b.steps ?? []).find((s) => s.type === "trigger") ?? b.steps?.[0], q = start ? [start.id] : [];
+    while (q.length) { const id = q.shift(); if (seen.has(id)) continue; seen.add(id); order.push(label(B.get(id) ?? { id })); for (const e of b.edges ?? []) if (e.from === id && (e.on === "done" || e.on === "pass" || e.on === "acknowledged" || e.on === "confirmed" || e.on === (B.get(id)?.options ?? [])[0])) q.push(e.to); }
+    out.added = [order.join(" → ")];
+    const other = (b.steps ?? []).filter((s) => !seen.has(s.id)).map(label);
+    if (other.length) out.added.push("Otherwise: " + other.join(", "));
+    out.paths = [`${(b.edges ?? []).length} paths, including what happens on failure and timeout`];
+    out.trigger = `Starts when ${b.trigger?.module ?? "?"} reports ${b.trigger?.alert ?? b.trigger?.rule ?? "?"}${b.trigger?.zone ? " in " + b.trigger.zone : ""}`;
+  }
   return out;
 }
 const short = (v) => { const t = typeof v === "string" ? v : JSON.stringify(v); return t && t.length > 40 ? t.slice(0, 39) + "…" : t; };

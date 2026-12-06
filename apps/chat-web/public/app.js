@@ -72,6 +72,8 @@
     $("company").textContent = c.company || "";
     $("site").textContent = (c.site && c.site.name) || "";
     $("company").hidden = true; document.querySelector(".top .sl").hidden = true;
+    document.body.classList.toggle("is-admin", c.user.role === "admin");
+    if (c.user.role !== "admin") Array.prototype.forEach.call(document.querySelectorAll(".admin-only"), function (e) { e.hidden = true; });
     $("me-name").textContent = c.user.name || c.user.username; $("me-role").textContent = c.user.role === "admin" ? "Admin" : "Operator";
     $("me-av").textContent = (c.user.name || c.user.username || "?")[0].toUpperCase();
     $("logout").hidden = !c.login;
@@ -178,7 +180,7 @@
     shownProposals[c.id] = true;
     var d = c.diff || {}, foot = h("div", { class: "cf" });
     var list = function (cls, sign, items) { return items && items.length ? items.map(function (t) { return h("div", { class: "dl " + cls }, h("b", null, sign), h("span", null, t)); }) : []; };
-    var lines = [].concat(list("add", "+", d.added), list("del", "−", d.removed), list("chg", "~", d.changed), list("path", "→", d.paths));
+    var lines = [].concat(d.trigger ? [h("div", { class: "dl" }, h("b", null, "⚡"), h("span", null, d.trigger))] : [], list("add", "+", d.added), list("del", "−", d.removed), list("chg", "~", d.changed), list("path", "→", d.paths));
     function done(r) {
       foot.textContent = "";
       var ok = r.status === "applied" || r.status === "accepted";
@@ -355,7 +357,7 @@
   }
   setTimeout(watchPresence, 500);
 
-  window.AFWUI = { addProposal: addProposal, h: h, md: md, api: api, toast: toast, details: details, send: send, cfg: function () { return cfg; }, reloadWorkers: reloadWorkers, show: show, pick: pick, approvalCard: approvalCard, engineRefresh: engineRefresh };
+  window.AFWUI = { prefill: function (t) { var i = $("input"); i.value = t; grow(); i.focus(); i.setSelectionRange(t.length, t.length); }, addProposal: addProposal, h: h, md: md, api: api, toast: toast, details: details, send: send, cfg: function () { return cfg; }, reloadWorkers: reloadWorkers, show: show, pick: pick, approvalCard: approvalCard, engineRefresh: engineRefresh };
   $("wedit").onclick = function () { if (current) window.AFWWorkers.openForm(current); };
   $("wnew").onclick = function () { if (!current) return; store("afw-thread-" + current.id, null); pick(current.id); };
   $("nav-control").onclick = function () { show("control"); };

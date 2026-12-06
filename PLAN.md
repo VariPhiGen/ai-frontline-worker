@@ -34,6 +34,7 @@ The idea is AI teammates for enterprises, built like Grok Bot. Each worker is a 
 | 22 | **Conveyor stop by AI** (stop only, never start), on for conveyor.* | Built and tested |
 | 23 | **Human feedback loop**: model check → person review → feedback to training → threshold adapts → more automatic | Built and tested (30 simulated alerts) |
 | 24 | **People directory**: numbers, WhatsApp, Telegram, email, preferred channels, and which workers may reach each person | Built and tested |
+| 26 | **Workflows by chat**: describe a workflow, the worker drafts, checks (safety, roles, paths) and proposes it; approve in the chat | Built and tested |
 | 25 | **Sumi agents**: what each Sumi agent knows and answers, set per Sumi worker | Waiting for Sumi details |
 | 25 | **Visual workflow builder** | Built |
 | 26 | **Unlimited workers, each with custom settings and its own approval rules** | Built |
