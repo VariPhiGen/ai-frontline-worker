@@ -17,7 +17,7 @@ export class Channels {
     return {
       telegram: { configured: !!c.telegram.token, default_worker: c.telegram.default_worker },
       whatsapp: { configured: !!(c.whatsapp.token && c.whatsapp.phone_id), default_worker: c.whatsapp.default_worker },
-      sumi: { configured: !!process.env.SUMI_URL },
+      sumi: { configured: !!process.env.SUMI_URL || (await this.ctx.sumi?.ready()) },
       open: !!c.open
     };
   }
@@ -49,6 +49,13 @@ export class Channels {
       language ??= person.language ?? undefined;
       if (channel === "telegram" && person.telegram) to = person.telegram;
       else if (channel === "whatsapp" && c.whatsapp.token && c.whatsapp.phone_id && (person.whatsapp || person.phone)) to = person.whatsapp || person.phone;
+      else if (["whatsapp", "call", "email"].includes(channel) && (await this.ctx.sumi?.ready())) {
+        // SUMI built in: a call by the SUMI agent, or WhatsApp / email through its omni agent.
+        const x = { name: person.name, phone: channel === "whatsapp" ? (person.whatsapp || person.phone) : (person.phone || person.whatsapp), email: person.email,
+          message: text, language: language ?? "hi", event_id, followup_id, worker, from: from?.name };
+        const r = channel === "call" ? await this.ctx.sumi.call(x) : await this.ctx.sumi.message({ ...x, channel });
+        return { sent: true, via: `sumi:${channel}`, to: person.name, conversation_id: r.id };
+      }
       else if (["whatsapp", "call", "email"].includes(channel)) {
         const path = channel === "email" ? "/email" : `/${channel}`;
         if (channel === "email" && !person.email) throw new Error(`${person.name} has no email in People`);
@@ -59,7 +66,7 @@ export class Channels {
       }
     }
     if (channel === "telegram") {
-      if (!c.telegram.token) throw new Error("Telegram is not set up (Settings → Channels)");
+      if (!c.telegram.token) throw new Error("Telegram is not set up (Settings → Integrations)");
       const chatId = await this.resolve("telegram", to);
       for (const part of chunks(text, 3900)) await this.telegram("sendMessage", { chat_id: chatId, text: part });
       return { sent: true, via: "telegram", to: chatId };
@@ -71,6 +78,14 @@ export class Channels {
         for (const part of chunks(text, 4000)) ids.push(await this.whatsapp(number.replace(/[^\d]/g, ""), part));
         return { sent: true, via: "whatsapp", to: number, message_ids: ids };
       }
+    }
+    if (["whatsapp", "call", "email"].includes(channel) && (await this.ctx.sumi?.ready())) {
+      const email = channel === "email" ? String(to) : undefined;
+      const x = { name: /^[-+\d\s]+$/.test(String(to)) ? undefined : String(to), phone: /^[-+\d\s]+$/.test(String(to)) ? String(to) : undefined, email,
+        message: text, language: language ?? "hi", event_id, followup_id, worker, from: from?.name };
+      if (!x.phone && !x.email) throw Object.assign(new Error(`${to} is not in People and is not a phone number. Add them in People, or give a number (+91…).`), { status: 422 });
+      const r = channel === "call" ? await this.ctx.sumi.call(x) : await this.ctx.sumi.message({ ...x, channel });
+      return { sent: true, via: `sumi:${channel}`, to, conversation_id: r.id };
     }
     if (["whatsapp", "call", "email"].includes(channel)) {
       const path = channel === "email" ? "/email" : `/${channel}`;
@@ -136,7 +151,7 @@ export class Channels {
     const def = channel === "telegram" ? c.telegram.default_worker : c.whatsapp.default_worker;
     const who = await this.contact(channel, externalId, name, def || "brain");
     if (!who.allowed && !c.open) {
-      await activity(this.ctx.db, null, "contact", `${name ?? externalId} on ${channel} wants to talk to a worker. Allow them in Settings → Channels.`, { channel, external_id: String(externalId) });
+      await activity(this.ctx.db, null, "contact", `${name ?? externalId} on ${channel} wants to talk to a worker. Allow them in Settings → Integrations.`, { channel, external_id: String(externalId) });
       await reply(`Hello ${name ?? ""}. Your ${channel} ID ${externalId} is not on the allowed list yet. Ask your admin to allow it.`);
       return null;
     }

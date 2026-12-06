@@ -3,6 +3,7 @@
 import { Skills, CustomSteps, Usage } from "./extras.mjs";
 import { runCode, fileResponse, health as sandboxHealth, sessionOf } from "./sandbox.mjs";
 import { isLocalUrl } from "./settings.mjs";
+import { Sumi } from "./sumi.mjs";
 import { isDmr, download as dmrDownload, status as dmrStatus } from "./dmr.mjs";
 import { startSignIn, finishSignIn, takeState, signOut, status as signInStatus, redirectUrl as oauthRedirect, clientMetadataUrl } from "./oauth.mjs";
 import { WorkflowKit } from "./workflow-kit.mjs";
@@ -58,6 +59,7 @@ export async function buildApp(opts = {}) {
   ctx.steps = new CustomSteps(ctx);
   ctx.usage = new Usage(ctx);
   ctx.channels = new Channels(ctx);
+  ctx.sumi = new Sumi(ctx);
   ctx.runner = new Runner(ctx);
   ctx.live = new Live(ctx);
   ctx.models = new Models(ctx);
@@ -491,7 +493,7 @@ export async function buildApp(opts = {}) {
   // Download a local model into Docker Model Runner (Docker Desktop), with progress.
   app.post("/api/settings/model/download", A, async (req) => {
     const b = req.body ?? {};
-    if (!isDmr(b.base_url ?? "")) throw Object.assign(new Error("Download works for Local model (Docker)"), { status: 422 });
+    if (!isDmr(b.base_url ?? "")) throw Object.assign(new Error("Download works for Local model on Docker Desktop"), { status: 422 });
     if (!/^[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?$/.test(b.model ?? "")) throw Object.assign(new Error("model name?"), { status: 422 });
     return dmrDownload(b.base_url, b.model);
   });
@@ -541,6 +543,31 @@ export async function buildApp(opts = {}) {
   });
   app.delete("/api/contacts/:channel/:id", A, async (req) => { await db.query(`DELETE FROM brain_contacts WHERE channel=$1 AND external_id=$2`, [req.params.channel, req.params.id]); return { deleted: true }; });
   app.post("/api/channels/telegram/setup", A, async (req) => ctx.channels.setupTelegram(req.body?.public_url || env.publicUrl));
+  // SUMI setup (Settings → Integrations → SUMI).
+  const sumiBody = async (b) => {
+    const cur = (await ctx.settings.get()).sumi ?? {};
+    const key = !b.api_key || String(b.api_key).startsWith("••••") ? cur.api_key : String(b.api_key).trim();
+    return { ...cur, ...b, api_key: key };
+  };
+  app.get("/api/integrations/sumi", A, async () => ctx.sumi.status());
+  app.post("/api/integrations/sumi/test", A, async (req) => {
+    try { return await ctx.sumi.test(await sumiBody(req.body ?? {})); } catch (err) { return { ok: false, error: err.message }; }
+  });
+  app.put("/api/integrations/sumi", A, async (req) => {
+    const b = req.body ?? {};
+    const keep = ["enabled", "base_url", "api_key", "workspace_id", "agent_id", "agent_name", "omni_agent_id", "country_code"];
+    const next = await sumiBody(Object.fromEntries(Object.entries(b).filter(([k]) => keep.includes(k))));
+    if (next.base_url && !/^https:\/\//.test(next.base_url) && !/^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(next.base_url)) throw Object.assign(new Error("API address must start with https://"), { status: 422 });
+    await ctx.settings.save("sumi", next, who(req).user);
+    await ctx.tools.load();
+    await activity(db, null, "settings", `${who(req).user} saved SUMI`);
+    return ctx.sumi.status();
+  });
+  app.post("/api/integrations/sumi/webhook", A, async (req) => ctx.sumi.registerWebhook(req.body?.public_url || env.publicUrl));
+  app.post("/api/integrations/sumi/call", A, async (req) => {
+    const b = req.body ?? {};
+    return ctx.channels.send({ channel: "call", to: b.to, text: b.text || "This is a test call from VariPhi AI Frontline Worker. No action is needed.", language: b.language, as: "brain", from: { name: req.headers["x-afw-name"] ? decodeURIComponent(req.headers["x-afw-name"]) : "Admin" } });
+  });
   app.post("/api/channels/send", W, async (req) => ctx.channels.send(req.body ?? {}));
 
   // ── Jobs: start, acknowledge ───────────────────────────
@@ -569,6 +596,15 @@ export async function buildApp(opts = {}) {
   app.post("/hooks/alert", { preHandler: signed(opts.webhookSecret ?? env.webhookSecret) }, async (req) => ctx.runner.handleAlert(req.body ?? {}));
   app.post("/hooks/followup", { preHandler: signed(env.followupSecret) }, async (req) => {
     ctx.runner.followupResult(req.body ?? {}).catch((e) => app.log.warn(e.message));
+    return { ok: true };
+  });
+
+  // SUMI results (signed: HMAC over timestamp and body, at most 5 minutes old).
+  app.post("/channels/sumi", async (req, reply) => {
+    if (!(await ctx.sumi.verify(req.rawBody, req.headers))) return reply.code(401).send({ error: "bad signature" });
+    const e = req.body ?? {};
+    if (e.type === "webhook.test") return { ok: true };
+    ctx.sumi.onEvent(e).catch((err) => app.log.warn(`sumi: ${err.message}`));
     return { ok: true };
   });
 
@@ -663,7 +699,8 @@ export async function buildApp(opts = {}) {
   if (!opts.noLoops) {
     const t1 = setInterval(() => ctx.runner.followupTick().catch((e) => app.log.warn(`follow-ups: ${e.message}`)), env.followupEveryS * 1000);
     const t2 = setInterval(() => ctx.routines.tick().catch((e) => app.log.warn(`routines: ${e.message}`)), env.schedulerEveryS * 1000);
-    app.addHook("onClose", async () => { clearInterval(t1); clearInterval(t2); });
+    const t3 = setInterval(() => ctx.sumi.tick().catch((e) => app.log.warn(`sumi: ${e.message}`)), 20000);
+    app.addHook("onClose", async () => { clearInterval(t1); clearInterval(t2); clearInterval(t3); });
   }
   app.addHook("onClose", async () => { if (!opts.db) await db.end(); });
   return app;

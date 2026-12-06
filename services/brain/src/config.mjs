@@ -20,6 +20,7 @@ export const env = {
   eventLogUrl: (e.EVENT_LOG_URL ?? "http://localhost:8080").replace(/\/$/, ""),
   eventLogToken: e.EVENT_LOG_TOKEN ?? "",
   publicUrl: (e.BRAIN_PUBLIC_URL ?? "").replace(/\/$/, ""),
+  sumiApiKey: e.SUMI_API_KEY ?? "",
   chatPublicUrl: (e.CHAT_PUBLIC_URL ?? "").replace(/\/$/, ""),
   siteConfig: e.SITE_CONFIG ?? "/config/site.json",
   skillsDir: e.SKILLS_DIR ?? (existsSync("/skills") ? "/skills" : new URL("../../../skills", import.meta.url).pathname),

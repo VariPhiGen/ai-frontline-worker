@@ -6,7 +6,7 @@
   var toast = function (m, b) { return U().toast(m, b); };
   var root = document.getElementById("settings");
   var tab = "model", S = null;
-  var TABS = [["model", "Model"], ["agent", "Agent"], ["skills", "Skills"], ["steps", "Custom steps"], ["channels", "Channels"], ["safety", "Safety & runner"], ["integrations", "Integrations"], ["knowledge", "Enterprise knowledge"], ["users", "Users"]];
+  var TABS = [["model", "Model"], ["agent", "Agent"], ["skills", "Skills"], ["steps", "Custom steps"], ["safety", "Safety & runner"], ["integrations", "Integrations"], ["knowledge", "Enterprise knowledge"], ["users", "Users"]];
 
   function field(label, input, hint) { return h("label", { class: "fld" }, h("span", null, label), input, hint ? h("small", null, hint) : null); }
   function inp(value, ph, type) { return h("input", { type: type || "text", value: value == null ? "" : value, placeholder: ph || "" }); }
@@ -34,14 +34,21 @@
     function draw() {
       wrap.textContent = "";
       m.profiles.forEach(function (p, idx) {
+        // Older saves named each local server as its own provider; they are all "Local model" now.
+        var local = presets.filter(function (x) { return x.servers; })[0];
+        if (local && local.servers.some(function (v) { return v.id === p.preset; })) { p.server = p.preset; p.preset = local.id; }
         var pre = presets.filter(function (x) { return x.id === p.preset; })[0] || presets[presets.length - 2];
+        var srv = pre.servers ? (pre.servers.filter(function (v) { return v.id === p.server; })[0] || pre.servers.filter(function (v) { return v.base_url === p.base_url; })[0] || pre.servers[0]) : null;
+        if (srv) p.server = srv.id;
         var presetSel = h("select", null, presets.map(function (x) { return h("option", { value: x.id, selected: x.id === p.preset ? "selected" : null }, x.label); }));
-        presetSel.onchange = function () { var x = presets.filter(function (y) { return y.id === presetSel.value; })[0]; p.preset = x.id; p.provider = x.provider; p.base_url = x.base_url; if (x.models.length) p.model = x.models[0]; draw(); };
+        presetSel.onchange = function () { var x = presets.filter(function (y) { return y.id === presetSel.value; })[0]; p.preset = x.id; p.provider = x.provider; p.base_url = x.base_url; p.server = x.servers ? x.servers[0].id : undefined; if (x.models.length) p.model = x.models[0]; draw(); };
+        var srvSel = srv ? h("select", null, pre.servers.map(function (v) { return h("option", { value: v.id, selected: v.id === srv.id ? "selected" : null }, v.label); })) : null;
+        if (srvSel) srvSel.onchange = function () { var v = pre.servers.filter(function (y) { return y.id === srvSel.value; })[0]; p.server = v.id; p.base_url = v.base_url; p.model = v.models[0] || ""; p._live = null; draw(); };
         var base = inp(p.base_url, "https://…"); base.oninput = function () { p.base_url = base.value; };
         var key = inp(p.api_key, pre.needs_key ? "Paste the API key" : "Not needed", "password"); key.setAttribute("autocomplete", "new-password"); key.setAttribute("spellcheck", "false"); key.setAttribute("data-1p-ignore", ""); key.oninput = function () { p.api_key = key.value.trim(); };
         // Model: a dropdown of known models plus what this key can use; "Other…" to type one.
         var labels = pre.labels || {};
-        var known = (pre.models || []).concat(p._live || []).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+        var known = ((srv || pre).models || []).concat(p._live || []).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
         if (p.model && known.indexOf(p.model) < 0) known.push(p.model);
         var mod = inp(p.model, "Type the model name"); mod.oninput = function () { p.model = mod.value.trim(); };
         var msel = h("select", null, known.map(function (x) { return h("option", { value: x, selected: x === p.model ? "selected" : null }, labels[x] || x); }).concat([h("option", { value: "__other" }, "Other… (type a name)")]));
@@ -65,9 +72,10 @@
           h("div", { class: "fgrid" },
             field("Name", id, "Workers can pick it as name:model"),
             field("Provider", presetSel),
+            srvSel ? field("Runs on", srvSel) : null,
             p.provider === "offline" ? null : field("Model", h("span", { class: "mfield" }, dl, mod), (p._live ? p._live.length + " models available to this key. " : "Load models shows every model this key can use. ") + "Each worker can use a different one (Edit worker → Model)."),
             p.provider === "offline" ? null : field("API key", key, p.api_key ? "Saved. Leave as is to keep it." : null),
-            p.provider === "offline" || pre.id === "claude" ? null : field("Server address", base, pre.id === "ollama" ? "Ollama on this server: start it with the llm profile (see README)." : pre.id === "docker" ? "Docker Desktop's model runner (Settings → AI → Enable Docker Model Runner). Press Download model once." : "OpenAI-compatible /v1 address")),
+            p.provider === "offline" || pre.id === "claude" ? null : field("Server address", base, srv ? srv.hint : "OpenAI-compatible /v1 address")),
           p.provider === "offline" ? h("div", { class: "notice" }, "Offline: workers answer simple questions and run workflows, but can't reason. Good for testing.") : null,
           h("div", { class: "btns" },
             h("button", { class: "btn", type: "button", onclick: function () {
@@ -78,7 +86,7 @@
                 result.className = "cs " + (r.ok ? "okt" : "errt");
               });
             } }, "Test"),
-            pre.download ? (function () {
+            srv && srv.download ? (function () {
               // Local model (Docker): download it into Docker Desktop's model runner, with progress.
               var b = h("button", { class: "btn", type: "button" }, "Download model");
               function poll() {
@@ -201,12 +209,100 @@
     if (!c.logo) return h("span", { class: "clogo blank" }, (c.vendor || c.name || "?").slice(0, 1));
     return h("span", { class: "clogo" }, h("img", { src: c.logo, alt: "", loading: "lazy" }));
   }
+  var SU = null; // SUMI status for the Integrations screen
+  var VARIPHI = [
+    { id: "sumi", name: "SUMI", logo: "/static/logo-sumi.png", summary: "Talks to people for your workers: phone calls in Hindi, Gujarati, Tamil, English and more, WhatsApp and email. Reports back what they said." },
+    { id: "vms", name: "VariPhi Vision VMS", logo: "/brand/logo.svg", summary: "Camera AI alerts, clips and stills from VariPhi's video management system." },
+    { id: "traffic", name: "VariPhi Traffic Monitoring", logo: "/brand/logo.svg", summary: "Number plates, speed and traffic violations from VariPhi's traffic system." },
+    { id: "plantops", name: "SUMI PlantOps", logo: "/brand/logo.svg", summary: "Shift handovers, checklists and plant floor updates by voice." },
+    { id: "supplier", name: "SUMI Supplier", logo: "/brand/logo.svg", summary: "Calls suppliers for delivery dates, confirmations and follow-ups." },
+    { id: "customer", name: "SUMI Customer Service", logo: "/brand/logo.svg", summary: "Answers and calls customers about orders, complaints and service." }
+  ];
+
+  // SUMI setup: API key → pick the call agent (and the omni agent for WhatsApp/email) → Save → try a call.
+  function sumiForm(onDone) {
+    api("GET", "/api/settings").then(function (all) {
+      var c = Object.assign({}, all.sumi || {});
+      var key = inp(c.api_key, "vp_live_… from platform.convophi.com", "password"); key.setAttribute("autocomplete", "new-password");
+      var ws = inp(c.workspace_id, "Optional: workspace ID (default workspace if empty)");
+      var base = inp(c.base_url, "https://api.platform.convophi.com/api/external/v1");
+      var cc = inp(c.country_code || "91", "91");
+      var agentSel = h("select", null, c.agent_id ? h("option", { value: c.agent_id }, c.agent_name || c.agent_id) : h("option", { value: "" }, "Check the key to list agents"));
+      var omniSel = h("select", null, h("option", { value: "" }, "None (calls only)"), c.omni_agent_id ? h("option", { value: c.omni_agent_id, selected: "selected" }, c.omni_agent_id) : null);
+      var res = h("div", { class: "cs" }), callRes = h("div", { class: "cs" });
+      function body() { return { api_key: key.value.trim(), workspace_id: ws.value.trim(), base_url: base.value.trim() || undefined, country_code: cc.value.trim() || "91",
+        agent_id: agentSel.value, agent_name: agentSel.value ? (agentSel.options[agentSel.selectedIndex].getAttribute("data-name") || agentSel.options[agentSel.selectedIndex].text) : "", omni_agent_id: omniSel.value }; }
+      function check() {
+        res.className = "cs"; res.textContent = "Checking the key…";
+        return api("POST", "/api/integrations/sumi/test", body()).then(function (r) {
+          if (!r.ok) { res.className = "cs errt"; res.textContent = "✗ " + r.error; return; }
+          var keepA = agentSel.value, keepO = omniSel.value;
+          agentSel.textContent = ""; omniSel.textContent = ""; omniSel.append(h("option", { value: "" }, "None (calls only)"));
+          if (!r.agents.length) agentSel.append(h("option", { value: "" }, "No agents yet: make one in platform.convophi.com"));
+          r.agents.forEach(function (a) {
+            agentSel.append(h("option", { value: a.id, "data-name": a.name, selected: a.id === keepA ? "selected" : null }, a.name + (a.language ? " (" + a.language + ")" : "")));
+            omniSel.append(h("option", { value: a.id, selected: a.id === keepO ? "selected" : null }, a.name));
+          });
+          res.className = "cs okt";
+          res.textContent = "✓ Key works" + (r.organisation ? " · " + r.organisation : "") + (r.workspace ? " · " + r.workspace : "") + " · " + r.agents.length + " agents. Pick the call agent, then Save.";
+        });
+      }
+      var to = inp("", "Your name from People, or a phone number (+91…)");
+      var steps = h("ol", { class: "steps" },
+        h("li", null, "Sign in to ", h("a", { href: "https://platform.convophi.com/", target: "_blank", rel: "noopener" }, "platform.convophi.com"), " as an admin and open Govern → PartnerAPI."),
+        h("li", null, "Create API key: name it e.g. VariPhi Workers, access level Custom with calls.operate, calls.listen, dash.view and agents.view (add omni.operate for WhatsApp and email). Copy the key: it is shown once."),
+        h("li", null, "Paste it below, press Check key, pick the agent that makes the calls, and Save."));
+      var ov = overlay("SUMI by VariPhi", "SUMI calls people for your workers and talks to them in their language, then reports what they said. Workers use it for alerts, follow-ups and escalations; every call follows the approval rules.", h("div", { class: "stack" },
+        
+        steps,
+        h("div", { class: "fgrid" }, field("API key", key, c.api_key ? "Saved. Leave as is to keep it." : null), h("div", { class: "rowi" }, h("button", { class: "btn", type: "button", onclick: check }, "Check key"))),
+        h("div", { class: "fgrid" }, field("Call agent", agentSel, "The SUMI agent that phones people"), field("WhatsApp and email", omniSel, "An omni agent, if you have one")),
+        h("details", null, h("summary", null, "Advanced"), h("div", { class: "fgrid" }, field("Workspace ID", ws), field("Country code for 10-digit numbers", cc), field("API address", base))),
+        res,
+        h("div", { class: "panel subtle" }, h("b", null, "Results"),
+          h("small", { class: "muted" }, SU && SU.results === "webhook" ? " SUMI sends each call's result to " + SU.webhook_url + "." : " The platform checks open calls every 20 seconds. With a public https address you can have SUMI send results instead."),
+          SU && SU.results !== "webhook" ? h("button", { class: "copy", type: "button", onclick: function () {
+            api("POST", "/api/integrations/sumi/webhook", {}).then(function (r) { toast("SUMI sends results to " + r.url); }).catch(function (e) { toast(e.message, true); });
+          } }, "Use webhook") : null),
+        h("div", { class: "panel subtle" }, h("b", null, "Try a call"), h("div", { class: "fgrid" }, field("Call", to)),
+          h("button", { class: "btn", type: "button", onclick: function () {
+            if (!to.value.trim()) return toast("Who should SUMI call?", true);
+            if (!confirm("SUMI will phone " + to.value.trim() + " now. Go ahead?")) return;
+            callRes.className = "cs"; callRes.textContent = "Calling…";
+            api("POST", "/api/integrations/sumi/call", { to: to.value.trim() }).then(function (r) { callRes.className = "cs okt"; callRes.textContent = "✓ Call placed to " + r.to + " · " + r.conversation_id; })
+              .catch(function (e) { callRes.className = "cs errt"; callRes.textContent = "✗ " + e.message; });
+          } }, "Call now"), callRes),
+        h("div", { class: "factions" },
+          h("button", { class: "btn primary", type: "button", onclick: function () {
+            var b = body(); if (!b.agent_id) return toast("Check the key and pick the call agent first", true);
+            api("PUT", "/api/integrations/sumi", b).then(function (st) { SU = st; toast("SUMI is on · workers can call people now"); ov.remove(); onDone && onDone(); }).catch(function (e) { toast(e.message, true); });
+          } }, "Save"),
+          h("button", { class: "btn", type: "button", onclick: function () { ov.remove(); } }, "Cancel"))));
+      if (c.api_key) check();
+    });
+  }
+
   function integrations() {
     var box = h("div", { class: "stack" }, "Loading…");
     var cat = "All";
-    api("GET", "/api/integrations").then(draw).catch(function (e) { box.textContent = e.message; });
+    function load() {
+      return Promise.all([api("GET", "/api/integrations"), api("GET", "/api/integrations/sumi").catch(function () { return null; })])
+        .then(function (r) { SU = r[1]; draw(r[0]); }).catch(function (e) { box.textContent = e.message; });
+    }
+    load();
     function draw(I) {
       box.textContent = "";
+      // VariPhi's own products first: SUMI is built in; the others are on the way.
+      var vp = h("div", { class: "catalog vp" }, VARIPHI.map(function (v) {
+        var live = v.id === "sumi";
+        var st = live ? (SU && SU.ready ? "✓ Connected" + (SU.agent_name ? " · " + SU.agent_name : "") + (SU.last_24h ? " · " + SU.last_24h + " today" : "") : SU && SU.configured ? "Pick a call agent to finish" : "Set up") : "Coming soon";
+        return h("button", { class: "ccard" + (live ? "" : " soon"), type: "button", disabled: live ? null : "disabled", onclick: live ? function () { sumiForm(function () { load(); }); } : null },
+          h("div", { class: "ctop" }, h("span", { class: "clogo" }, h("img", { src: v.logo, alt: "" })), h("span", { class: "vendor" }, "VariPhi"), h("span", { class: "badge " + (live ? (SU && SU.ready ? "official" : "generic") : "soon") }, live ? (SU && SU.ready ? "on" : "built in") : "soon")),
+          h("b", null, v.name), h("span", { class: "csum" }, v.summary),
+          h("span", { class: "ctype" + (live && SU && SU.ready ? " okt" : "") }, st));
+      }));
+      box.append(h("div", { class: "panel" }, h("h2", null, "VariPhi"),
+        h("div", { class: "sub" }, "VariPhi's own products, built into the platform. SUMI lets workers talk to people by phone, WhatsApp and email in their own language."), vp));
       var cats = ["All"].concat(I.catalog.map(function (c) { return c.category; }).filter(function (c, i, a) { return a.indexOf(c) === i; }));
       var grid = h("div", { class: "catalog" });
       function drawGrid() {
@@ -247,7 +343,8 @@
         h("div", { class: "panel" }, h("h2", null, "Add an integration"),
           h("div", { class: "sub" }, "Ready-made connections to systems you already use. Changes in outside systems always wait for a person to approve."),
           h("div", { class: "chips" }, cats.map(function (c) { return h("button", { type: "button", class: cat === c ? "on" : "", onclick: function (e) { cat = c; Array.prototype.forEach.call(e.target.parentNode.children, function (b) { b.classList.toggle("on", b === e.target); }); drawGrid(); } }, c); })),
-          grid));
+          grid),
+        h("div", { class: "stack msgapps" }, h("h2", { class: "sec" }, "Messaging apps: WhatsApp and Telegram bots"), channels()));
     }
     function moduleRow(m) {
       var u = inp(m.url, "http://…"), t = inp(m.token, "Token (optional)", "password"), res = h("small", { class: "muted" }, m.from === "none" ? "Not set" : "From " + m.from);

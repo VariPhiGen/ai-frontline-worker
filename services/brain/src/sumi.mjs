@@ -1,0 +1,199 @@
+// SUMI, VariPhi's voice and messaging agent (Convophi PartnerAPI), built in.
+// Workers use it to talk to people: a phone call by a SUMI agent in the person's language, or a
+// WhatsApp / email case through an omni agent. Results come back by webhook (signed) or, when this
+// platform has no public https address, by checking open conversations every 20 seconds.
+//
+// API: https://api.platform.convophi.com/api/external/v1 · X-Api-Key · envelope { data, meta, error }
+import { randomUUID, createHmac, timingSafeEqual } from "node:crypto";
+import { activity } from "./db.mjs";
+
+export const SUMI_API = "https://api.platform.convophi.com/api/external/v1";
+const DONE = /^(completed|ended|finished|failed|no[_-]?answer|busy|cancel+ed|canceled|rejected|voicemail|error|expired|closed|resolved)$/i;
+
+/** E.164 for a phone number as people type it (Indian 10-digit numbers get +91). */
+export function e164(raw, cc = "91") {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  if (s.startsWith("+")) { const d = s.replace(/[^\d]/g, ""); return d.length >= 8 ? `+${d}` : null; }
+  let d = s.replace(/[^\d]/g, "");
+  if (d.startsWith("00")) return `+${d.slice(2)}`;
+  if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
+  if (d.length === 10) return `+${cc}${d}`;
+  return d.length >= 11 ? `+${d}` : null;
+}
+
+/** Which agent variable gets which value: names like {{customer_name}}, {{message}}, {{language}}. */
+export function fillVariables(names, v) {
+  const out = {};
+  for (const n of names ?? []) {
+    const k = String(n).toLowerCase();
+    if (/name|person|customer|employee|worker_name|recipient/.test(k)) out[n] = v.name ?? "";
+    else if (/message|task|reason|purpose|context|brief|instruction|detail|text|topic|issue|alert|summary/.test(k)) out[n] = v.message ?? "";
+    else if (/lang/.test(k)) out[n] = v.language ?? "";
+    else if (/event|job|incident|ticket|ref/.test(k)) out[n] = v.event_id ?? "";
+    else if (/from|sender|company|org/.test(k)) out[n] = v.from ?? "";
+    else if (/phone|mobile|number/.test(k)) out[n] = v.phone ?? "";
+  }
+  return out;
+}
+
+export class Sumi {
+  constructor(ctx) { this.ctx = ctx; this.agentVars = new Map(); }
+  async cfg() { return (await this.ctx.settings.get()).sumi ?? {}; }
+  async ready() { const c = await this.cfg(); return !!(c.enabled !== false && c.api_key && c.agent_id); }
+
+  async api(path, { method = "GET", body, idem, cfg } = {}) {
+    const c = cfg ?? (await this.cfg());
+    if (!c.api_key) throw Object.assign(new Error("SUMI is not set up: add the API key in Settings → Integrations → SUMI"), { status: 422 });
+    const base = String(c.base_url || SUMI_API).replace(/\/+$/, "");
+    const headers = { "x-api-key": String(c.api_key).trim(), accept: "application/json",
+      ...(body ? { "content-type": "application/json" } : {}),
+      ...(method !== "GET" ? { "idempotency-key": idem ?? randomUUID() } : {}),
+      ...(c.workspace_id ? { "x-workspace-id": c.workspace_id } : {}) };
+    for (let attempt = 0; ; attempt++) {
+      const r = await fetch(`${base}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30000) });
+      const text = await r.text();
+      let j; try { j = JSON.parse(text); } catch { j = { error: { detail: text.slice(0, 200) } }; }
+      // 409 (same action still running), 429 (rate) and 503 (busy) are worth one more try; the
+      // Idempotency-Key makes the retry safe: it never places a second call.
+      if ([409, 429, 503].includes(r.status) && attempt < 2 && j.error?.code !== "channel_concurrency_limit" && j.error?.code !== "window_limit") {
+        await new Promise((res) => setTimeout(res, Math.min(5, Number(r.headers.get("retry-after") ?? 1)) * 1000));
+        continue;
+      }
+      if (!r.ok || j.error) {
+        const e = j.error ?? {};
+        const why = { 401: "the API key was not accepted", 403: "the API key lacks the permission for this", 404: "not found in this workspace" }[r.status];
+        throw Object.assign(new Error(`SUMI: ${e.code === "channel_concurrency_limit" ? "all call lines are busy, try again when a call ends"
+          : e.code === "window_limit" ? "today's call allowance is used up" : why ?? e.detail ?? e.title ?? `HTTP ${r.status}`}`), { status: r.status >= 500 ? 502 : r.status, code: e.code });
+      }
+      return j.data ?? j;
+    }
+  }
+
+  // ── Setup ──
+  /** Checks a key (saved or typed) and lists the agents it can use. */
+  async test(c) {
+    const me = await this.api("/me", { cfg: c });
+    const agents = await this.api("/agents?page=1&page_size=100", { cfg: c }).catch(() => []);
+    return { ok: true, organisation: me.organization?.name ?? me.organisation?.name ?? me.org?.name ?? me.organization_name ?? null,
+      workspace: me.workspace?.name ?? null, permissions: me.permissions ?? me.scopes ?? [],
+      agents: (Array.isArray(agents) ? agents : agents.items ?? []).map((a) => ({ id: a.id, name: a.name ?? a.id, kind: a.type ?? a.kind ?? a.channel ?? null, language: a.language ?? null })) };
+  }
+
+  /** Registers this platform's webhook at SUMI (needs a public https address). */
+  async registerWebhook(publicUrl) {
+    if (!/^https:\/\//.test(publicUrl ?? "")) throw Object.assign(new Error("SUMI can only send results to a public https address (set BRAIN_PUBLIC_URL). Without one, the platform checks open calls every 20 seconds instead."), { status: 422 });
+    const c = await this.cfg();
+    const url = `${String(publicUrl).replace(/\/+$/, "")}/channels/sumi`;
+    if (c.webhook_id) await this.api(`/webhook-endpoints/${c.webhook_id}`, { method: "DELETE" }).catch(() => {});
+    const w = await this.api("/webhook-endpoints", { method: "POST", body: { url, events: ["conversation.*"] } });
+    await this.ctx.settings.save("sumi", { ...c, webhook_id: w.id, secret: w.secret, webhook_url: url }, "sumi");
+    return { ok: true, url };
+  }
+
+  /** Signed webhook check: HMAC-SHA256 over "{timestamp}.{raw body}", at most 5 minutes old. */
+  async verify(raw, headers) {
+    const { secret } = await this.cfg();
+    if (!secret) return false;
+    const ts = String(headers["x-webhook-timestamp"] ?? "");
+    if (!ts || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
+    const sig = String(headers["x-webhook-signature-v2"] ?? headers["x-webhook-signature"] ?? "");
+    const expected = "sha256=" + createHmac("sha256", secret).update(`${ts}.${raw ?? ""}`).digest("hex");
+    const a = Buffer.from(expected), b = Buffer.from(sig);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  // ── Talking to people ──
+  async variablesOf(agentId) {
+    if (this.agentVars.has(agentId)) return this.agentVars.get(agentId);
+    const a = await this.api(`/agents/${encodeURIComponent(agentId)}`).catch(() => ({}));
+    const names = (a.variables ?? []).map((v) => v.name ?? v).filter(Boolean);
+    this.agentVars.set(agentId, names);
+    return names;
+  }
+
+  /** Phones a person through the SUMI call agent. Returns the conversation id. */
+  async call({ phone, name, message, language, event_id, followup_id, worker, from }) {
+    const c = await this.cfg();
+    const number = e164(phone, c.country_code || "91");
+    if (!number) throw Object.assign(new Error(`SUMI needs a phone number for ${name ?? "this person"} (+91…)`), { status: 422 });
+    const agent = c.agent_id;
+    const variables = fillVariables(await this.variablesOf(agent), { name, message, language, event_id, from, phone: number });
+    const conv = await this.api("/conversations", { method: "POST", body: { agent_id: agent, phone_number: number, ...(Object.keys(variables).length ? { variables } : {}) } });
+    await this.track(conv.id, { channel: "call", person: name ?? number, followup_id, event_id, worker, message });
+    return { id: conv.id, status: conv.status ?? "dispatched" };
+  }
+
+  /** WhatsApp or email through the SUMI omni agent (it picks the channel the case needs). */
+  async message({ channel, phone, email, name, message, language, event_id, followup_id, worker }) {
+    const c = await this.cfg();
+    if (!c.omni_agent_id) throw Object.assign(new Error(`SUMI ${channel} needs an omni agent: pick one in Settings → Integrations → SUMI`), { status: 422 });
+    const customer = channel === "email" ? (email ? { email } : null) : (e164(phone, c.country_code || "91") ? { phone: e164(phone, c.country_code || "91") } : null);
+    if (!customer) throw Object.assign(new Error(`${name ?? "This person"} has no ${channel === "email" ? "email" : "phone number"} for SUMI`), { status: 422 });
+    const r = await this.api(`/omni-agents/${encodeURIComponent(c.omni_agent_id)}/cases`, { method: "POST",
+      body: { customer, variables: { name: name ?? "", message, language: language ?? "" }, payload: { channel, message, event_id, followup_id }, ...(followup_id ? { case_key: `${followup_id}-${Date.now()}` } : {}) } });
+    const id = r.id ?? r.case_id;
+    await this.track(id, { channel, person: name ?? customer.phone ?? customer.email, followup_id, event_id, worker, message, omni: true });
+    return { id, status: r.status ?? "open" };
+  }
+
+  async track(id, x) {
+    if (!id) return;
+    await this.ctx.db.query(`INSERT INTO sumi_conversations (id, channel, person, followup_id, event_id, worker_id, message, omni)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`, [id, x.channel, x.person, x.followup_id ?? null, x.event_id ?? null, x.worker ?? null, x.message ?? null, !!x.omni]);
+    await activity(this.ctx.db, x.worker ?? null, "sumi", `SUMI ${x.channel} to ${x.person}`, { conversation_id: id, followup_id: x.followup_id ?? null });
+  }
+
+  /** Status, transcript and the fields SUMI pulled out of the call. */
+  async conversation(id) {
+    const conv = await this.api(`/conversations/${encodeURIComponent(id)}`);
+    const transcript = await this.api(`/conversations/${encodeURIComponent(id)}/transcript`).catch(() => null);
+    const extraction = await this.api(`/conversations/${encodeURIComponent(id)}/extraction`).catch(() => null);
+    const lines = (Array.isArray(transcript) ? transcript : transcript?.segments ?? []).map((s) => `${s.speaker ?? s.role ?? "?"}: ${s.text ?? s.content ?? ""}`);
+    return { id, status: conv.status, outcome: conv.outcome ?? null, duration_s: conv.duration_seconds ?? conv.duration ?? null,
+      summary: conv.summary ?? extraction?.summary ?? null, extracted: extraction?.fields ?? extraction?.data ?? extraction ?? null, transcript: lines.slice(-40).join("\n") };
+  }
+
+  /** A call or case ended: write it down and hand the result to the follow-up that started it. */
+  async finished(id, ev = {}) {
+    const row = (await this.ctx.db.query(`UPDATE sumi_conversations SET status=$2, done_at=now() WHERE id=$1 AND done_at IS NULL RETURNING *`, [id, ev.status ?? "ended"])).rows[0];
+    if (!row) return null; // unknown, or already handled (webhooks can repeat)
+    let info = { status: ev.status, outcome: ev.outcome };
+    if (!row.omni) info = await this.conversation(id).catch(() => info);
+    const said = info.summary ?? (info.extracted && typeof info.extracted === "object" ? JSON.stringify(info.extracted).slice(0, 400) : null) ?? info.transcript?.slice(-400) ?? null;
+    await this.ctx.db.query(`UPDATE sumi_conversations SET result=$2 WHERE id=$1`, [id, JSON.stringify(info)]);
+    const outcome = /fail|no[_-]?answer|busy|reject|error|cancel/i.test(`${info.status} ${info.outcome ?? ""}`) ? (info.outcome ?? info.status ?? "failed") : (info.outcome ?? "answered");
+    await this.ctx.runner.followupResult({ followup_id: row.followup_id, conversation_id: id, channel: row.channel, outcome, summary: said, person: row.person, event_id: row.event_id });
+    return { id, outcome };
+  }
+
+  /** One SUMI webhook event (already verified). */
+  async onEvent(e) {
+    const c = e.data?.conversation ?? {};
+    const id = c.id ?? e.data?.case?.id;
+    if (!id) return { ignored: true };
+    if (e.type === "conversation.ended" || e.type === "conversation.failed") return (await this.finished(id, { status: c.status ?? (e.type.endsWith("failed") ? "failed" : "completed"), outcome: c.outcome })) ?? { duplicate: true };
+    await this.ctx.db.query(`UPDATE sumi_conversations SET status=$2 WHERE id=$1 AND done_at IS NULL`, [id, e.type.split(".").pop()]);
+    return { ok: true };
+  }
+
+  /** Without a webhook: look at open calls (younger than 3 hours) and pick up the finished ones. */
+  async tick() {
+    if (!(await this.ready()) || (await this.cfg()).webhook_id) return 0;
+    const open = (await this.ctx.db.query(`SELECT id FROM sumi_conversations WHERE done_at IS NULL AND NOT omni AND created_at > now() - interval '3 hours' ORDER BY created_at LIMIT 20`)).rows;
+    let n = 0;
+    for (const { id } of open) {
+      const conv = await this.api(`/conversations/${encodeURIComponent(id)}`).catch(() => null);
+      if (conv && (DONE.test(String(conv.status ?? "")) || conv.ended_at)) { await this.finished(id, { status: conv.status, outcome: conv.outcome }); n++; }
+    }
+    return n;
+  }
+
+  /** What the Integrations card shows. */
+  async status() {
+    const c = await this.cfg();
+    const counts = (await this.ctx.db.query(`SELECT count(*) FILTER (WHERE created_at > now() - interval '24 hours')::int today, count(*) FILTER (WHERE done_at IS NULL AND created_at > now() - interval '3 hours')::int open FROM sumi_conversations`)).rows[0];
+    return { configured: !!c.api_key, ready: await this.ready(), agent_id: c.agent_id ?? null, agent_name: c.agent_name ?? null, omni_agent_id: c.omni_agent_id ?? null,
+      results: c.webhook_id ? "webhook" : "polling", webhook_url: c.webhook_url ?? null, last_24h: counts.today, open: counts.open };
+  }
+}

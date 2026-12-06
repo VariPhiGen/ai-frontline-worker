@@ -65,7 +65,7 @@
           field("Model", h("span", { class: "inl" }, modelIn, models), "Default uses the model in Settings. Add more models or providers in Settings → Model."),
           field("Extra instructions", h("textarea", { name: "instructions", rows: "4", placeholder: "How this worker should behave, in plain words. E.g. Always WhatsApp Meena first. Speak Hindi to workers, English to managers." }, (cur && cur.instructions) || ""), null, true),
           field("Tools", toolBox, "Ticked = what this worker can use. Untick to take a tool away.", true),
-          field("Answers on", chanBox, "Set up WhatsApp and Telegram in Settings → Channels.", false),
+          field("Answers on", chanBox, "Set up WhatsApp and Telegram in Settings → Integrations.", false),
           field("Custom settings", h("textarea", { name: "settings_text", rows: "4", placeholder: "One per line: name = value\nshift_start = 06:00\nescalate_after_min = 10\nsupervisor = Ravi K." }, Object.keys((cur && cur.settings) || {}).map(function (k) { return k + " = " + cur.settings[k]; }).join("\n")), "The worker reads these and uses them. Change them any time.", true),
           field("This worker's approval rules", h("div", { class: "checks pol" }, POL.map(function (p) {
             var v = ((cur && cur.policy) || {})[p[0]] || "";

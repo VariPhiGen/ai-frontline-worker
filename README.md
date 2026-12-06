@@ -54,6 +54,7 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 **Integrations**
 - Ready-made catalog of 31 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, ThingsBoard, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
 - Nothing is connected by default: each module and integration is added when you need it.
+- **SUMI built in**: workers phone people and talk to them in their own language, or message them on WhatsApp and email, and get back what they said. Settings → Integrations → SUMI: paste the API key, pick the call agent, Save.
 - **Sign in instead of pasting tokens**: press *Sign in* on a card and log in at the vendor (OAuth with PKCE). Zoho, Jira, Samsara, Geotab, Grafana Cloud, Notion, monday.com, Freshservice and Home Assistant need no app ID at all; Slack, Google, Microsoft, Salesforce, HubSpot and Asana need a one-time app, and the card lists the steps. UPS and FedEx connect with just an app ID and secret, with no one signing in. Access renews on its own and is stored encrypted.
 
 **Show it**
@@ -92,7 +93,7 @@ docker compose up -d --build
 
 Open http://localhost:3000 and sign in as `admin` with the password that `setup.sh` printed (`grep ADMIN_PASSWORD .env` shows it again). Then:
 
-1. **Settings → Model**. With a local model and Docker Desktop (Mac or Windows): choose **Local model (Docker)**, press **Download model** (VariPhi SLM 8B, about 5 GB, once), **Test**, **Save**. It runs in Docker Desktop's model runner on the computer's GPU, so nothing else needs installing. Or install the Ollama app from ollama.com, run `ollama pull qwen3:8b` for **VariPhi SLM 8B** (or `ollama pull qwen3:4b` for VariPhi SLM 4B on an 8 GB laptop), then choose **Local model**, pick the model, **Test**, **Save**. On a Linux server you can instead run `./scripts/pull-model.sh` (Ollama in Docker) and choose **Local model (Ollama container)**. With Claude: paste an API key from console.anthropic.com, pick a model (**Load models** lists them), **Test**, **Save**. OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, vLLM or LM Studio work too. Each worker can use its own model (Edit worker → Model).
+1. **Settings → Model**. With a local model and Docker Desktop (Mac or Windows): choose **Local model** (Runs on: **Docker Desktop on this computer**), press **Download model** (VariPhi SLM 8B, about 5 GB, once), **Test**, **Save**. It runs in Docker Desktop's model runner on the computer's GPU, so nothing else needs installing. Or install the Ollama app from ollama.com, run `ollama pull qwen3:8b` for **VariPhi SLM 8B** (or `ollama pull qwen3:4b` for VariPhi SLM 4B on an 8 GB laptop), then choose **Local model** (Runs on: **Ollama app on this computer**), pick the model, **Test**, **Save**. On a Linux server you can instead run `./scripts/pull-model.sh` (Ollama in Docker) and pick **Runs on: Ollama container on this server**. With Claude: paste an API key from console.anthropic.com, pick a model (**Load models** lists them), **Test**, **Save**. OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, vLLM or LM Studio work too. Each worker can use its own model (Edit worker → Model).
 2. With the sample enterprise on: **Control panel → Simulate an alert → Person in conveyor zone**. The Brain runs the workflow; open **Live view** to watch it.
 3. Chat with a worker: "enterprise status", "who is on shift?", "look at camera 14", *"Make a PDF report of today's jobs with a chart by status"*, or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
 
@@ -123,8 +124,8 @@ To update later: `git pull && docker compose up -d --build`.
 - **Any VMS or camera AI, without knowing its API:** go to Settings → Integrations → **Any VMS or camera AI** and paste one sample event. Press **Find fields**, check the mapping and translate their words to ours (for example "Person in danger zone" = `person_in_zone`), then **Test** and **Save**. Then put the link it gives you in the VMS's HTTP/webhook action (Milestone rules, Genetec, Hikvision, Axis, Frigate and others can send one). Its alerts then start the matching workflow.
 - The enterprise module addresses (VMS, Home Assistant, ERP, People, Sumi, training) can also be set in Settings → Integrations instead of `.env`.
 - `config/connectors.json` still works for setups you keep in files.
-- **WhatsApp:** go to Settings → Channels and enter the Meta Cloud API token, phone number ID, app secret and verify token. The webhook is `https://<domain>/channels/whatsapp`.
-- **Telegram:** go to Settings → Channels, enter the bot token from @BotFather, then press **Connect** (this needs https).
+- **WhatsApp:** go to Settings → Integrations and enter the Meta Cloud API token, phone number ID, app secret and verify token. The webhook is `https://<domain>/channels/whatsapp`.
+- **Telegram:** go to Settings → Integrations, enter the bot token from @BotFather, then press **Connect** (this needs https).
 
 More detail on every setting: [docs/GUIDE.md](docs/GUIDE.md).
 

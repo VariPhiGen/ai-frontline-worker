@@ -41,6 +41,7 @@ export const GROUPS = {
   followups: "Follow-ups: chase people until done",
   routines: "Routines: scheduled jobs",
   channels: "Send WhatsApp, Telegram, calls, email",
+  sumi: "SUMI: calls and messages in local languages",
   vision: "Look at camera stills",
   telemetry: "Machine readings",
   connectors: "Outside systems (OpenAPI / MCP)",
@@ -348,6 +349,27 @@ function builtins(ctx) {
       run: async (i, c) => ctx.channels.send({ ...i, from: c.worker })
     },
 
+    // SUMI (built in; only when it is set up in Settings → Integrations)
+    {
+      name: "sumi_call", group: "sumi", title: "SUMI call", write: true, sumi: true,
+      description: "SUMI phones a person and talks to them in their language (Hindi, Gujarati, Tamil, English…), then reports what they said. 'to' is a name from People or a phone number (+91…). 'message' is what SUMI should tell or ask them.",
+      input_schema: S({ to: str("person's name or phone number"), message: str("what to tell or ask"), language: str("hi, en, gu, ta, mr, bn…"), event_id: str("related job") }, ["to", "message"]),
+      run: async (i, c) => ctx.channels.send({ channel: "call", to: i.to, text: i.message, language: i.language, event_id: i.event_id, from: c.worker })
+    },
+    {
+      name: "sumi_result", group: "sumi", title: "SUMI call result", sumi: true, safe_for_outside: true,
+      description: "What happened on a SUMI call: status, outcome, a summary, the fields SUMI noted (e.g. acknowledged, ETA) and the last lines of the transcript.",
+      input_schema: S({ conversation_id: str("from sumi_call or send_message") }, ["conversation_id"]),
+      run: async (i) => ctx.sumi.conversation(i.conversation_id)
+    },
+    {
+      name: "sumi_recent", group: "sumi", title: "Recent SUMI calls", sumi: true, safe_for_outside: true,
+      description: "Recent SUMI calls and messages: who, channel, status and outcome.",
+      input_schema: S({ person: str("optional name"), limit: { type: "number" } }),
+      run: async (i) => (await ctx.db.query(`SELECT id, channel, person, status, followup_id, event_id, created_at, done_at, result->>'outcome' outcome, result->>'summary' summary
+        FROM sumi_conversations WHERE ($1::text IS NULL OR person ILIKE '%'||$1||'%') ORDER BY created_at DESC LIMIT $2`, [i.person ?? null, Math.min(Number(i.limit ?? 10), 50)])).rows
+    },
+
     // People directory
     {
       name: "people_find", group: "directory", title: "Find people", safe_for_outside: true,
@@ -585,7 +607,10 @@ export class Tools {
   constructor(ctx) { this.ctx = ctx; this.connectors = new Connectors(ctx); this.all = []; }
   async load() {
     await this.connectors.load();
-    this.all = [...builtins(this.ctx), ...moduleTools(this.ctx), ...this.connectors.tools];
+    // SUMI built in replaces the SUMI module's tools; without it, its tools are left out.
+    this.sumiReady = !!(await this.ctx.sumi?.ready().catch(() => false));
+    this.all = [...builtins(this.ctx), ...moduleTools(this.ctx), ...this.connectors.tools]
+      .filter((t) => (t.sumi ? this.sumiReady : !(this.sumiReady && t.group === "sumi")));
     return this.all.length;
   }
   get(name) { return this.all.find((t) => t.name === name); }
@@ -599,6 +624,7 @@ export class Tools {
     // A module that is not connected gives no tools, so workers never call a system that is not there.
     const off = new Set((this.ctx.site.modules ?? []).filter((m) => !moduleConnected(this.ctx.site, m.id)).map((m) => m.id));
     if (off.has("vms")) off.add("vision");
+    if (this.sumiReady) off.delete("sumi");
     return this.all.filter((t) => (want.has(t.group) || want.has(t.name)) && !off.has(t.group));
   }
 

@@ -36,13 +36,18 @@ export const PRESETS = [
   { id: "deepseek", label: "DeepSeek", provider: "openai", base_url: "https://api.deepseek.com/v1", models: [], needs_key: true },
   { id: "mistral", label: "Mistral", provider: "openai", base_url: "https://api.mistral.ai/v1", models: [], needs_key: true },
   { id: "openrouter", label: "OpenRouter (many models)", provider: "openai", base_url: "https://openrouter.ai/api/v1", models: [], needs_key: true },
-  { id: "ollama-host", label: "Local model", provider: "openai", base_url: "http://host.docker.internal:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b"], small: true,
-    labels: LOCAL_LABELS, needs_key: false },
-  { id: "docker", label: "Local model (Docker)", provider: "openai", base_url: "http://model-runner.docker.internal/engines/v1", models: ["ai/qwen3:8B-Q4_K_M"], small: true, download: true,
-    labels: LOCAL_LABELS, needs_key: false },
-  { id: "ollama", label: "Local model (Ollama container, Linux servers)", provider: "openai", base_url: "http://llm:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b", "qwen2.5vl:7b"], small: true,
-    labels: LOCAL_LABELS, needs_key: false },
-  { id: "vllm", label: "Local model (other server: vLLM, LM Studio)", provider: "openai", base_url: "http://llm:8000/v1", models: [], small: true, labels: LOCAL_LABELS, needs_key: false },
+  // One "Local model" entry; where it runs is picked inside it.
+  { id: "local", label: "Local model", provider: "openai", base_url: "http://model-runner.docker.internal/engines/v1", models: ["ai/qwen3:8B-Q4_K_M"], small: true, labels: LOCAL_LABELS, needs_key: false,
+    servers: [
+      { id: "docker", label: "Docker Desktop on this computer (recommended)", base_url: "http://model-runner.docker.internal/engines/v1", models: ["ai/qwen3:8B-Q4_K_M"], download: true,
+        hint: "Docker Desktop's model runner (Settings → AI → Enable Docker Model Runner). Press Download model once." },
+      { id: "ollama-host", label: "Ollama app on this computer", base_url: "http://host.docker.internal:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b"],
+        hint: "Install Ollama from ollama.com and run: ollama pull qwen3:8b" },
+      { id: "ollama", label: "Ollama container on this server (Linux)", base_url: "http://llm:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b", "qwen2.5vl:7b"],
+        hint: "Start it with ./scripts/pull-model.sh (llm profile)." },
+      { id: "vllm", label: "Another model server on the network (vLLM, LM Studio)", base_url: "http://llm:8000/v1", models: [],
+        hint: "Its OpenAI-compatible /v1 address." }
+    ] },
   { id: "custom", label: "Other OpenAI-compatible", provider: "openai", base_url: "", models: [], needs_key: false },
   { id: "offline", label: "Offline (no model)", provider: "offline", base_url: "", models: [], needs_key: false }
 ];

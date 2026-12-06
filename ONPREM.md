@@ -23,7 +23,7 @@
 | Sumi calls | On site with a local SIP/GSM gateway | Cloud telephony needs internet |
 | WhatsApp, Telegram | — | Always (they are cloud services) |
 
-On a site with no internet, choose **Settings → Model → Local model (Ollama container)** on a Linux server, or **Local model (Docker)** with Docker Desktop. Workers keep every local tool: Python, files, reports and all workflow nodes. Only nodes that call an API outside the site network, and Claude's web search, need the internet; with `AIRGAP=1` the workflow check refuses such nodes. Also give the Follow-up Agent channels that stay on site: calls through a local gateway, job cards in the People module, the PA and beacons.
+On a site with no internet, choose **Settings → Model → Local model**, then under *Runs on* pick **Ollama container on this server** (Linux) or **Docker Desktop on this computer**. Workers keep every local tool: Python, files, reports and all workflow nodes. Only nodes that call an API outside the site network, and Claude's web search, need the internet; with `AIRGAP=1` the workflow check refuses such nodes. Also give the Follow-up Agent channels that stay on site: calls through a local gateway, job cards in the People module, the PA and beacons.
 
 A site that has internet but must keep enterprise data on site can still use Claude: only the conversation text goes to the model. No code runs at the model provider. The event log, memory, files, reports and dashboards stay on the server.
 

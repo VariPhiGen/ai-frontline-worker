@@ -185,6 +185,23 @@ CREATE TABLE IF NOT EXISTS brain_users (
 UPDATE brain_threads t SET owner = u.username FROM brain_users u
  WHERE t.owner IS NULL AND t.channel = 'app' AND (t.created_by = u.username OR t.created_by = u.name);
 
+-- Calls and messages placed through SUMI, so a result can find the follow-up that asked for it.
+CREATE TABLE IF NOT EXISTS sumi_conversations (
+  id text PRIMARY KEY,
+  channel text NOT NULL,
+  person text,
+  followup_id text,
+  event_id text,
+  worker_id text,
+  message text,
+  omni boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'dispatched',
+  result jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  done_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS sumi_open ON sumi_conversations (created_at) WHERE done_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS brain_proposals (
   id text PRIMARY KEY,
   worker_id text NOT NULL,

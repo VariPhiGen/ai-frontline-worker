@@ -319,7 +319,8 @@ test("local models: Test explains what to do in plain words", async () => {
   assert.match(localHelp({ baseUrl: "http://llm:11434/v1", model: "qwen3:8b" }, fail, []), /pull-model\.sh qwen3:8b/);
   assert.match(localHelp({ baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3:8b" }, null, ["llama3.1:8b"]), /qwen3:8b is not downloaded\. Run: ollama pull qwen3:8b/);
   assert.equal(localHelp({ baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3:8b" }, null, ["qwen3:8b"]), "");
-  assert.ok(PRESETS.find((p) => p.id === "ollama-host").small);
+  const local = PRESETS.find((p) => p.id === "local");
+  assert.ok(local.small && local.servers.map((s) => s.id).join() === "docker,ollama-host,ollama,vllm");
 });
 
 test("integrations: sign in without app IDs where vendors allow it, app tokens where they don't", async () => {
@@ -418,4 +419,22 @@ test("local model in Docker Desktop: download with progress, context size set, p
   } finally { srv.close(); }
   assert.match(localHelp({ baseUrl: "http://model-runner.docker.internal/engines/v1", model }, new Error("fetch failed"), []), /Enable Docker Model Runner/);
   assert.match(localHelp({ baseUrl: "http://model-runner.docker.internal/engines/v1", model }, null, []), /VariPhi SLM 8B is not downloaded/);
+});
+
+test("SUMI: phone numbers, agent variables, signed results", async () => {
+  const { e164, fillVariables, Sumi } = await import("../src/sumi.mjs");
+  const { createHmac } = await import("node:crypto");
+  assert.equal(e164("98765 43210"), "+919876543210");
+  assert.equal(e164("09876543210"), "+919876543210");
+  assert.equal(e164("+1 (555) 123-4567"), "+15551234567");
+  assert.equal(e164("0044 20 7946 0958"), "+442079460958");
+  assert.equal(e164("123"), null);
+  assert.deepEqual(fillVariables(["customer_name", "call_reason", "language", "incident_ref"], { name: "Ravi", message: "Belt 2 stopped", language: "hi", event_id: "EV-1" }),
+    { customer_name: "Ravi", call_reason: "Belt 2 stopped", language: "hi", incident_ref: "EV-1" });
+  const s = new Sumi({ settings: { get: async () => ({ sumi: { secret: "whsec_x" } }) } });
+  const ts = String(Math.floor(Date.now() / 1000)), body = '{"type":"conversation.ended"}';
+  const sig = "sha256=" + createHmac("sha256", "whsec_x").update(`${ts}.${body}`).digest("hex");
+  assert.ok(await s.verify(body, { "x-webhook-timestamp": ts, "x-webhook-signature": sig }));
+  assert.ok(!(await s.verify(body + " ", { "x-webhook-timestamp": ts, "x-webhook-signature": sig })));
+  assert.ok(!(await s.verify(body, { "x-webhook-timestamp": String(Number(ts) - 600), "x-webhook-signature": sig })));
 });

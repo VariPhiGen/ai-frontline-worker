@@ -43,8 +43,8 @@ The script installs Docker, adds swap, creates `.env` with random keys, turns on
 
 ## 5. WhatsApp and Telegram (optional)
 
-- **WhatsApp:** in your Meta app, go to WhatsApp → Configuration and set the callback URL to `https://afw.yourcompany.com/channels/whatsapp` with your verify token, then subscribe to `messages`. Enter the access token, phone number ID, app secret and verify token in **Settings → Channels**. People must be allowed in the list there before workers will answer them.
-- **Telegram:** create a bot with @BotFather, paste the token in **Settings → Channels**, Save, then press **Connect Telegram**.
+- **WhatsApp:** in your Meta app, go to WhatsApp → Configuration and set the callback URL to `https://afw.yourcompany.com/channels/whatsapp` with your verify token, then subscribe to `messages`. Enter the access token, phone number ID, app secret and verify token in **Settings → Integrations**. People must be allowed in the list there before workers will answer them.
+- **Telegram:** create a bot with @BotFather, paste the token in **Settings → Integrations**, Save, then press **Connect Telegram**.
 
 ## Day to day
 
