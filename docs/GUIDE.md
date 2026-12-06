@@ -65,6 +65,7 @@ For a TV at a stall or in a control room, use **Control panel → Copy TV link**
   - any MCP server (link or command; servers that only speak SSE work too)
   - any REST API with an OpenAPI file
   
+  **Connect with: Sign in or Token.** *Sign in* opens the vendor's own login page in a small window; you log in and allow access, and the window closes. For MCP servers that is all (the app registers itself where the vendor allows it; Slack, Google and Microsoft need an app you make there, with its client ID and secret). For REST APIs, fill in the vendor's sign-in page and token address and your app's client ID. Allow the return address shown on the card at the vendor. Access is renewed on its own; *Sign out* removes it. *Token or password* still works for everything else.
   Each card shows the vendor's logo (bundled, so it works offline). Keys are stored encrypted. Changes in outside systems always need approval; read-only integrations only get the tools that look.
 - **Any VMS or camera AI, without knowing its API:** go to Settings → Integrations → **Any VMS or camera AI** and paste one sample event. Press **Find fields**, check the mapping and translate their words to ours (for example "Person in danger zone" = `person_in_zone`), then **Test** and **Save**. Then put the link it gives you in the VMS's HTTP/webhook action (Milestone rules, Genetec, Hikvision, Axis, Frigate and others can send one). Its alerts then start the matching workflow.
 - The enterprise module addresses (VMS, Home Assistant, ERP, People, Sumi, training) can also be set in Settings → Integrations instead of `.env`.
@@ -96,11 +97,11 @@ curl https://<domain>/v1/chat/completions -H "Authorization: Bearer <key>" \
 - Reports in Hindi, Tamil, Gujarati, Bengali, Telugu, Kannada, Malayalam, Punjabi and Odia come out right in PDF too (Noto fonts, shaped with HarfBuzz). Dates follow the site's time zone (`TZ`, default Asia/Kolkata).
 - Settings → Agent shows whether the sandbox is running.
 
-**Local small models** (Ollama, vLLM, LM Studio). For a model server on the site network, the engine switches to small-model mode on its own (or tick it per model profile with `small`):
+**Local small models** (Ollama, vLLM, LM Studio). On a Mac, use the Ollama app (it uses the Mac's GPU; Ollama inside Docker cannot, and is several times slower): install it from ollama.com, run `ollama pull qwen3:8b`, and pick *Local model* → *VariPhi SLM 8B* in Settings → Model. The Test button says what is missing (Ollama not running, model not downloaded). For a model server on the site network, the engine switches to small-model mode on its own (or tick it per model profile with `small`):
 - each message gets the core tools plus the ones that match what was asked (about 14, `max_tools`), not all sixty
 - shorter tool descriptions and instructions, and a lower temperature (0.2)
 - tool calls the model writes as text (`<tool_call>…</tool_call>` or JSON) are picked up and run, and `<think>` blocks are removed
-- recommended: `qwen3:8b` (all-rounder with tools), `qwen2.5:7b`, `llama3.1:8b`; `qwen3:14b` on a 16 GB GPU; `qwen2.5vl:7b` to look at camera stills. `./scripts/pull-model.sh qwen3:8b` pulls one. `OLLAMA_CONTEXT_LENGTH` (default 16384) gives room for the instructions and tools.
+- models, as shown in the app: **VariPhi SLM 8B** (`qwen3:8b`, recommended), **VariPhi SLM 4B** (`qwen3:4b`, 8 GB laptops), **VariPhi SLM 14B** (`qwen3:14b`, 16 GB GPU), **VariPhi Vision 7B** (`qwen2.5vl:7b`, looks at camera stills). Any other Ollama model can be typed in by name. `./scripts/pull-model.sh qwen3:8b` pulls one. `OLLAMA_CONTEXT_LENGTH` (default 16384) gives room for the instructions and tools.
 
 **Internet extra (Claude only):** *web search and reading web pages*, for facts that change (rules, prices, suppliers, manuals). Answers say where each fact came from. Tick it per worker in Edit worker → Tools and limit sites in Settings → Agent. It is off with `AIRGAP=1` or when "Allow web search" is switched off.
 

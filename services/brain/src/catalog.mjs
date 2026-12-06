@@ -79,13 +79,13 @@ export const CATALOG = [
     id: "hubspot", logo: "/static/logo-hubspot.svg", name: "HubSpot", vendor: "HubSpot", category: "CRM", status: "official", type: "mcp",
     summary: "Read and update contacts, companies, deals and tickets through HubSpot's remote MCP server.",
     fields: [url("url", "MCP server URL", "https://mcp.hubspot.com"), url("token", "Access token", "OAuth access token", { secret: true })],
-    defaults: { auth: "bearer", url: "https://mcp.hubspot.com" }, notes: "Uses OAuth. Paste an access token from a HubSpot app with the CRM scopes you need.", docs: "https://mcp.hubspot.com"
+    defaults: { auth: "oauth", auth_token: "bearer", url: "https://mcp.hubspot.com" }, notes: "Uses OAuth. Paste an access token from a HubSpot app with the CRM scopes you need.", docs: "https://mcp.hubspot.com"
   },
   {
     id: "salesforce", logo: "/static/logo-salesforce.png", name: "Salesforce", vendor: "Salesforce", category: "CRM", status: "official", type: "mcp",
     summary: "Salesforce-hosted MCP servers: records, flows, Apex actions and queries, with Salesforce permissions applied.",
     fields: [url("url", "MCP server URL", "Hosted MCP server URL from your org"), url("token", "Access token", "OAuth access token", { secret: true })],
-    defaults: { auth: "bearer" }, notes: "Needs Enterprise Edition or above. The worker acts with the rights of the connected Salesforce user.", docs: "https://developer.salesforce.com/blogs/2026/04/salesforce-hosted-mcp-servers-are-now-generally-available"
+    defaults: { auth: "oauth", auth_token: "bearer" }, notes: "Needs Enterprise Edition or above. The worker acts with the rights of the connected Salesforce user.", docs: "https://developer.salesforce.com/blogs/2026/04/salesforce-hosted-mcp-servers-are-now-generally-available"
   },
   {
     id: "samsara", logo: "/static/logo-samsara.png", name: "Samsara (fleet)", vendor: "Samsara", category: "Logistics", status: "official", type: "mcp",
@@ -167,8 +167,8 @@ export const CATALOG = [
     id: "atlassian", logo: "/static/logo-atlassian.svg", name: "Jira and Confluence", vendor: "Atlassian", category: "Work management", status: "official", type: "mcp",
     summary: "Create and update Jira issues for incidents and maintenance, and read SOPs and manuals from Confluence.",
     fields: [url("url", "MCP server URL", "https://mcp.atlassian.com/v1/mcp"), url("token", "API token", "Atlassian API token (your admin must allow API-token sign-in)", { secret: true })],
-    defaults: { auth: "bearer" },
-    notes: "Atlassian's hosted Rovo MCP server for Atlassian Cloud. Workers can only see and change what the token's user can.",
+    defaults: { auth: "oauth", auth_token: "bearer" },
+    notes: "Atlassian's hosted Rovo MCP server for Atlassian Cloud. Press Sign in and log in with your Atlassian account (or use an API token if your admin allows it). Workers can only see and change what that user can.",
     docs: "https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/"
   },
   {
@@ -183,15 +183,15 @@ export const CATALOG = [
     id: "slack", logo: null, name: "Slack", vendor: "Slack", category: "Messaging", status: "official", type: "mcp",
     summary: "Post alerts and shift summaries to channels, search messages and threads.",
     fields: [url("url", "MCP server URL", "https://mcp.slack.com/mcp"), url("token", "Token", "OAuth token of a Slack app your workspace admin approved for MCP", { secret: true })],
-    defaults: { auth: "bearer" },
-    notes: "Slack's hosted MCP server. Your Slack admin has to approve the app. Messages sent by workers still follow the approval rules.",
+    defaults: { auth: "oauth", auth_token: "bearer" },
+    notes: "Slack's hosted MCP server. Slack needs an app made for you: at api.slack.com create an app, add the return address shown below, then fill in its client ID and secret and press Sign in. Your Slack admin has to approve it. Messages sent by workers still follow the approval rules.",
     docs: "https://docs.slack.dev/ai/slack-mcp-server/"
   },
   {
     id: "teams", logo: "/static/logo-microsoft.png", name: "Microsoft Teams", vendor: "Microsoft", category: "Messaging", status: "official", type: "mcp",
     summary: "Post to Teams channels and chats, read messages and members.",
     fields: [url("url", "MCP server URL", "https://agent365.svc.cloud.microsoft/agents/tenants/{tenantId}/servers/mcp_TeamsServer"), url("token", "Token", "Microsoft Entra token with McpServers.Teams.All", { secret: true })],
-    defaults: { auth: "bearer" },
+    defaults: { auth: "oauth", auth_token: "bearer" },
     notes: "Microsoft's Work IQ Teams server (Agent 365, preview). Your Microsoft 365 admin has to allow it for the tenant.",
     docs: "https://learn.microsoft.com/microsoft-agent-365/mcp-server-reference/teams"
   },
@@ -199,8 +199,8 @@ export const CATALOG = [
     id: "google-workspace", logo: "/static/logo-google.svg", name: "Google Workspace (Gmail, Drive, Calendar…)", vendor: "Google", category: "Office", status: "official", type: "mcp",
     summary: "Read and draft emails, find files in Drive, check calendars. Each product has its own server: add one card per product.",
     fields: [url("url", "MCP server URL", "https://drivemcp.googleapis.com/mcp/v1 (Drive); see the docs for Gmail and Calendar"), url("token", "Token", "OAuth access token from your Google Cloud project", { secret: true })],
-    defaults: { auth: "bearer" },
-    notes: "Turn on the product's API and its MCP API in a Google Cloud project, and create an OAuth client with only the scopes the workers need.",
+    defaults: { auth: "oauth", auth_token: "bearer" },
+    notes: "In a Google Cloud project, turn on the product's API and its MCP API, create an OAuth client (web application) with the return address shown below, fill in its client ID and secret, then press Sign in with a Google account.",
     docs: "https://developers.google.com/workspace/guides/configure-mcp-servers"
   },
   {

@@ -16,7 +16,7 @@
 
 AI Frontline Worker is a self-hosted platform for **persistent AI workers**. Each worker has its own job, model, tools, memory, schedule and channels. Workers act **through the enterprise's existing systems**: cameras and VMS, Home Assistant devices, ERP (SAP, Oracle, Dynamics 365), CRM (Zoho, Salesforce, HubSpot), fleet and shipping, the people roster, and Sumi calls and WhatsApp. People talk to them in the app, on WhatsApp or on Telegram. Other software talks to them over an OpenAI-compatible API or MCP.
 
-Run it on a laptop with Docker, **on your own servers with local models and no internet**, or on AWS. Use a local small model (Qwen3, Llama 3.1 through Ollama or vLLM), Claude, or any OpenAI-compatible model. The model only reads and writes text: **all code, files and reports run on the platform itself.**
+Run it on a laptop with Docker, **on your own servers with local models and no internet**, or on AWS. Use VariPhi SLM (our small local model, run with Ollama or vLLM), Claude, or any OpenAI-compatible model. The model only reads and writes text: **all code, files and reports run on the platform itself.**
 
 **Safety is enforced in code, not left to the model.** No worker can switch conveyors, cranes or power isolation (except a stop where the site allows it). Each worker may only switch its own devices, and risky actions wait for a person to approve them.
 
@@ -30,7 +30,7 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 **A real agent, not a chatbot**
 - **Built-in code sandbox on the platform.** Every worker can run Python (pandas, numpy, matplotlib, openpyxl, python-docx, python-pptx, reportlab) on the platform's own sandbox service: on-prem, no internet, each run a separate locked-down process with time, memory and file limits. Files made in a conversation stay there and come to the chat as download cards.
 - **Reports in any format.** `report_create` makes a finished **Excel, Word, PDF or PowerPoint** file with tables, totals and charts from a simple description, so even a small local model produces a clean report without writing code. Workers gather the facts with their tools first; figures are never invented.
-- **Works with small local models.** For Qwen3 8B or Llama 3.1 8B the engine sends only the tools a message needs, shortens the instructions, lowers the temperature and picks up tool calls the model writes as text. Claude is optional; with Claude and internet, workers can also search the web.
+- **Works with small local models.** For VariPhi SLM 8B and other small models the engine sends only the tools a message needs, shortens the instructions, lowers the temperature and picks up tool calls the model writes as text. Claude is optional; with Claude and internet, workers can also search the web.
 - **Skills** in the Agent Skills format: know-how a worker loads only when a task needs it. Ships with shift handover, incident investigation (5 whys), safety announcements, data reports and SOP writing; add your own, or let workers propose new ones for approval.
 - **Guardrails enforced in code**: outside data can never give instructions (prompt-injection shield), messages per person per hour, blocked words, ID and card numbers hidden, daily model budget per worker, API calls only to allowed hosts, and every change to the outside world waits for a person.
 - **Rules for every worker** (company tone, who decides what) on top of each worker's own instructions.
@@ -54,6 +54,7 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 **Integrations**
 - Ready-made catalog of 31 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, ThingsBoard, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
 - Nothing is connected by default: each module and integration is added when you need it.
+- **Sign in instead of pasting tokens**: press *Sign in* on a card and log in at the vendor (OAuth with PKCE). Most MCP servers register the app on their own; REST APIs use the vendor's sign-in page with an app you make there. Access is renewed on its own, and stored encrypted.
 
 **Show it**
 - **Live view**: a full-screen picture of the workers and systems, moving as things happen. Show all workers or one; put it on a TV with a read-only link.
@@ -74,7 +75,7 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 | ![Team live](docs/screenshots/team-live.png) **Team live**: the activity log, one worker at a time | ![One worker](docs/screenshots/live-one-worker.png) **Live view for one worker** |
 | ![Excel in chat](docs/screenshots/excel-in-chat.png) **Reports from the chat**: Excel, Word, PDF or PowerPoint, made on the platform, downloaded from the chat | ![Custom step](docs/screenshots/custom-step.png) **Custom nodes**: your own Python or API node, tested on the platform sandbox before saving |
 | ![Agent settings](docs/screenshots/agent-guardrails.png) **Agent**: sandbox status, rules for every worker, guardrails, model use | ![Skills](docs/screenshots/skills.png) **Skills**: know-how workers load when a task needs it |
-| ![Worker tools](docs/screenshots/worker-tools.png) **Worker tools**: local tools (Python, reports, enterprise systems) on by default; internet extras only where you tick them | |
+| ![Worker tools](docs/screenshots/worker-tools.png) **Worker tools**: local tools (Python, reports, enterprise systems) on by default; internet extras only where you tick them | ![Sign in](docs/screenshots/integration-signin.png) **Sign in to integrations**: log in at the vendor instead of pasting tokens; access renews on its own |
 | ![Dark mode](docs/screenshots/dark-chat.png) **Dark mode** | ![Live view dark](docs/screenshots/live-view-dark.png) **Live view, dark** |
 
 ## Quick start
@@ -91,7 +92,7 @@ docker compose up -d --build
 
 Open http://localhost:3000 and sign in as `admin` with the password that `setup.sh` printed (`grep ADMIN_PASSWORD .env` shows it again). Then:
 
-1. **Settings → Model**. On-prem with a local model: run `./scripts/pull-model.sh` (starts Ollama and pulls `qwen3:8b`), then choose **Local model (Ollama on this server)**, pick the model, **Test**, **Save**. With Claude: paste an API key from console.anthropic.com, pick a model (**Load models** lists them), **Test**, **Save**. OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, vLLM or LM Studio work too. Each worker can use its own model (Edit worker → Model).
+1. **Settings → Model**. With a local model on a Mac or Windows PC: install the Ollama app from ollama.com, run `ollama pull qwen3:8b` for **VariPhi SLM 8B** (or `ollama pull qwen3:4b` for VariPhi SLM 4B on an 8 GB laptop), then choose **Local model**, pick the model, **Test**, **Save**. On a Linux server you can instead run `./scripts/pull-model.sh` (Ollama in Docker) and choose **Local model (Docker)**. With Claude: paste an API key from console.anthropic.com, pick a model (**Load models** lists them), **Test**, **Save**. OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, vLLM or LM Studio work too. Each worker can use its own model (Edit worker → Model).
 2. With the sample enterprise on: **Control panel → Simulate an alert → Person in conveyor zone**. The Brain runs the workflow; open **Live view** to watch it.
 3. Chat with a worker: "enterprise status", "who is on shift?", "look at camera 14", *"Make a PDF report of today's jobs with a chart by status"*, or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
 

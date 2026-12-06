@@ -156,7 +156,7 @@ app.get("/api/config", async (req) => {
     product: site.product_name, company: site.company, brand: { ...brand, logo: logoFile && existsSync(logoFile) ? "/brand/logo.svg" : null }, site: site.site, theme: site.theme, pages: site.pages ?? {},
     workers: (await loadWorkers()).map((w) => ({ id: w.id, name: w.name, code: w.code, initials: w.initials, about: w.about, status: w.status, kind: w.kind, core: w.core, model: w.model })),
     user: { username: req.session.u, name: req.session.n, role: req.session.r }, login: LOGIN,
-    engine: status ? { ok: true, model: status.model, pending_approvals: status.pending_approvals, open_proposals: status.open_proposals } : { ok: false }
+    engine: status ? { ok: true, model: status.model, model_names: status.model_names, pending_approvals: status.pending_approvals, open_proposals: status.open_proposals } : { ok: false }
   };
 });
 
@@ -311,6 +311,30 @@ pass("POST", "/people/import", { adminOnly: true }); pass("POST", "/people/:id/c
 
 pass("GET", "/integrations", { adminOnly: true }); pass("POST", "/integrations/test", { adminOnly: true });
 pass("PUT", "/integrations/connectors/:id", { adminOnly: true }); pass("DELETE", "/integrations/connectors/:id", { adminOnly: true });
+pass("POST", "/integrations/connectors/:id/signin", { adminOnly: true }); pass("POST", "/integrations/connectors/:id/signout", { adminOnly: true });
+
+// Where a vendor sends the admin back after "Sign in with …". The engine swaps the code for tokens;
+// this small page tells the Integrations screen and closes itself.
+app.get("/oauth/callback", async (req, reply) => {
+  const q = req.query ?? {};
+  const s = readSession(req);
+  const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const page = (ok, title, text, extra = {}) => reply.type("text/html; charset=utf-8").header("cache-control", "no-store").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title><style>body{font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#fff;color:#18181b}
+main{max-width:440px;padding:32px;text-align:center}h1{font-size:22px;margin:0 0 8px}.ok{color:#2b8a3e}.bad{color:#c92a2a}p{color:#52525b}
+@media(prefers-color-scheme:dark){body{background:#111113;color:#f4f4f5}p{color:#a1a1aa}}</style></head>
+<body><main><h1 class="${ok ? "ok" : "bad"}">${esc(title)}</h1><p>${esc(text)}</p><p><a href="/">Back to the app</a></p></main>
+<script>try{if(window.opener){window.opener.postMessage(${JSON.stringify({ type: "afw-signin", ok, text, ...extra }).replace(/</g, "\\u003c")}, location.origin);${ok ? "setTimeout(function(){window.close()},1200);" : ""}}}catch(e){}</script></body></html>`);
+  if (LOGIN && (!s || s.r !== "admin")) return page(false, "Please sign in to the app first", "Sign in to the app as an admin, then press Sign in on the integration again.");
+  req.session = s;
+  try {
+    const r = await brain("/api/integrations/oauth/callback", { method: "POST", req, timeout: 30000,
+      body: { state: q.state, code: q.code, error: q.error, error_description: q.error_description } });
+    return page(true, `Connected to ${r.name}`, r.error ? `Signed in, but connecting failed: ${r.error}` : `Signed in. Workers can use ${r.tools} tools from ${r.name}. You can close this window.`, { id: r.id });
+  } catch (e) {
+    return page(false, "Sign-in did not finish", e.message);
+  }
+});
 pass("PUT", "/integrations/modules/:id", { adminOnly: true });
 pass("PUT", "/integrations/inboxes/:id", { adminOnly: true }); pass("DELETE", "/integrations/inboxes/:id", { adminOnly: true }); pass("POST", "/integrations/inboxes/test", { adminOnly: true }); pass("POST", "/live/link", { adminOnly: true });
 

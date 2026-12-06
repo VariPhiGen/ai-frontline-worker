@@ -15,6 +15,14 @@ export function makeProvider(cfg = {}) {
   return offlineProvider();
 }
 
+// Local models are shown under VariPhi names; the id is what the model server (Ollama) knows them by.
+const LOCAL_LABELS = {
+  "qwen3:8b": "VariPhi SLM 8B · recommended, works with tools (~5 GB)",
+  "qwen3:4b": "VariPhi SLM 4B · for 8 GB laptops",
+  "qwen3:14b": "VariPhi SLM 14B · stronger, needs 16 GB or more",
+  "qwen2.5vl:7b": "VariPhi Vision 7B · can look at camera stills"
+};
+
 export const PRESETS = [
   { id: "claude", label: "Claude (Anthropic)", provider: "anthropic", base_url: "https://api.anthropic.com", models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
     labels: { "claude-sonnet-5-5": "Claude Sonnet 5.5 · balanced (recommended)", "claude-opus-5-5": "Claude Opus 5.5 · most capable, for the Brain", "claude-haiku-5-5": "Claude Haiku 5.5 · fast and low cost", "claude-fable-5-2": "Claude Fable 5.2 · top tier" }, needs_key: true },
@@ -24,9 +32,11 @@ export const PRESETS = [
   { id: "deepseek", label: "DeepSeek", provider: "openai", base_url: "https://api.deepseek.com/v1", models: [], needs_key: true },
   { id: "mistral", label: "Mistral", provider: "openai", base_url: "https://api.mistral.ai/v1", models: [], needs_key: true },
   { id: "openrouter", label: "OpenRouter (many models)", provider: "openai", base_url: "https://openrouter.ai/api/v1", models: [], needs_key: true },
-  { id: "ollama", label: "Local model (Ollama on this server, on-prem)", provider: "openai", base_url: "http://llm:11434/v1", models: ["qwen3:8b", "qwen2.5:7b", "llama3.1:8b", "qwen3:14b", "qwen2.5vl:7b"], small: true,
-    labels: { "qwen3:8b": "Qwen3 8B · best small all-rounder with tools (recommended, ~6 GB)", "qwen2.5:7b": "Qwen2.5 7B · reliable tool calling, light", "llama3.1:8b": "Llama 3.1 8B · good English, tools", "qwen3:14b": "Qwen3 14B · stronger, needs a GPU with 16 GB", "qwen2.5vl:7b": "Qwen2.5-VL 7B · can look at camera stills" }, needs_key: false },
-  { id: "vllm", label: "Local model server (vLLM, LM Studio, llama.cpp)", provider: "openai", base_url: "http://llm:8000/v1", models: [], small: true, needs_key: false },
+  { id: "ollama-host", label: "Local model", provider: "openai", base_url: "http://host.docker.internal:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b"], small: true,
+    labels: LOCAL_LABELS, needs_key: false },
+  { id: "ollama", label: "Local model (Docker)", provider: "openai", base_url: "http://llm:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b", "qwen2.5vl:7b"], small: true,
+    labels: LOCAL_LABELS, needs_key: false },
+  { id: "vllm", label: "Local model (other server: vLLM, LM Studio)", provider: "openai", base_url: "http://llm:8000/v1", models: [], small: true, labels: LOCAL_LABELS, needs_key: false },
   { id: "custom", label: "Other OpenAI-compatible", provider: "openai", base_url: "", models: [], needs_key: false },
   { id: "offline", label: "Offline (no model)", provider: "offline", base_url: "", models: [], needs_key: false }
 ];
@@ -112,6 +122,24 @@ export function serverToolsFor(caps, opts = {}) {
 }
 
 /** Plain-language hint for the usual Claude API errors. */
+/** Plain help when a local model server (Ollama, vLLM…) cannot be used. */
+export function localHelp(cfg, err, models) {
+  const base = String(cfg.baseUrl ?? "");
+  const host = (() => { try { return new URL(base).hostname; } catch { return ""; } })();
+  const m = String(err?.message ?? err ?? "").toLowerCase();
+  const name = cfg.model || "qwen3:8b";
+  if (/fetch failed|econnrefused|enotfound|eai_again|timeout|aborted|socket/.test(m)) {
+    if (host === "llm") return `No model server is running in Docker yet. On the server run: ./scripts/pull-model.sh ${name} — then Test again. (On a Mac, the Ollama app is faster: install it from ollama.com and pick "Ollama app on this computer".)`;
+    if (host === "host.docker.internal" || host === "localhost" || host === "127.0.0.1") return `Ollama is not running on this computer. Install it from ollama.com and open it, then in Terminal run: ollama pull ${name} — then Test again.`;
+    return `The model server at ${base} did not answer. Check the address, and that the server is running and reachable from this platform.`;
+  }
+  if (models?.length && cfg.model && !models.some((x) => x === cfg.model || x === `${cfg.model}:latest` || x.split(":")[0] === cfg.model)) {
+    return `The model server is running, but ${cfg.model} is not downloaded. Run: ${host === "llm" ? `./scripts/pull-model.sh ${cfg.model}` : `ollama pull ${cfg.model}`} (downloaded models: ${models.slice(0, 8).join(", ")}).`;
+  }
+  if (/not found|404/.test(m)) return `${name} is not downloaded on the model server. Run: ${host === "llm" ? `./scripts/pull-model.sh ${name}` : `ollama pull ${name}`}`;
+  return "";
+}
+
 export function explain(status, msg = "") {
   const m = String(msg).toLowerCase();
   if (status === 401) return " — the key was not accepted. Copy it again from console.anthropic.com → API keys (whole key, starts with sk-ant-), paste it, Save, then Test.";
@@ -349,4 +377,18 @@ function summarise(name, r) {
     case "home_assistant__haCallService": return `Done: ${JSON.stringify(d).slice(0, 200)}`;
     default: return "```\n" + JSON.stringify(d, null, 1).slice(0, 1200) + "\n```";
   }
+}
+
+/** The short name people see for a model id ("qwen3:8b" → "VariPhi SLM 8B"). */
+export function modelName(id) {
+  if (!id) return id;
+  const bare = String(id).replace(/:latest$/, "");
+  for (const p of PRESETS) { const l = p.labels?.[id] ?? p.labels?.[bare]; if (l) return l.split(" · ")[0]; }
+  return id;
+}
+/** All short names, for the screens. */
+export function modelNames() {
+  const out = {};
+  for (const p of PRESETS) for (const [k, v] of Object.entries(p.labels ?? {})) out[k] = v.split(" · ")[0];
+  return out;
 }

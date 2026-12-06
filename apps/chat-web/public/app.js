@@ -83,16 +83,25 @@
     pick(store("afw-worker") || (c.workers[1] && c.workers[1].id) || (c.workers[0] && c.workers[0].id));
   }).catch(function (e) { document.body.textContent = "Could not load: " + e.message; });
 
+  // Model ids shown under their names (e.g. qwen3:8b → VariPhi SLM 8B). Worker models may be "profile:model".
+  var MNAMES = {};
+  function modelLabel(v) {
+    if (!v) return v;
+    if (MNAMES[v]) return MNAMES[v];
+    var i = String(v).indexOf(":"), rest = i > 0 ? String(v).slice(i + 1) : "";
+    return MNAMES[rest] || (rest && !/^\d/.test(rest) ? rest : v);
+  }
   function engineStatus(e) {
     var s = $("status");
+    if (e && e.model_names) MNAMES = e.model_names;
     if (!e || !e.ok) { s.textContent = "● Worker engine not reachable"; s.style.color = "var(--red)"; return; }
     var m = e.model || {};
-    s.textContent = m.provider === "offline" ? "● Offline mode · add a model in Settings" : "● " + (m.model || "model") + (m.ready ? "" : " · key missing");
+    s.textContent = m.provider === "offline" ? "● Offline mode · add a model in Settings" : "● " + (m.name || modelLabel(m.model) || "model") + (m.ready ? "" : " · key missing");
     s.style.color = m.provider === "offline" || !m.ready ? "var(--muted)" : "var(--green)";
     var n = (e.pending_approvals || 0) + (e.open_proposals || 0);
     $("badge").hidden = !n; $("badge").textContent = n;
   }
-  setInterval(function () { api("GET", "/api/brain/status").then(function (s) { engineStatus({ ok: true, model: s.model, pending_approvals: s.pending_approvals, open_proposals: s.open_proposals }); }).catch(function () {}); }, 15000);
+  setInterval(function () { api("GET", "/api/brain/status").then(function (s) { engineStatus({ ok: true, model: s.model, model_names: s.model_names, pending_approvals: s.pending_approvals, open_proposals: s.open_proposals }); }).catch(function () {}); }, 15000);
 
   function renderWorkers() {
     $("workers").textContent = "";
@@ -134,7 +143,7 @@
     store("afw-worker", current.id);
     show("chat");
     Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.toggle("on", b.dataset.worker === current.id); });
-    $("wname").textContent = current.name; $("wcode").textContent = (current.code || "") + (current.status === "paused" ? " · paused" : "") + (current.model ? " · " + current.model : "");
+    $("wname").textContent = current.name; $("wcode").textContent = (current.code || "") + (current.status === "paused" ? " · paused" : "") + (current.model ? " · " + modelLabel(current.model) : "");
     $("wabout").textContent = current.about || "";
     $("wedit").hidden = cfg.user.role !== "admin";
     $("input").placeholder = "Message " + current.name + "…";
@@ -253,7 +262,7 @@
       h("div", { class: "cb" }, h("div", { class: "ct sm" }, (a.worker || a.worker_id) + " wants to: " + (a.title || a.tool)), h("div", { class: "cs" }, a.reason || ""), summary.length ? h("div", { class: "lines" }, summary) : null),
       foot);
   }
-  function engineRefresh() { api("GET", "/api/brain/status").then(function (s) { engineStatus({ ok: true, model: s.model, pending_approvals: s.pending_approvals, open_proposals: s.open_proposals }); }).catch(function () {}); }
+  function engineRefresh() { api("GET", "/api/brain/status").then(function (s) { engineStatus({ ok: true, model: s.model, model_names: s.model_names, pending_approvals: s.pending_approvals, open_proposals: s.open_proposals }); }).catch(function () {}); }
 
   function details(page, eventId) {
     var q = eventId ? "?event_id=" + encodeURIComponent(eventId) : "";

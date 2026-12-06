@@ -12,4 +12,4 @@ for m in "${models[@]}"; do
   docker compose --profile llm exec -T llm ollama pull "$m"
 done
 docker compose --profile llm exec -T llm ollama list
-echo "Done. In the app: Settings → Model → Local model (Ollama on this server) → pick ${models[0]} → Test → Save."
+echo "Done. In the app: Settings → Model → Local model (Docker) → pick ${models[0]} → Test → Save."

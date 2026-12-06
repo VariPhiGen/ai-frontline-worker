@@ -5,6 +5,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { env, loadConnectors, fillEnv } from "./config.mjs";
 import { isLocalUrl } from "./settings.mjs";
+import { McpSignIn, restSignIn } from "./oauth.mjs";
 import { runCode, makeReport, listFiles, fileResponse, writeFile, fileCard } from "./sandbox.mjs";
 import { el, mod, moduleBase, moduleConnected, fetchBytes, httpCall, moduleHeaders } from "./clients.mjs";
 import { authHeaders, parseArgs, parseEnv } from "./catalog.mjs";
@@ -436,7 +437,7 @@ export function toolsFromOpenApi(spec, { group, prefix, title, baseUrl, headers 
           }
           const base = typeof baseUrl === "function" ? baseUrl() : baseUrl;
           const url = base + p + (query.toString() ? `?${query}` : "");
-          return httpCall(url, method.toUpperCase(), method === "get" ? undefined : json, typeof headers === "function" ? headers() : headers);
+          return httpCall(url, method.toUpperCase(), method === "get" ? undefined : json, typeof headers === "function" ? await headers() : headers);
         }
       });
     }
@@ -490,9 +491,11 @@ export class Connectors {
   async toolsFor(c) {
     if (!/^[a-z0-9][a-z0-9_-]{0,30}$/i.test(c.id ?? "")) throw new Error("id: letters, digits, - and _ only");
     if (c.type === "openapi") {
-      const headers = authHeaders(c);
+      // Signed in: a fresh access token for every call (renewed when it runs out).
+      const headers = c.auth === "oauth" ? async () => ({ authorization: `Bearer ${await restSignIn.accessToken(this.ctx, c)}` }) : authHeaders(c);
+      const specHeaders = c.auth === "oauth" ? {} : headers;
       const spec = c.spec ? (typeof c.spec === "string" ? JSON.parse(c.spec) : c.spec)
-        : c.spec_url ? await httpCall(c.spec_url, "GET", undefined, headers)
+        : c.spec_url ? await httpCall(c.spec_url, "GET", undefined, specHeaders)
         : c.spec_file ? JSON.parse(readFileSync(c.spec_file, "utf8")) : null;
       if (!spec?.paths) throw new Error("no OpenAPI file (give its URL or upload it)");
       const base = (c.base_url || spec.servers?.[0]?.url || "").replace(/\/$/, "");
@@ -517,7 +520,8 @@ export class Connectors {
     } else {
       const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
       if (!/^https?:\/\//.test(c.url ?? "")) throw new Error("MCP server URL is missing");
-      const opts = { requestInit: { headers: authHeaders(c) } };
+      // Signed in (OAuth): the SDK adds the token, renews it, and asks for sign-in again when needed.
+      const opts = c.auth === "oauth" ? { authProvider: new McpSignIn(this.ctx, c) } : { requestInit: { headers: authHeaders(c) } };
       // Older servers (ThingsBoard, Grafana in SSE mode…) speak SSE: a URL ending in /sse, or a fallback.
       const sse = async () => {
         const { SSEClientTransport } = await import("@modelcontextprotocol/sdk/client/sse.js");
@@ -529,7 +533,12 @@ export class Connectors {
         const cl = await sse(); this.clients.set(c.id, cl); return cl;
       }
       try { await client.connect(new StreamableHTTPClientTransport(new URL(c.url), opts)); }
-      catch (e) { const cl = await sse().catch(() => { throw e; }); this.clients.set(c.id, cl); return cl; }
+      catch (e) {
+        if (e?.name === "UnauthorizedError" || /unauthori[sz]ed|401/i.test(e?.message ?? "")) {
+          throw new Error(c.auth === "oauth" ? "Not signed in yet (or the sign-in ran out). Press Sign in on its card." : "The server refused the token (401). Check it, or use Sign in instead.");
+        }
+        const cl = await sse().catch(() => { throw e; }); this.clients.set(c.id, cl); return cl;
+      }
     }
     this.clients.set(c.id, client);
     return client;

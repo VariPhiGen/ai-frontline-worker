@@ -207,8 +207,11 @@
             var st = c.status || {};
             var tpl = I.catalog.filter(function (t) { return t.id === c.template; })[0];
             return h("div", { class: "rowi" }, h("span", { class: "dot " + (st.ok ? "ok" : "bad") }), tpl ? logo(tpl) : null,
-              h("div", { class: "grow" }, h("b", null, (c.name || c.id) + " "), h("small", { class: "mono" }, c.id + " · " + (c.type === "mcp_stdio" ? "command" : c.type) + (c.read_only ? " · read-only" : "")), h("br"),
-                h("small", null, st.ok ? st.tools + " tools" : (st.error || "not connected"))),
+              h("div", { class: "grow" }, h("b", null, (c.name || c.id) + " "), h("small", { class: "mono" }, c.id + " · " + (c.type === "mcp_stdio" ? "command" : c.type) + (c.read_only ? " · read-only" : "") + (c.auth === "oauth" ? " · sign-in" : "")), h("br"),
+                h("small", null, st.ok ? st.tools + " tools" : (st.error || "not connected")),
+                c.signin ? h("small", { class: c.signin.signed_in ? "okt" : "muted" }, c.signin.signed_in ? " · signed in" : " · not signed in") : null),
+              c.auth === "oauth" ? h("button", { class: "copy", onclick: function () { signIn(c.id, c.name || c.id, function () { render(); }); } }, c.signin && c.signin.signed_in ? "Sign in again" : "Sign in") : null,
+              c.auth === "oauth" && c.signin && c.signin.signed_in ? h("button", { class: "copy", onclick: function () { if (confirm("Sign out of " + (c.name || c.id) + "? Workers lose its tools until someone signs in again.")) api("POST", "/api/integrations/connectors/" + c.id + "/signout", {}).then(draw).catch(function (e) { toast(e.message, true); }); } }, "Sign out") : null,
               c.origin === "app" ? h("button", { class: "copy", onclick: function () { connectorForm(I.catalog.filter(function (t) { return t.id === c.template; })[0] || { type: c.type, name: c.name, fields: [] }, c, I); } }, "Edit") : h("small", { class: "muted" }, "from connectors.json"),
               c.origin === "app" ? h("button", { class: "copy danger-t", onclick: function () { if (confirm("Remove " + (c.name || c.id) + "?")) api("DELETE", "/api/integrations/connectors/" + c.id).then(draw).catch(function (e) { toast(e.message, true); }); } }, "Remove") : null);
           }) : h("small", { class: "muted" }, "Nothing yet. Add one below."))),
@@ -243,6 +246,23 @@
     return ov;
   }
 
+  // Opens the vendor's sign-in page in a small window and waits for it to come back.
+  function signIn(id, name, onDone, win) {
+    win = win || window.open("about:blank", "afw-signin", "width=560,height=720");   // opened on the click, so it is not blocked
+    api("POST", "/api/integrations/connectors/" + encodeURIComponent(id) + "/signin", {}).then(function (r) {
+      if (r.connected) { if (win) win.close(); toast("Connected to " + name); onDone(true, "Connected"); return; }
+      if (!win) { location.href = r.url; return; }
+      win.location.href = r.url;
+      function back(e) {
+        if (e.origin !== location.origin || !e.data || e.data.type !== "afw-signin") return;
+        window.removeEventListener("message", back);
+        toast(e.data.ok ? "Signed in to " + name : e.data.text, !e.data.ok);
+        onDone(e.data.ok, e.data.text);
+      }
+      window.addEventListener("message", back);
+    }).catch(function (e) { if (win) win.close(); toast(e.message, true); onDone(false, e.message); });
+  }
+
   function connectorForm(tpl, cur, I) {
     var c = Object.assign({ type: tpl.type, template: tpl.id, name: tpl.name, enabled: true }, tpl.defaults || {}, cur || {});
     var idIn = inp(c.id || (tpl.id || "x").replace(/[^a-z0-9]/gi, "").slice(0, 12).toLowerCase(), "short name"); if (cur) idIn.disabled = true;
@@ -256,19 +276,75 @@
     var specIn = tpl.type === "openapi" ? h("textarea", { rows: "4", placeholder: "…or paste the OpenAPI file (JSON) here" }) : null;
     var ro = h("input", { type: "checkbox", checked: c.read_only ? "checked" : null }), en = h("input", { type: "checkbox", checked: c.enabled !== false ? "checked" : null });
     var res = h("div", { class: "cs" });
+
+    // How to connect: sign in at the vendor (OAuth), or paste a token / password.
+    var canSignIn = tpl.type === "mcp" || tpl.type === "openapi";
+    var mode = c.auth === "oauth" ? "oauth" : "token";
+    var oauthIn = {
+      client_id: inp(c.client_id, tpl.type === "openapi" ? "Client ID of the app you made at the vendor" : "Only if the vendor gave you one"),
+      client_secret: inp(c.client_secret, "Only if the vendor gave you one", "password"),
+      scope: inp(c.scope, "Optional, e.g. read write"),
+      authorize_url: inp(c.authorize_url, "e.g. https://accounts.zoho.in/oauth/v2/auth"),
+      token_url: inp(c.token_url, "e.g. https://accounts.zoho.in/oauth/v2/token")
+    };
+    var copyBtn = h("button", { type: "button", class: "copy", onclick: function () { navigator.clipboard && navigator.clipboard.writeText(I.redirect_url); toast("Copied"); } }, "Copy");
+    var oauthBox = h("div", { class: "stack" },
+      h("small", { class: "muted" }, tpl.type === "mcp"
+        ? "Press Sign in and log in at the vendor with an account that has the rights the workers need. Most servers register this app on their own; fill in an app ID only if the vendor asks for one."
+        : "Make an app at the vendor (their developer or API console), allow the return address below, and fill in its details."),
+      h("div", { class: "fgrid" },
+        tpl.type === "openapi" ? field("Sign-in page (authorize URL)", oauthIn.authorize_url) : null,
+        tpl.type === "openapi" ? field("Token URL", oauthIn.token_url) : null,
+        field("App client ID", oauthIn.client_id), field("App client secret", oauthIn.client_secret), field("Scopes", oauthIn.scope)),
+      h("div", { class: "rowi" }, h("small", null, "Return address to allow at the vendor: "), h("code", null, I.redirect_url || ""), copyBtn),
+      cur && cur.signin ? h("small", { class: cur.signin.signed_in ? "okt" : "muted" }, cur.signin.signed_in
+        ? "✓ Signed in" + (cur.signin.at ? " on " + new Date(cur.signin.at).toLocaleString() : "") + (cur.signin.can_renew ? " · renews on its own" : "")
+        : "Not signed in yet") : null);
+    var tokenRows = ["token", "header_name"].map(function (k) { return inputs[k] ? inputs[k].parentNode : null; }).filter(Boolean);
+    var tabT = h("button", { type: "button" }, "Token or password"), tabO = h("button", { type: "button" }, "Sign in");
+    var signBtn = h("button", { class: "btn primary", type: "button" }, "Save & sign in");
+    function setMode(m) {
+      mode = m;
+      tabT.className = m === "token" ? "on" : ""; tabO.className = m === "oauth" ? "on" : "";
+      oauthBox.hidden = m !== "oauth"; signBtn.hidden = m !== "oauth";
+      tokenRows.forEach(function (r) { r.hidden = m === "oauth"; });
+    }
+    tabT.onclick = function () { setMode("token"); }; tabO.onclick = function () { setMode("oauth"); };
+
     function collect() {
-      var o = { id: idIn.value.trim(), name: nameIn.value.trim() || tpl.name, type: tpl.type, template: tpl.id, auth: c.auth, read_only: ro.checked, enabled: en.checked };
+      var o = { id: idIn.value.trim(), name: nameIn.value.trim() || tpl.name, type: tpl.type, template: tpl.id, auth: canSignIn && mode === "oauth" ? "oauth" : (c.auth === "oauth" ? (tpl.defaults || {}).auth_token || "bearer" : c.auth), read_only: ro.checked, enabled: en.checked };
       Object.keys(inputs).forEach(function (k) { o[k] = inputs[k].value; });
+      if (canSignIn && mode === "oauth") Object.keys(oauthIn).forEach(function (k) { if (oauthIn[k].value.trim()) o[k] = oauthIn[k].value.trim(); });
       if (specIn && specIn.value.trim()) o.spec = specIn.value.trim(); else if (cur && cur.spec) o.spec = cur.spec;
       return o;
     }
+    function saveIt() {
+      var o = collect(); if (!o.id) { toast("Give it a short name", true); return Promise.reject(new Error("no id")); }
+      return api("PUT", "/api/integrations/connectors/" + encodeURIComponent(o.id), o).then(function () { return o; });
+    }
+    signBtn.onclick = function () {
+      var o = collect(); if (!o.id) return toast("Give it a short name", true);
+      var win = window.open("about:blank", "afw-signin", "width=560,height=720");
+      if (win) win.document.write("<p style='font:16px system-ui;padding:24px'>Opening " + (o.name || "").replace(/</g, "&lt;") + " sign-in…</p>");
+      res.textContent = "Opening the sign-in page…"; res.className = "cs";
+      saveIt().then(function () {
+        signIn(o.id, o.name, function (ok, text) {
+          res.className = "cs " + (ok ? "okt" : "errt");
+          res.textContent = ok ? "✓ " + text : "✗ " + text;
+          if (ok) { ov.remove(); render(); }
+        }, win);
+      }).catch(function (e) { if (win) win.close(); res.className = "cs errt"; res.textContent = "✗ " + e.message; });
+    };
+
     var ov = overlay((cur ? "Edit " : "Add ") + tpl.name, tpl.notes, h("div", { class: "stack" },
       h("div", { class: "fgrid" }, field("Short name", idIn, "Used in tool names, e.g. sap"), field("Name", nameIn)),
-      h("div", { class: "fgrid" }, fields), specIn ? field("OpenAPI file", specIn) : null,
+      canSignIn ? h("div", { class: "chips" }, h("span", { class: "muted" }, "Connect with: "), tabO, tabT) : null,
+      h("div", { class: "fgrid" }, fields), canSignIn ? oauthBox : null, specIn ? field("OpenAPI file", specIn) : null,
       h("div", { class: "checks" }, h("label", { class: "check" }, ro, h("span", null, "Read-only (workers can look, not change)")), h("label", { class: "check" }, en, h("span", null, "On"))),
       tpl.docs ? h("small", null, "Docs: ", h("a", { href: tpl.docs, target: "_blank", rel: "noopener" }, tpl.docs)) : null,
       res,
       h("div", { class: "factions" },
+        signBtn,
         h("button", { class: "btn", type: "button", onclick: function () {
           res.textContent = "Connecting…"; res.className = "cs";
           api("POST", "/api/integrations/test", collect()).then(function (r) {
@@ -276,11 +352,11 @@
             res.textContent = r.ok ? "✓ Connected in " + r.ms + " ms · " + r.tools + " tools" + (r.writes ? " (" + r.writes + " can change things — they need approval)" : "") + (r.sample.length ? ": " + r.sample.join(", ") : "") : "✗ " + r.error;
           });
         } }, "Test"),
-        h("button", { class: "btn primary", type: "button", onclick: function () {
-          var o = collect(); if (!o.id) return toast("Give it a short name", true);
-          api("PUT", "/api/integrations/connectors/" + encodeURIComponent(o.id), o).then(function () { toast("Saved · workers can use it now"); ov.remove(); render(); }).catch(function (e) { toast(e.message, true); });
+        h("button", { class: "btn", type: "button", onclick: function () {
+          saveIt().then(function () { toast("Saved · workers can use it now"); ov.remove(); render(); }).catch(function (e) { if (e.message !== "no id") toast(e.message, true); });
         } }, "Save"),
         h("button", { class: "btn", type: "button", onclick: function () { ov.remove(); } }, "Cancel"))));
+    if (canSignIn) setMode(mode);
   }
 
   var MAP_KEYS = [["alert", "Alert type", "e.g. event.type"], ["zone", "Zone", "e.g. source.zone"], ["camera", "Camera", "e.g. camera.id"], ["confidence", "Confidence (0–1 or %)", "e.g. score"], ["text", "Description", "e.g. message"], ["snapshot_id", "Snapshot", "e.g. image_id"]];

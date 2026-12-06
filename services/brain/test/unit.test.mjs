@@ -311,3 +311,13 @@ test("alerts with no workflow: one Brain run at a time, repeats dropped, bursts 
   assert.equal(calls.length, 2);              // the 9 that waited are handed over as one list
   assert.match(calls[1], /^9 alerts with no workflow/);
 });
+
+test("local models: Test explains what to do in plain words", async () => {
+  const { localHelp, PRESETS } = await import("../src/llm.mjs");
+  const fail = new Error("fetch failed");
+  assert.match(localHelp({ baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3:8b" }, fail, []), /Install it from ollama\.com.*ollama pull qwen3:8b/);
+  assert.match(localHelp({ baseUrl: "http://llm:11434/v1", model: "qwen3:8b" }, fail, []), /pull-model\.sh qwen3:8b/);
+  assert.match(localHelp({ baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3:8b" }, null, ["llama3.1:8b"]), /qwen3:8b is not downloaded\. Run: ollama pull qwen3:8b/);
+  assert.equal(localHelp({ baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3:8b" }, null, ["qwen3:8b"]), "");
+  assert.ok(PRESETS.find((p) => p.id === "ollama-host").small);
+});

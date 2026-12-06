@@ -4,7 +4,7 @@ import { env, loadSite } from "./config.mjs";
 import { PRESETS } from "./llm.mjs";
 import { setModuleOverrides } from "./clients.mjs";
 
-const SECRET_FIELDS = new Set(["api_key", "token", "app_secret", "secret", "verify_token"]);
+const SECRET_FIELDS = new Set(["api_key", "token", "app_secret", "secret", "verify_token", "client_secret", "access_token", "refresh_token", "id_token"]);
 const KEY = createHash("sha256").update(process.env.SETTINGS_KEY || process.env.EVENT_LOG_TOKEN || "afw-dev-only-key").digest();
 
 export function encrypt(text) {
@@ -59,6 +59,7 @@ export function defaults() {
     live: { token: null },
     modules: {},
     connectors: [],
+    oauth: {},
     inboxes: [],
     // Claude-side capabilities. Switch off for sites that must not send data outside (on-prem).
     capabilities: { cloud: env.offlineOnly ? false : true, allowed_domains: [], blocked_domains: [], max_searches: 5, max_fetches: 5 },
@@ -104,7 +105,7 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
     if (section === "model") for (const pr of next.profiles ?? []) for (const k of Object.keys(pr)) if (k.startsWith("_")) delete pr[k]; // screen-only fields

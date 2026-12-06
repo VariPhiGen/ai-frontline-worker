@@ -2,13 +2,15 @@
 // an OpenAI-compatible endpoint and an MCP server so outside apps and agents can talk to the workers.
 import { Skills, CustomSteps, Usage } from "./extras.mjs";
 import { runCode, fileResponse, health as sandboxHealth, sessionOf } from "./sandbox.mjs";
+import { isLocalUrl } from "./settings.mjs";
+import { startSignIn, finishSignIn, takeState, signOut, status as signInStatus, redirectUrl as oauthRedirect } from "./oauth.mjs";
 import { WorkflowKit } from "./workflow-kit.mjs";
 import Fastify from "fastify";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { env, loadSite, loadKeys } from "./config.mjs";
 import { connect, migrate, activity } from "./db.mjs";
 import { el } from "./clients.mjs";
-import { makeProvider, listModels } from "./llm.mjs";
+import { makeProvider, listModels, localHelp, modelName, modelNames } from "./llm.mjs";
 import { Tools, searchMemory } from "./tools.mjs";
 import { Agent } from "./agent.mjs";
 import { Approvals, Routines, Proposals } from "./services.mjs";
@@ -122,7 +124,8 @@ export async function buildApp(opts = {}) {
     const s = await ctx.settings.get();
     const main = await ctx.settings.modelFor({});
     return {
-      model: { provider: main.provider, model: main.model, profile: main.profile, ready: main.provider === "offline" || (main.provider === "anthropic" ? !!main.apiKey : !!main.baseUrl) },
+      model: { provider: main.provider, model: main.model, name: modelName(main.model), profile: main.profile, ready: main.provider === "offline" || (main.provider === "anthropic" ? !!main.apiKey : !!main.baseUrl) },
+      model_names: modelNames(),
       channels: await ctx.channels.status(),
       tools: ctx.tools.all.length,
       groups: ctx.tools.groups(),
@@ -291,7 +294,9 @@ export async function buildApp(opts = {}) {
     const status = Object.fromEntries(ctx.tools.connectors.summary().map((c) => [c.id, c]));
     return {
       catalog: CATALOG,
-      connectors: (await ctx.tools.connectors.configured()).map((c) => ({ ...c, token: masked(c.token), spec: undefined, status: status[c.id] ?? null })),
+      connectors: await Promise.all((await ctx.tools.connectors.configured()).map(async (c) => ({ ...c, token: masked(c.token), client_secret: masked(c.client_secret), spec: undefined, status: status[c.id] ?? null,
+        signin: c.auth === "oauth" ? await signInStatus(ctx, c.id) : null }))),
+      redirect_url: oauthRedirect(),
       modules: (site.modules ?? []).map((m) => {
         const o = s.modules?.[m.id] ?? {};
         return { id: m.id, name: m.name, role: m.role, connection: m.connection, url: o.url || process.env[m.base_url_env] || "", from: o.url ? "app" : process.env[m.base_url_env] ? ".env" : "none", token: masked(o.token || process.env[`${m.id.toUpperCase()}_TOKEN`]), health_path: m.health_path };
@@ -321,14 +326,51 @@ export async function buildApp(opts = {}) {
     if (!/^[a-z0-9][a-z0-9_-]{0,30}$/i.test(body.id)) throw Object.assign(new Error("Short name: letters, digits, - and _ only"), { status: 422 });
     const i = list.findIndex((x) => x.id === body.id);
     body.token = keepSecret(body.token, i >= 0 ? list[i].token : "");
+    body.client_secret = keepSecret(body.client_secret, i >= 0 ? list[i].client_secret : "");
     if (i >= 0) list[i] = body; else list.push(body);
     await ctx.settings.save("connectors", list, who(req).user);
     await ctx.tools.load();
     await activity(db, null, "settings", `${who(req).user} saved integration ${body.name ?? body.id}`);
     return integrations();
   });
+  // ── Sign in with … (OAuth) ──
+  const connectorById = async (id) => {
+    const c = (await ctx.tools.connectors.configured()).find((x) => x.id === id) ?? ((await ctx.settings.get()).connectors ?? []).find((x) => x.id === id);
+    if (!c) throw Object.assign(new Error("Save the integration first, then sign in"), { status: 404 });
+    return c;
+  };
+  app.post("/api/integrations/connectors/:id/signin", A, async (req) => {
+    const c = await connectorById(req.params.id);
+    try {
+      const r = await startSignIn(ctx, { ...c, auth: "oauth" });
+      if (r.connected) await ctx.tools.load();
+      return r;
+    } catch (e) {
+      throw Object.assign(new Error(`Could not start sign-in with ${c.name ?? c.id}: ${e.message}`), { status: e.status ?? 502 });
+    }
+  });
+  app.post("/api/integrations/oauth/callback", A, async (req, reply) => {
+    const b = req.body ?? {};
+    const id = takeState(b.state);
+    if (!id) return reply.code(400).send({ error: "This sign-in link has expired or was already used. Press Sign in again." });
+    const c = await connectorById(id);
+    if (b.error) return reply.code(400).send({ error: `${c.name ?? c.id} did not allow it: ${b.error_description || b.error}` });
+    try { await finishSignIn(ctx, { ...c, auth: "oauth" }, String(b.code ?? "")); }
+    catch (e) { return reply.code(502).send({ error: `${c.name ?? c.id}: ${e.message}` }); }
+    await ctx.tools.load();
+    await activity(db, null, "settings", `${who(req).user} signed in to ${c.name ?? c.id}`);
+    const st = ctx.tools.connectors.summary().find((x) => x.id === id);
+    return { ok: true, id, name: c.name ?? c.id, tools: st?.tools ?? 0, error: st?.ok === false ? st.error : null };
+  });
+  app.post("/api/integrations/connectors/:id/signout", A, async (req) => {
+    await signOut(ctx, req.params.id);
+    await ctx.tools.load();
+    await activity(db, null, "settings", `${who(req).user} signed out of ${req.params.id}`);
+    return integrations();
+  });
   app.delete("/api/integrations/connectors/:id", A, async (req) => {
     const s = await ctx.settings.get();
+    await signOut(ctx, req.params.id).catch(() => {});
     await ctx.settings.save("connectors", (s.connectors ?? []).filter((x) => x.id !== req.params.id), who(req).user);
     await ctx.tools.load();
     return integrations();
@@ -441,7 +483,7 @@ export async function buildApp(opts = {}) {
     const key = !b.api_key || String(b.api_key).startsWith("••••") ? stored.api_key : String(b.api_key).trim();
     if (b.provider === "offline") return { models: [] };
     try { return { models: (await listModels({ provider: b.provider, baseUrl: b.base_url, apiKey: key })).slice(0, 200) }; }
-    catch (err) { return { models: [], error: err.message }; }
+    catch (err) { return { models: [], error: (b.provider === "openai" && isLocalUrl(b.base_url) ? localHelp({ baseUrl: b.base_url }, err, []) : "") || err.message }; }
   });
   app.post("/api/settings/model/test", A, async (req) => {
     const b = req.body ?? {};
@@ -453,10 +495,15 @@ export async function buildApp(opts = {}) {
     const t0 = Date.now();
     try {
       const models = await listModels(cfg).catch(() => []);
+      const local = cfg.provider === "openai" && isLocalUrl(cfg.baseUrl);
+      if (local && models.length && cfg.model) { const help = localHelp(cfg, null, models); if (help) return { ok: false, error: help, ms: Date.now() - t0, models }; }
       const p = makeProvider(cfg);
       const r = await p.create({ system: "Reply with exactly: OK", messages: [{ role: "user", content: [{ type: "text", text: "Say OK" }] }], tools: [], model: cfg.model, maxTokens: 20 });
       return { ok: true, reply: r.content.filter((x) => x.type === "text").map((x) => x.text).join("").slice(0, 100), ms: Date.now() - t0, models: models.slice(0, 50) };
-    } catch (err) { return { ok: false, error: err.message, ms: Date.now() - t0 }; }
+    } catch (err) {
+      const help = cfg.provider === "openai" && isLocalUrl(cfg.baseUrl) ? localHelp(cfg, err, []) : "";
+      return { ok: false, error: help || err.message, ms: Date.now() - t0 };
+    }
   });
   app.get("/api/users", A, async () => ctx.users.list());
   app.post("/api/users", A, async (req) => ctx.users.upsert(req.body ?? {}, { create: true }));
