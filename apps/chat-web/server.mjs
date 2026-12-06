@@ -161,8 +161,39 @@ app.post("/api/cards", async (req) => {
   const cards = [];
   for (const id of [...new Set(text.match(/EV-\d{8}-\d{4}/g) ?? [])].slice(0, 3)) { try { cards.push(jobCard(await el(`/api/runs/${id}`))); } catch { /* not found */ } }
   for (const id of [...new Set(text.match(/FU-\d{4}/g) ?? [])].slice(0, 3)) { try { cards.push(followUpCard(await el(`/api/followups/${id}`))); } catch { /* not found */ } }
+  for (const id of [...new Set(text.match(/PR-\d{4}/g) ?? [])].slice(0, 3)) { try { cards.push(await proposalCard(id, req)); } catch { /* not found */ } }
   return cards;
 });
+/** A proposed workflow change, with what it adds, removes and changes compared with the live version. */
+async function proposalCard(id, req) {
+  const p = await brain(`/api/proposals/${id}`, { req });
+  let before = null;
+  if (p.workflow_id) { try { before = await el(`/api/workflows/${encodeURIComponent(p.workflow_id)}`); } catch { /* new workflow */ } }
+  return { kind: "proposal", id: p.id, title: p.title, detail: p.detail, status: p.status, by: p.worker_id, workflow_id: p.workflow_id,
+    version: before?.version ?? null, spec: p.spec, diff: p.spec ? diffSpecs(before, p.spec) : null, admin: req.session?.r === "admin" };
+}
+function diffSpecs(a, b) {
+  const label = (s) => s.name || s.id;
+  const A = new Map((a?.steps ?? []).map((s) => [s.id, s])), B = new Map((b?.steps ?? []).map((s) => [s.id, s]));
+  const skip = new Set(["new_in"]);
+  const clean = (s) => JSON.stringify(Object.fromEntries(Object.entries(s).filter(([k]) => !skip.has(k)).sort()));
+  const out = { added: [], removed: [], changed: [], paths: [] };
+  for (const [id, s] of B) if (!A.has(id)) out.added.push(label(s));
+  for (const [id, s] of A) if (!B.has(id)) out.removed.push(label(s));
+  for (const [id, s] of B) {
+    const o = A.get(id); if (!o || clean(o) === clean(s)) continue;
+    const keys = [...new Set([...Object.keys(o), ...Object.keys(s)])].filter((k) => !skip.has(k) && JSON.stringify(o[k]) !== JSON.stringify(s[k]));
+    out.changed.push(`${label(s)}: ${keys.map((k) => `${k} ${o[k] === undefined ? "added" : s[k] === undefined ? "removed" : `${short(o[k])} → ${short(s[k])}`}`).join(", ")}`);
+  }
+  const ek = (e) => `${e.from}|${e.on}|${e.to}`, name = (m, id) => label(m.get(id) ?? { id });
+  const ea = new Set((a?.edges ?? []).map(ek)), eb = new Set((b.edges ?? []).map(ek));
+  for (const e of b.edges ?? []) if (!ea.has(ek(e))) out.paths.push(`+ ${name(B, e.from)} → ${name(B, e.to)} (${e.on})`);
+  for (const e of a?.edges ?? []) if (!eb.has(ek(e))) out.paths.push(`− ${name(A, e.from)} → ${name(A, e.to)} (${e.on})`);
+  if (JSON.stringify(a?.trigger ?? null) !== JSON.stringify(b.trigger ?? null) && a) out.changed.push(`Starts on: ${short(a.trigger)} → ${short(b.trigger)}`);
+  out.new_workflow = !a;
+  return out;
+}
+const short = (v) => { const t = typeof v === "string" ? v : JSON.stringify(v); return t && t.length > 40 ? t.slice(0, 39) + "…" : t; };
 function jobCard(run) {
   const steps = run.spec.steps.map((s) => ({ name: s.name ?? s.id, status: run.state[s.id]?.status ?? "pending", new: !!(s.new_in && s.new_in === run.version) }));
   const waiting = steps.find((s) => s.status === "running" || s.status === "waiting");
@@ -228,7 +259,8 @@ const pass = (method, path, { adminOnly = false, target = (req) => path.replace(
 pass("GET", "/brain/status");
 pass("GET", "/threads"); pass("GET", "/threads/:id"); pass("DELETE", "/threads/:id");
 pass("GET", "/approvals"); pass("POST", "/approvals/:id", { adminOnly: true });
-pass("GET", "/proposals"); pass("POST", "/proposals/:id", { adminOnly: true });
+pass("GET", "/proposals"); pass("GET", "/proposals/:id"); pass("POST", "/proposals/:id", { adminOnly: true }); pass("PUT", "/proposals", { adminOnly: true });
+app.get("/api/proposal-card/:id", async (req, reply) => { try { return await proposalCard(req.params.id, req); } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); } });
 pass("GET", "/routines"); pass("POST", "/routines"); pass("PATCH", "/routines/:id"); pass("DELETE", "/routines/:id"); pass("POST", "/routines/:id/run");
 pass("GET", "/memories"); pass("POST", "/memories"); pass("DELETE", "/memories/:id");
 pass("GET", "/activity"); pass("GET", "/tools"); pass("GET", "/tool-groups");

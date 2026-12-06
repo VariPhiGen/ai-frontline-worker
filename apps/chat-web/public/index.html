@@ -20,7 +20,6 @@
       <button class="item ctl admin-only" id="nav-settings"><span class="av">⚙</span>Settings</button>
       <button class="item ctl" id="nav-reviews"><span class="av">✓</span>Reviews<span class="badge" id="rbadge" hidden></span></button>
       <button class="item ctl" id="nav-people"><span class="av">☎</span>People</button>
-      <button class="item ctl admin-only" id="nav-flows"><span class="av">⇄</span>Workflows</button>
       <div class="sec">Workers <span class="wcount" id="wcount"></span></div>
       <input class="wsearch" id="wsearch" placeholder="Find a worker…" aria-label="Find a worker">
       <div id="workers"></div>
@@ -47,13 +46,12 @@
       <section class="control" id="settings" hidden></section>
       <section class="control" id="reviews" hidden></section>
       <section class="control" id="people" hidden></section>
-      <section class="control" id="flows" hidden></section>
       <section class="chat" id="chat">
         <div class="thread" id="thread">
           <div class="head"><h1 id="wname">Worker</h1><span class="mono muted" id="wcode"></span>
             <span class="grow"></span>
             <button class="btn small-edit" id="wnew" type="button">New chat</button>
-            <a class="btn small-edit" id="wlive" target="_blank" rel="noopener">Live view</a><button class="btn small-edit" id="wedit" type="button">Edit worker</button></div>
+            <button class="btn small-edit" id="wflows" type="button">Workflows</button><a class="btn small-edit" id="wlive" target="_blank" rel="noopener">Live view</a><button class="btn small-edit" id="wedit" type="button">Edit worker</button></div>
           <p class="muted" id="wabout"></p>
           <div id="msgs" aria-live="polite"></div>
         </div>
@@ -68,6 +66,7 @@
           <div class="attached" id="attached" hidden></div>
         </div>
       </section>
+      <section class="details wfpanel" id="flows" hidden></section>
       <section class="details" id="details" hidden>
         <div class="dh"><b id="dtitle">Details</b><span class="grow"></span>
           <a id="dopen" target="_blank" rel="noopener">Open full screen ↗</a>

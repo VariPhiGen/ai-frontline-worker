@@ -179,13 +179,25 @@ export class Routines {
 // ── Proposals (learning, with a person in charge) ─────────
 export class Proposals {
   constructor(ctx) { this.ctx = ctx; }
-  async create({ worker_id, workflow_id, event_id, title, detail, spec }) {
+  async create({ worker_id, workflow_id, event_id, title, detail, spec, by }) {
+    const { el } = await import("./clients.mjs");
+    if (spec) {
+      // Check the new version is a valid workflow before anyone is asked to approve it.
+      const v = await el("/api/workflows/validate", "POST", spec);
+      if (v && v.ok === false) throw err(422, `This workflow would not run: ${(v.errors ?? []).join("; ")}`);
+      workflow_id ??= spec.workflow_id;
+    }
     const id = await nextId(this.ctx.db, "brain_proposals", "PR");
     await this.ctx.db.query(
       `INSERT INTO brain_proposals (id, worker_id, workflow_id, event_id, title, detail, spec) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [id, worker_id, workflow_id ?? null, event_id ?? null, title, detail, spec ? JSON.stringify(spec) : null]);
-    await activity(this.ctx.db, worker_id, "proposal", `Proposed: ${title} (${id})`, { id, workflow_id });
-    return { id, status: "open", note: "A person will review this in the app." };
+    await activity(this.ctx.db, worker_id, "proposal", `${by ? by + " proposed" : "Proposed"}: ${title} (${id})`, { id, workflow_id });
+    return { id, status: "open", note: spec ? `Change ${id} is waiting for a person to approve it in the chat. Mention ${id} in your reply.` : `Idea ${id} saved for a person to review.` };
+  }
+  async get(id) {
+    const p = (await this.ctx.db.query(`SELECT * FROM brain_proposals WHERE id=$1`, [id])).rows[0];
+    if (!p) throw err(404, `proposal ${id} not found`);
+    return p;
   }
   async list(status) {
     const r = status
@@ -201,7 +213,7 @@ export class Proposals {
     let status = decision === "accept" ? "accepted" : "rejected", saved = null;
     if (status === "accepted" && p.spec) {
       const { el } = await import("./clients.mjs");
-      saved = await el("/api/workflows", "POST", p.spec);
+      saved = await el("/api/workflows", "POST", { spec: p.spec, note: `${p.id}: ${p.title}`, by });
       status = "applied";
     }
     await this.ctx.db.query(`UPDATE brain_proposals SET status=$2, decided_by=$3, decided_at=now() WHERE id=$1`, [id, status, by]);

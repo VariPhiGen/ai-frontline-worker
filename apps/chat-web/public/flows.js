@@ -3,7 +3,7 @@
   var U = function () { return window.AFWUI; };
   var h = function () { return U().h.apply(null, arguments); };
   var api = function (m, p, b) { return U().api(m, p, b); };
-  var root = document.getElementById("flows");
+  var root = document.getElementById("flows"), opts = {}, preview = null;
   var NS = "http://www.w3.org/2000/svg";
   var TYPES = {
     trigger: "Alert comes in", ai_check: "AI check (score)", human_review: "Person reviews (feedback to training)", act: "Switch a device",
@@ -28,16 +28,21 @@
 
   function outcomes(st) { return st.type === "decide" ? (st.options || ["yes", "no"]).concat(["failed"]) : OUTCOMES[st.type] || ["done", "failed"]; }
 
-  function open() {
+  function open(el, o) {
+    if (el) root = el;
+    opts = o || {}; preview = opts.preview || null;
+    if (preview) { spec = JSON.parse(JSON.stringify(preview.spec)); sel = null; dirty = false; }
     root.textContent = "Loading workflows…";
     Promise.all([api("GET", "/api/workflows"), META ? Promise.resolve(META) : api("GET", "/api/lanes")]).then(function (x) {
       list = x[0]; META = x[1];
       if (!spec && list.length) return load(list[0].workflow_id);
+      if (!preview && spec && !dirty) return load(spec.workflow_id);
       draw();
     }).catch(function (e) { root.textContent = e.message; });
   }
   function load(id) {
     if (dirty && !confirm("Discard your changes?")) return;
+    preview = null;
     api("GET", "/api/workflows/" + encodeURIComponent(id)).then(function (s) { spec = JSON.parse(JSON.stringify(s)); delete spec.created_at; delete spec.note; delete spec.by; sel = null; dirty = false; draw(); });
   }
   function blank() {
@@ -159,37 +164,52 @@
     sel = id; dirty = true; draw();
   }
 
+  function head(extra) {
+    return h("div", { class: "dh" }, h("b", null, preview ? "Proposed change · " + preview.id : "Workflows"), h("span", { class: "grow" }), extra || null,
+      h("button", { class: "btn", type: "button", onclick: function () { if (dirty && !confirm("Close without proposing your changes?")) return; dirty = false; if (opts.close) opts.close(); } }, "Close"));
+  }
+  function propose() {
+    api("POST", "/api/workflows/validate", spec).then(function (r) {
+      if (!r.ok) { status("✗ " + r.errors.join(" · "), "errt"); return; }
+      var note = prompt("What changes, in one line? " + (opts.worker ? opts.worker.name : "The worker") + " sees it in the chat and an admin approves it.", "");
+      if (note === null) return;
+      note = note.trim() || "Edited in the workflow editor";
+      api("PUT", "/api/proposals", { spec: spec, title: note, detail: note, worker_id: opts.worker ? opts.worker.id : undefined }).then(function (pr) {
+        dirty = false; status("Proposed as " + pr.id + " · waiting for approval", "okt");
+        U().send("I proposed a change to the " + (spec.name || spec.workflow_id) + " workflow (" + pr.id + "): " + note + ". Check it and tell me if anything looks wrong before it is approved.");
+      }).catch(function (e) { status("✗ " + e.message, "errt"); });
+    });
+  }
   function draw() {
     root.textContent = "";
     if (!spec) {
-      root.append(h("div", null, h("h1", null, "Workflows"), h("p", { class: "lead" }, "No workflows yet.")), h("button", { class: "btn primary", onclick: blank }, "+ New workflow"));
+      root.append(head(), h("div", { class: "wfbody" }, h("p", { class: "lead" }, "No workflows yet."), h("button", { class: "btn primary", onclick: blank }, "+ New workflow")));
       return;
     }
+    if (preview) {
+      root.append(head(), h("div", { class: "wfbody" },
+        h("div", { class: "notice" }, "Not live yet. This is " + preview.id + ": " + (preview.title || "") + ". Approve or reject it in the chat."),
+        h("div", { class: "wfbar" }, h("button", { class: "btn", onclick: function () { load(spec.workflow_id); } }, "Back to the live version")),
+        h("div", { class: "wfcanvas" }, graph())));
+      return;
+    }
+    var admin = U().cfg().user.role === "admin";
     var pick = h("select", { class: "wfpick" }, list.map(function (w) { return h("option", { value: w.workflow_id, selected: w.workflow_id === spec.workflow_id ? "selected" : null }, w.name + " · v" + w.version); }));
     pick.onchange = function () { load(pick.value); };
-    statusEl = h("span", { class: "wfstatus" }, dirty ? "Unsaved changes" : "Saved · v" + spec.version);
-    root.append(
-      h("div", { class: "row-h" }, h("div", null, h("h1", null, "Workflows"), h("p", { class: "lead" }, "What happens, step by step, when an alert comes in. Each save makes a new version; running jobs keep theirs.")),
-        h("div", { class: "btns" }, pick, h("button", { class: "btn", onclick: blank }, "+ New workflow"))),
-      h("div", { class: "wfbar" },
+    statusEl = h("span", { class: "wfstatus" }, dirty ? "Changes not proposed yet" : "Live · v" + spec.version);
+    root.append(head(pick), h("div", { class: "wfbody" },
+      h("p", { class: "cs" }, "What happens, step by step, when an alert comes in. " + (admin ? "Edit here or ask in the chat; every change goes to the chat for approval, then becomes a new version." : "Ask the worker in the chat to change it.")),
+      admin ? h("div", { class: "wfbar" },
         h("button", { class: "btn", onclick: function () { sel = null; draw(); } }, "Trigger: " + [spec.trigger.module, spec.trigger.alert, spec.trigger.zone].filter(Boolean).join(" · ")),
         h("button", { class: "btn", onclick: addStep }, "+ Add step" + (sel ? " after selected" : "")),
         h("button", { class: "btn", onclick: function () {
           api("POST", "/api/workflows/validate", spec).then(function (r) { status(r.ok ? "✓ Looks right" : "✗ " + r.errors.join(" · "), r.ok ? "okt" : "errt"); });
         } }, "Check"),
-        h("button", { class: "btn primary", onclick: function () {
-          api("POST", "/api/workflows/validate", spec).then(function (r) {
-            if (!r.ok) { status("✗ " + r.errors.join(" · "), "errt"); return; }
-            var note = prompt("What changed? (kept with the version)", "Edited in the workflow builder"); if (note === null) return;
-            api("POST", "/api/workflows", { spec: spec, note: note }).then(function (saved) {
-              dirty = false; U().toast("Saved " + (saved.name || spec.name) + " v" + saved.version);
-              return api("GET", "/api/workflows").then(function (l) { list = l; load(saved.workflow_id || spec.workflow_id); });
-            }).catch(function (e) { status("✗ " + e.message, "errt"); });
-          });
-        } }, "Save new version"),
-        statusEl),
-      h("div", { class: "wfwrap" }, h("div", { class: "wfcanvas" }, graph()), editor()));
+        h("button", { class: "btn", onclick: blank }, "+ New"),
+        h("button", { class: "btn primary", onclick: propose }, "Propose change"),
+        statusEl) : null,
+      admin ? h("div", { class: "wfwrap" }, h("div", { class: "wfcanvas" }, graph()), editor()) : h("div", { class: "wfcanvas" }, graph())));
   }
 
-  window.AFWFlows = { open: function () { open(); } };
+  window.AFWFlows = { open: open };
 })();

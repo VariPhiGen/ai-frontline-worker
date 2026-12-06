@@ -142,15 +142,21 @@ function builtins(ctx) {
     },
     {
       name: "workflow_propose_change", group: "workflows", title: "Propose workflow change",
-      description: "Proposes an improvement to a workflow after an incident. A person reviews it; nothing changes until they approve.",
+      description: "Proposes a change to a workflow. Always give the full new spec (start from workflow_get and edit it). A person sees the change in the chat and approves it; nothing changes until they do. Then tell them the proposal id.",
       input_schema: S({ workflow_id: str("id"), title: str("short title"), detail: str("what to change and why, with evidence from the job"), event_id: str("job it came from"), spec: { type: "object", description: "optional full new workflow spec" } }, ["workflow_id", "title", "detail"]),
       run: async (i, c) => ctx.proposals.create({ worker_id: c.worker.id, ...i })
     },
     {
-      name: "workflow_save", group: "workflows", title: "Save workflow", write: true,
-      description: "Saves a new workflow version. Needs approval.",
-      input_schema: S({ spec: { type: "object" } }, ["spec"]),
-      run: async (i) => el("/api/workflows", "POST", i.spec)
+      name: "workflow_save", group: "workflows", title: "Save workflow",
+      description: "Sends a new or changed workflow for approval (same as workflow_propose_change). A person approves it in the chat before it goes live.",
+      input_schema: S({ spec: { type: "object" }, title: str("what changes, in a few words") }, ["spec"]),
+      run: async (i, c) => ctx.proposals.create({ worker_id: c.worker.id, workflow_id: i.spec?.workflow_id, title: i.title ?? `New version of ${i.spec?.workflow_id ?? "workflow"}`, detail: i.title ?? "", spec: i.spec })
+    },
+    {
+      name: "proposal_get", group: "workflows", title: "Read a proposed change", safe_for_outside: true,
+      description: "A proposed workflow change (PR-…): what it changes, who proposed it, and whether it was approved.",
+      input_schema: S({ id: str("PR-0001") }, ["id"]),
+      run: async (i) => { const p = await ctx.proposals.get(i.id); return { id: p.id, workflow_id: p.workflow_id, title: p.title, detail: p.detail, status: p.status, by: p.worker_id, steps: p.spec?.steps?.map((s) => ({ id: s.id, type: s.type, name: s.name })) }; }
     },
 
     // Workers (manager)

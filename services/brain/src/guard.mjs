@@ -19,7 +19,7 @@ export function isStop(input) {
 }
 
 export const DEFAULT_APPROVALS = {
-  tools: ["vms__vmsGate", "erp__erpCloseWorkOrder", "workflow_save", "worker_create", "worker_update", "worker_delete", "workflow_start"],
+  tools: ["vms__vmsGate", "erp__erpCloseWorkOrder", "worker_create", "worker_update", "worker_delete", "workflow_start"],
   devices: ["gate.*", "pa.all*"],
   external_writes: true
 };

@@ -120,7 +120,7 @@
     ["home_assistant", "Switch devices (siren, beacon, lights)", "auto"], ["vms", "VMS: PA, siren, snapshots", "auto"], ["vms__vmsGate", "Open or close gates", "ask"],
     ["channels", "Send WhatsApp, Telegram, calls, email", "auto"], ["followups", "Start or close follow-ups", "auto"], ["people", "Assign jobs to people", "auto"],
     ["erp", "Create work orders", "auto"], ["erp__erpCloseWorkOrder", "Close work orders", "ask"], ["training", "Send clips and feedback to model training", "auto"],
-    ["workflow_start", "Start a workflow by chat", "ask"], ["workflow_save", "Change a workflow", "ask"], ["workers", "Create or change workers", "ask"],
+    ["workflow_start", "Start a workflow by chat", "ask"], ["workers", "Create or change workers", "ask"],
     ["connectors", "Change data in outside systems (SAP, Oracle…)", "ask"], ["routines", "Create routines", "auto"], ["memory", "Remember things", "auto"]
   ];
   function safety() {

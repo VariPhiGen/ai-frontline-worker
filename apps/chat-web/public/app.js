@@ -113,11 +113,11 @@
   }
 
   function show(view) {
-    ["control", "team", "settings", "reviews", "people", "flows", "chat"].forEach(function (v) { $(v).hidden = v !== view; });
-    ["nav-control", "nav-team", "nav-settings", "nav-reviews", "nav-people", "nav-flows"].forEach(function (id) { $(id).classList.toggle("on", id === "nav-" + view); });
+    ["control", "team", "settings", "reviews", "people", "chat"].forEach(function (v) { $(v).hidden = v !== view; });
+    if (view !== "chat") closeFlows();
+    ["nav-control", "nav-team", "nav-settings", "nav-reviews", "nav-people"].forEach(function (id) { $(id).classList.toggle("on", id === "nav-" + view); });
     if (view === "reviews" && window.AFWReviews) window.AFWReviews.open(); else if (window.AFWReviews) window.AFWReviews.stop();
     if (view === "people" && window.AFWPeople) window.AFWPeople.open();
-    if (view === "flows" && window.AFWFlows) window.AFWFlows.open();
     if (view !== "chat") Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.remove("on"); });
     $("side").classList.remove("open");
     if (window.AFWControl) { if (view === "control") window.AFWControl.start(); else window.AFWControl.stop(); }
@@ -174,7 +174,37 @@
   }
 
   // ── Cards ──
+  function proposalCard(c) {
+    shownProposals[c.id] = true;
+    var d = c.diff || {}, foot = h("div", { class: "cf" });
+    var list = function (cls, sign, items) { return items && items.length ? items.map(function (t) { return h("div", { class: "dl " + cls }, h("b", null, sign), h("span", null, t)); }) : []; };
+    var lines = [].concat(list("add", "+", d.added), list("del", "−", d.removed), list("chg", "~", d.changed), list("path", "→", d.paths));
+    function done(r) {
+      foot.textContent = "";
+      var ok = r.status === "applied" || r.status === "accepted";
+      foot.append(h("span", { class: ok ? "okt" : "muted" }, ok ? "Approved · " + (r.saved ? (r.saved.name || c.workflow_id) + " v" + r.saved.version + " is now live" : "saved") : "Rejected · nothing changed"));
+      engineRefresh();
+    }
+    if (c.status === "open" && c.admin) {
+      var decide = function (d2) { return function () {
+        Array.prototype.forEach.call(foot.querySelectorAll("button"), function (b) { b.disabled = true; });
+        api("POST", "/api/proposals/" + encodeURIComponent(c.id), { decision: d2 }).then(function (r) {
+          done(r);
+          if (!$("flows").hidden) openFlows();
+          if (current) send((d2 === "accept" ? "I approved " : "I rejected ") + c.id + (d2 === "accept" && r.saved ? ". " + (r.saved.name || c.workflow_id) + " v" + r.saved.version + " is live now." : ". Keep the current version."));
+        }).catch(function (x) { toast(x.message, true); Array.prototype.forEach.call(foot.querySelectorAll("button"), function (b) { b.disabled = false; }); });
+      }; };
+      foot.append(h("button", { class: "btn primary", onclick: decide("accept") }, "Approve change"), h("button", { class: "btn", onclick: decide("reject") }, "Reject"));
+    } else foot.append(h("span", { class: "muted" }, c.status === "open" ? "Waiting for an admin to approve" : c.status === "applied" ? "Approved and live" : c.status));
+    if (c.spec) foot.append(h("button", { class: "btn soft right", onclick: function () { openFlows({ spec: c.spec, id: c.id, title: c.title }); } }, "See the new version"));
+    return h("div", { class: "card appr wfchange" },
+      h("div", { class: "ch" }, h("span", null, d.new_workflow ? "New workflow" : "Workflow change" + (c.version ? " · now v" + c.version : "")), h("span", { class: "mono" }, c.id)),
+      h("div", { class: "cb" }, h("div", { class: "ct sm" }, c.title), c.detail && c.detail !== c.title ? h("div", { class: "cs" }, c.detail) : null,
+        lines.length ? h("div", { class: "diff" }, lines) : (c.spec ? null : h("div", { class: "cs" }, "An idea for a person to review; no new version attached."))),
+      foot);
+  }
   function card(c) {
+    if (c.kind === "proposal") return shownProposals[c.id] ? h("span") : proposalCard(c);
     var live = c.kind === "job" && /live/i.test(c.label || "");
     var body = h("div", { class: "cb" },
       h("div", null, h("div", { class: "ct" }, c.title || ""), c.subtitle ? h("div", { class: "cs" }, c.subtitle) : null),
@@ -214,6 +244,7 @@
     var q = eventId ? "?event_id=" + encodeURIComponent(eventId) : "";
     var url = "/details/" + page + q;
     $("dtitle").textContent = (TITLES[page] || page) + (eventId ? " · " + eventId : "");
+    closeFlows();
     $("dframe").src = url; $("dopen").href = url; $("details").hidden = false;
     document.querySelector(".body").classList.add("with-details");
     clearInterval(details.timer);
@@ -246,7 +277,9 @@
     text = String(text || "").trim();
     if ((!text && !attached) || busy || !current) return;
     var forWorker = current.id;
-    $("msgs").append(h("div", { class: "msg user" }, (attached ? "📷 " : "") + text));
+    var userMsg = h("div", { class: "msg user" }, (attached ? "📷 " : "") + text);
+    $("msgs").append(userMsg);
+    (text.match(/PR-\d{4}/g) || []).forEach(function (id) { if (!shownProposals[id] && !/^I (approved|rejected) /.test(text)) { shownProposals[id] = true; addProposal(id, userMsg); } });
     $("input").value = ""; grow();
     busy = true; $("form").querySelector(".send").disabled = true;
     var trail = h("div", { class: "trail" }), bubble = h("div", { class: "msg bot" }), typing = h("div", { class: "typing" }, current.name + " is working…");
@@ -322,7 +355,7 @@
   }
   setTimeout(watchPresence, 500);
 
-  window.AFWUI = { h: h, md: md, api: api, toast: toast, details: details, send: send, cfg: function () { return cfg; }, reloadWorkers: reloadWorkers, show: show, pick: pick, approvalCard: approvalCard, engineRefresh: engineRefresh };
+  window.AFWUI = { addProposal: addProposal, h: h, md: md, api: api, toast: toast, details: details, send: send, cfg: function () { return cfg; }, reloadWorkers: reloadWorkers, show: show, pick: pick, approvalCard: approvalCard, engineRefresh: engineRefresh };
   $("wedit").onclick = function () { if (current) window.AFWWorkers.openForm(current); };
   $("wnew").onclick = function () { if (!current) return; store("afw-thread-" + current.id, null); pick(current.id); };
   $("nav-control").onclick = function () { show("control"); };
@@ -330,7 +363,18 @@
   $("nav-settings").onclick = function () { show("settings"); };
   $("nav-reviews").onclick = function () { show("reviews"); };
   $("nav-people").onclick = function () { show("people"); };
-  $("nav-flows").onclick = function () { show("flows"); };
+  // Workflows live beside the worker's chat. Changes become proposals that a person approves there.
+  function openFlows(preview) {
+    $("dclose").onclick();
+    $("flows").hidden = false; document.querySelector(".body").classList.add("with-details", "with-flows");
+    window.AFWFlows.open($("flows"), { worker: current, preview: preview, close: closeFlows });
+  }
+  function closeFlows() { if ($("flows").hidden) return; $("flows").hidden = true; document.querySelector(".body").classList.remove("with-details", "with-flows"); }
+  $("wflows").onclick = function () { if ($("flows").hidden) openFlows(); else closeFlows(); };
+  var shownProposals = {};
+  function addProposal(id, after) {
+    return api("GET", "/api/proposal-card/" + encodeURIComponent(id)).then(function (c) { var el = proposalCard(c); if (after && after.parentNode) after.parentNode.insertBefore(el, after.nextSibling); else $("msgs").append(el); scroll(); });
+  }
   $("wsearch").addEventListener("input", function () { renderWorkers(); });
   function reviewBadge() { api("GET", "/api/reviews?status=pending").then(function (l) { $("rbadge").hidden = !l.length; $("rbadge").textContent = l.length; }).catch(function () {}); }
   setInterval(reviewBadge, 10000); setTimeout(reviewBadge, 1500);

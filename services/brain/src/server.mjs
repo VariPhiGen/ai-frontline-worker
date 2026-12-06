@@ -176,6 +176,13 @@ export async function buildApp(opts = {}) {
   app.get("/api/approvals", R, async (req) => ctx.approvals.list(req.query.status));
   app.post("/api/approvals/:id", A, async (req) => ctx.approvals.decide(req.params.id, req.body?.decision === "approve" ? "approve" : "decline", who(req).user));
   app.get("/api/proposals", R, async (req) => ctx.proposals.list(req.query.status));
+  app.get("/api/proposals/:id", R, async (req) => ctx.proposals.get(req.params.id));
+  // A person changed a workflow in the editor: it becomes a proposal shown in that worker's chat.
+  app.put("/api/proposals", A, async (req) => {
+    const b = req.body ?? {};
+    if (!b.spec) throw Object.assign(new Error("spec is required"), { status: 400 });
+    return ctx.proposals.create({ worker_id: b.worker_id ?? "manager", workflow_id: b.spec.workflow_id, title: b.title || `Change to ${b.spec.name ?? b.spec.workflow_id}`, detail: b.detail ?? "", spec: b.spec, by: who(req).user });
+  });
   app.post("/api/proposals/:id", A, async (req) => ctx.proposals.decide(req.params.id, req.body?.decision === "accept" ? "accept" : "reject", who(req).user));
 
   // ── Activity (what every worker is doing) ───────────────
