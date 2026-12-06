@@ -97,7 +97,7 @@ if (al?.event_id) {
   ok("engine sounded the siren through the module", run?.state?.siren?.status === "done", run?.state?.siren?.status);
   await post(`${BRAIN}/api/runs/${al.event_id}/ack`, { by: "onprem-check" });
 }
-const chat = await post(`${BRAIN}/v1/chat/completions`, { model: "worker/brain", messages: [{ role: "user", content: "plant status" }] });
+const chat = await post(`${BRAIN}/v1/chat/completions`, { model: "worker/brain", messages: [{ role: "user", content: "enterprise status" }] });
 ok("workers answer on the chat API", chat.s === 200, (j(chat)?.choices?.[0]?.message?.content ?? "").slice(0, 60).replace(/\n/g, " "));
 const bm = j(await post(`${BRAIN}/mcp`, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, mh));
 ok("workers MCP lists ask_worker", (bm?.result?.tools ?? []).some((t) => t.name === "ask_worker"));

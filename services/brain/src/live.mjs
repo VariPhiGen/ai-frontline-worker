@@ -8,7 +8,7 @@ export function systemOf(tool, input = {}) {
   if (g.startsWith("connector:")) return g.slice(10);
   if (g === "vision") return "vms";
   if (g === "channels") return ["whatsapp", "telegram"].includes(input.channel) ? input.channel : "sumi";
-  if (["plant", "workflows", "followups", "telemetry", "workers"].includes(g)) return "eventlog";
+  if (["enterprise", "workflows", "followups", "telemetry", "workers"].includes(g)) return "eventlog";
   if (["memory", "routines"].includes(g)) return "memory";
   if (g === "team") return null;
   return g || null;

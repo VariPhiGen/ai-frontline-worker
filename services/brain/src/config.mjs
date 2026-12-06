@@ -63,7 +63,7 @@ export const env = {
 };
 
 export function loadSite() {
-  const fallback = { site: { name: "Plant", timezone: "Asia/Kolkata" }, modules: [], safety: { blocked_devices: ["conveyor.*", "crane.*", "power.isolation.*"], blocked_reason: "A person must do this" }, workers: [], brain: {} };
+  const fallback = { site: { name: "Enterprise", timezone: "Asia/Kolkata" }, modules: [], safety: { blocked_devices: ["conveyor.*", "crane.*", "power.isolation.*"], blocked_reason: "A person must do this" }, workers: [], brain: {} };
   if (!existsSync(env.siteConfig)) return fallback;
   const s = JSON.parse(readFileSync(env.siteConfig, "utf8"));
   s.safety ??= fallback.safety;

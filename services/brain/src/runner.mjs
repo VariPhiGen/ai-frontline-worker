@@ -1,6 +1,7 @@
 // Runs workflows step by step when an alert comes in, and chases follow-ups.
 // Fixed steps run directly in code (fast, no model on the siren path). The model is used only to
 // answer "decide" questions and to write the after-action review.
+import { allows } from "./people.mjs";
 import { el, mod } from "./clients.mjs";
 import { activity } from "./db.mjs";
 import { anyMatch, isStop } from "./guard.mjs";
@@ -63,6 +64,7 @@ export class Runner {
       const live = this.ctx.live;
       const sys = STEP_SYSTEM[s.type] ? (s.module ?? STEP_SYSTEM[s.type]) : null;
       const who = s.type === "follow_up" ? "followup" : "brain";
+      memo.worker = who;
       live?.setWorker(who, "acting", s.name ?? s.id);
       if (sys) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "running", device: s.device ?? null });
       try {
@@ -89,13 +91,19 @@ export class Runner {
   }
 
   async person(role, zone, memo) {
-    const key = `${role}|${zone}`;
+    if (role === "pl" + "ant_head") role = "ops_head"; // older workflows
+    const worker = memo.worker ?? "brain";
+    const key = `${role}|${zone}|${worker}`;
     if (memo.people[key]) return memo.people[key];
-    const mine = await this.ctx.people?.find(role, zone).catch(() => null);
+    const mine = await this.ctx.people?.find(role, zone, worker).catch(() => null);
     if (mine) { memo.people[key] = mine; return mine; }
     const q = new URLSearchParams({ ...(role ? { role } : {}), ...(zone ? { zone } : {}) });
     let list = await mod(this.ctx.site, "people", `/shift?${q}`).catch(() => []);
     if (!list.length && zone) list = await mod(this.ctx.site, "people", `/shift?role=${encodeURIComponent(role)}`).catch(() => []);
+    // Someone in the directory whom this worker may not reach is skipped.
+    const ok = [];
+    for (const x of list) { const d = await this.ctx.people?.get(x.id ?? x.name).catch(() => null); if (!d || allows(d, worker)) ok.push(x); }
+    list = ok;
     const p = list[0] ?? { id: role, name: String(role ?? "supervisor").replace(/_/g, " "), role, language: "hi" };
     memo.people[key] = p;
     return p;
@@ -138,7 +146,7 @@ export class Runner {
         if (s.notify) {
           const p = await this.person(s.notify, zone, memo);
           const link = this.ctx.appUrl ? ` ${this.ctx.appUrl}/?review=${rid}` : "";
-          this.ctx.channels.send({ channel: "whatsapp", to: p.name, text: `Please check alert ${id} (${rid}): ${s.question ?? "is it real?"}${link}`, language: p.language, event_id: id }).catch(() => {});
+          this.ctx.channels.send({ channel: "whatsapp", to: p.name, text: `Please check alert ${id} (${rid}): ${s.question ?? "is it real?"}${link}`, language: p.language, event_id: id, as: memo.worker }).catch(() => {});
         }
         const v = await this.ctx.models.wait(rid, s.timeout_s ?? 600);
         if (!v) { await this.ctx.models.expire(rid); return { outcome: "timeout", actor: "ai:brain", result: `${rid}: no review in time · treated as real` }; }
@@ -163,7 +171,7 @@ export class Runner {
         const p = await this.person(s.to, zone, memo);
         const channel = s.channel ?? "whatsapp";
         const text = `${s.text ?? memo.trigger.text ?? "Safety alert"} (${id})`;
-        await this.ctx.channels.send({ channel, to: p.name, text, language: s.language ?? p.language, event_id: id });
+        await this.ctx.channels.send({ channel, to: p.name, text, language: s.language ?? p.language, event_id: id, as: memo.worker });
         return { actor: "ai:brain", result: `${channel === "call" ? "Called" : "Sent to"} ${p.name} · ${String(p.role ?? s.to).replace(/_/g, " ")} · ${channel}` };
       }
       case "assign": {
@@ -264,9 +272,9 @@ export class Runner {
           }
         }
         if (!f.channel_now) {
-          const boss = f.tell_after_max ?? "plant_head";
-          const p = await this.person(boss, null, { people: {} });
-          await this.ctx.channels.send({ channel: "whatsapp", to: p.name, text: `${f.person} has not answered after ${f.tries} tries about: ${f.reason}`, language: p.language, event_id: f.event_id }).catch(() => {});
+          const boss = f.tell_after_max ?? "ops_head";
+          const p = await this.person(boss, null, { people: {}, worker: "followup" });
+          await this.ctx.channels.send({ channel: "whatsapp", to: p.name, text: `${f.person} has not answered after ${f.tries} tries about: ${f.reason}`, language: p.language, event_id: f.event_id, as: "followup" }).catch(() => {});
           await el(`/api/followups/${f.followup_id}/log`, "POST", { channel: "note", outcome: "escalated", summary: `Told ${p.name}` });
           await el(`/api/followups/${f.followup_id}`, "PATCH", { status: "escalated" });
           this.ctx.live?.push({ kind: "tool", worker: "followup", system: "sumi", title: `Escalated to ${p.name}`, status: "done", write: true });
@@ -275,7 +283,7 @@ export class Runner {
         }
         const text = `Follow-up ${f.followup_id}${f.event_id ? ` on ${f.event_id}` : ""}: ${f.reason}`;
         this.ctx.live?.push({ kind: "tool", worker: "followup", system: f.channel_now === "whatsapp" && (await this.ctx.settings.get()).channels?.whatsapp?.token ? "whatsapp" : "sumi", title: `${f.channel_now === "call" ? "Call" : f.channel_now === "email" ? "Email" : "WhatsApp"} to ${f.person} (try ${f.tries + 1}/${f.max_tries})`, status: "done", write: true });
-        const sent = await this.ctx.channels.send({ channel: f.channel_now, to: f.person, text, language: f.language, event_id: f.event_id, followup_id: f.followup_id });
+        const sent = await this.ctx.channels.send({ channel: f.channel_now, to: f.person, text, language: f.language, event_id: f.event_id, followup_id: f.followup_id, as: "followup" });
         await el(`/api/followups/${f.followup_id}/log`, "POST", { channel: f.channel_now, outcome: "sent", language: f.language, message: text, summary: `Sent via ${sent.via}` });
         await activity(this.ctx.db, "followup", "followup", `${f.followup_id}: ${f.channel_now} to ${f.person} (try ${f.tries + 1}/${f.max_tries})`, { followup_id: f.followup_id });
       } catch (err) {

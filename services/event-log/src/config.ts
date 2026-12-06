@@ -30,7 +30,7 @@ export interface SiteConfig {
 const DEFAULT_SITE: SiteConfig = {
   product_name: "AI Frontline Worker",
   company: "VariPhi",
-  site: { id: "site_demo_01", name: "Demo plant", timezone: "Asia/Kolkata" },
+  site: { id: "site_demo_01", name: "Demo Enterprise", timezone: "Asia/Kolkata" },
   theme: {},
   lanes: [
     { id: "vms", name: "VMS" }, { id: "home_assistant", name: "Home Assistant" },

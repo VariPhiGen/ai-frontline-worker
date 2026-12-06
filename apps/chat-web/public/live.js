@@ -1,4 +1,4 @@
-/* Live view: the AI workers and the plant systems they work through, driven by real engine events. */
+/* Live view: the AI workers and the enterprise systems they work through, driven by real engine events. */
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var NS = "http://www.w3.org/2000/svg";
@@ -9,6 +9,9 @@
   var S = null, pos = {}, names = {}, idleTimer = null;
   var W = 1200, H = 860, CX = 600, CY = 392;
   if (kiosk) document.body.classList.add("kiosk");
+  // A TV link can pin the look: ?theme=light or ?theme=dark.
+  var tq = qs.get("theme");
+  if (tq === "light" || tq === "dark") document.documentElement.setAttribute("data-theme", tq);
 
   function svg(tag, attrs, parent) {
     var e = document.createElementNS(NS, tag);
@@ -80,11 +83,11 @@
     var a = pos[from], b = pos[to];
     if (!a || !b) return;
     var grad = color === "r" ? "glowR" : color === "m" ? "glowM" : "glowI";
-    var core = color === "r" ? "#FF8A8D" : color === "m" ? "#F59BFF" : "#B9BDFF";
+    var core = "var(--pk-" + (color === "r" || color === "m" ? color : "i") + ")";
     var gEl = svg("g", {}, $("packets"));
     svg("circle", { r: 22, fill: "url(#" + grad + ")" }, gEl);
-    svg("circle", { r: 6.5, fill: core }, gEl);
-    var trail = svg("path", { d: curve(a, b), fill: "none", stroke: core, "stroke-width": 2.5, "stroke-opacity": 0.55, "stroke-dasharray": "0 2000" }, $("packets"));
+    svg("circle", { r: 6.5, style: "fill:" + core }, gEl);
+    var trail = svg("path", { d: curve(a, b), fill: "none", style: "stroke:" + core, "stroke-width": 2.5, "stroke-opacity": 0.55, "stroke-dasharray": "0 2000" }, $("packets"));
     var len = trail.getTotalLength(), t0 = performance.now(), dur = 950, end = stopHalf ? 0.55 : 1;
     function step(now) {
       var k = Math.min(1, (now - t0) / dur) * end;
@@ -92,7 +95,7 @@
       gEl.setAttribute("transform", "translate(" + pt.x + "," + pt.y + ")");
       trail.setAttribute("stroke-dasharray", (len * k) + " 2000");
       if (k < end) return requestAnimationFrame(step);
-      if (stopHalf) { var x = svg("text", { x: pt.x, y: pt.y + 9, "text-anchor": "middle", fill: "#FF6B6B", style: "font:800 30px sans-serif" }, $("packets")); x.textContent = "✕"; setTimeout(function () { x.remove(); }, 1600); }
+      if (stopHalf) { var x = svg("text", { x: pt.x, y: pt.y + 9, "text-anchor": "middle", style: "fill:var(--pk-r);font:800 30px sans-serif" }, $("packets")); x.textContent = "✕"; setTimeout(function () { x.remove(); }, 1600); }
       else flash(to, color);
       gEl.style.transition = trail.style.transition = "opacity .6s"; gEl.style.opacity = trail.style.opacity = 0;
       setTimeout(function () { gEl.remove(); trail.remove(); }, 650);
@@ -143,7 +146,7 @@
   function caption(text, cls) {
     var c = $("caption"); c.innerHTML = text; c.className = "caption " + (cls || "hot");
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(function () { c.className = "caption"; c.textContent = "Watching the plant. Waiting for the next alert…"; }, 15000);
+    idleTimer = setTimeout(function () { c.className = "caption"; c.textContent = "Watching the enterprise. Waiting for the next alert…"; }, 15000);
   }
   function setDoing(id, status, doing) {
     var n = document.getElementById("n-" + cssId(id)); if (!n) return;
@@ -263,6 +266,10 @@
         .catch(function (e) { caption(esc(e.message), "bad"); });
     };
   }
+  if ($("mode")) $("mode").onclick = function () {
+    var dark = document.documentElement.getAttribute("data-theme") === "dark" || (!document.documentElement.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+    window.AFWTheme.set(dark ? "light" : "dark");
+  };
   $("full").onclick = function () { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(function () {}); };
   var loopMin = Number(qs.get("loop") || 0);
   if (loopMin >= 2 && !token) setInterval(function () { $("demo").click(); }, loopMin * 60000);

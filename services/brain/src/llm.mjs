@@ -206,7 +206,7 @@ export function offlineProvider() {
       if (/workflow/.test(t) && has("workflow_list")) return call("workflow_list", {});
       if (/recall|what do you (know|remember)|memory/.test(t) && has("memory_search")) return call("memory_search", { query: text.replace(/.*(about|on)\s+/i, "") });
       if (/history|details|dashboard|report/.test(t) && has("page_link")) return call("page_link", { page: /insight|trend/.test(t) ? "insights" : "history" });
-      if (/job|alert|today|status|open|brief|summary|how (is|are)|plant/.test(t) && has("plant_status")) return call("plant_status", {});
+      if (/job|alert|today|status|open|brief|summary|how (is|are)|enterprise/.test(t) && has("enterprise_status")) return call("enterprise_status", {});
       return say("I can show today's jobs, follow-ups, who is on shift, work orders, camera stills, routines, and remember things you tell me. Try “open jobs today” or “who is on shift”." + OFFLINE_NOTE);
     }
   };
@@ -219,7 +219,7 @@ function summarise(name, r) {
   try { d = JSON.parse(raw); } catch { return raw.slice(0, 1200); }
   const list = (arr, fmt, empty) => (arr?.length ? arr.slice(0, 8).map((x) => `- ${fmt(x)}`).join("\n") : empty);
   switch (name) {
-    case "plant_status": {
+    case "enterprise_status": {
       const s = d.today ?? {};
       const mins = (x) => (x == null ? "–" : x < 90 ? `${Math.round(x)} s` : `${Math.round(x / 60)} min`);
       return `**Today:** ${s.jobs_today ?? 0} jobs, ${s.open_jobs ?? 0} open · warn in ${mins(s.median_warn_s)} · close in ${mins(s.median_close_s)}.\n` +

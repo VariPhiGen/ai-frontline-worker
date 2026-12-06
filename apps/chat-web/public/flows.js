@@ -20,7 +20,7 @@
     assign: [["to", "To (role)", "supervisor"], ["task", "Task", "Check the area and close the job"]],
     wait_human: [["timeout_s", "Wait up to (seconds)", "30", "number"]],
     decide: [["question", "Question", "Does the person have a valid permit?"], ["options", "Answers (comma-separated)", "yes, no"]],
-    follow_up: [["to", "Chase (role)", "supervisor"], ["channels", "Channels in order", "whatsapp, call, email"], ["max_tries", "Tries", "3", "number"], ["cadence_s", "Every (seconds)", "600", "number"], ["until", "Until", "work_order_closed"], ["tell_after_max", "Then tell (role)", "plant_head"]],
+    follow_up: [["to", "Chase (role)", "supervisor"], ["channels", "Channels in order", "whatsapp, call, email"], ["max_tries", "Tries", "3", "number"], ["cadence_s", "Every (seconds)", "600", "number"], ["until", "Until", "work_order_closed"], ["tell_after_max", "Then tell (role)", "ops_head"]],
     record: [["title", "Work order title", "Conveyor danger zone"], ["kind", "Kind", "safety"]],
     learn: [["reason", "Reason", "Low confidence clip"]]
   };
@@ -71,9 +71,9 @@
     var svg = document.createElementNS(NS, "svg");
     svg.setAttribute("viewBox", "0 0 " + L.w + " " + L.h); svg.setAttribute("class", "wfsvg"); svg.style.minWidth = Math.min(L.w * 0.8, 1300) + "px";
     var add = function (tag, a, parent) { var e = document.createElementNS(NS, tag); for (var k in a) e.setAttribute(k, a[k]); (parent || svg).appendChild(e); return e; };
-    var defs = add("defs", {}); var mk = add("marker", { id: "ah", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" }, defs); add("path", { d: "M0,0 L10,5 L0,10 z", fill: "#9C998F" }, mk);
+    var defs = add("defs", {}); var mk = add("marker", { id: "ah", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" }, defs); add("path", { d: "M0,0 L10,5 L0,10 z", style: "fill:var(--muted)" }, mk);
     L.lanes.forEach(function (l, i) {
-      add("rect", { x: 0, y: 8 + i * 112, width: L.w, height: 104, fill: i % 2 ? "#FBFAF8" : "#F6F5F1", rx: 8 });
+      add("rect", { x: 0, y: 8 + i * 112, width: L.w, height: 104, style: "fill:" + (i % 2 ? "var(--surface)" : "var(--sunken)"), rx: 8 });
       var t = add("text", { x: 14, y: 30 + i * 112, class: "lane" }); t.textContent = ((META.lanes || []).filter(function (x) { return x.id === l; })[0] || { name: l }).name;
     });
     spec.edges.forEach(function (e, i) {
@@ -82,7 +82,7 @@
       if (b.c <= a.c) { x2 = b.x; y2 = b.y; }
       var mx = (x1 + x2) / 2;
       var bad = /fail|timeout|low|reject|no$|expired/.test(e.on);
-      add("path", { d: "M" + x1 + "," + y1 + " C" + mx + "," + y1 + " " + mx + "," + y2 + " " + x2 + "," + y2, fill: "none", stroke: bad ? "#D9A08A" : "#B9B6AF", "stroke-width": 2, "stroke-dasharray": bad ? "5 4" : "", "marker-end": "url(#ah)" });
+      add("path", { d: "M" + x1 + "," + y1 + " C" + mx + "," + y1 + " " + mx + "," + y2 + " " + x2 + "," + y2, fill: "none", style: "stroke:" + (bad ? "var(--red-line)" : "var(--strong)"), "stroke-width": 2, "stroke-dasharray": bad ? "5 4" : "", "marker-end": "url(#ah)" });
       if (e.on !== "done") { var lb = add("text", { x: mx, y: (y1 + y2) / 2 - 6, "text-anchor": "middle", class: "elab" }); lb.textContent = e.on.replace(/_/g, " "); }
     });
     spec.steps.forEach(function (s) {

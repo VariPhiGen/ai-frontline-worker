@@ -60,7 +60,6 @@ export function defaults() {
     modules: {},
     connectors: [],
     inboxes: [],
-    sumi: { brief: "You call or message plant workers for VariPhi's AI Frontline Worker. Be short and polite, speak their language, and say clearly what they must do and why. If you don't know an answer, say a supervisor will call back.", faq: "" }
   };
 }
 
@@ -95,7 +94,7 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "sumi"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
     const stored = walk(next, (k, v) => (SECRET_FIELDS.has(k) && v ? encrypt(v) : v));

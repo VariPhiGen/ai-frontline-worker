@@ -79,7 +79,7 @@ test("Claude stream is read into blocks", async () => {
     { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Checking" } },
     { type: "content_block_stop", index: 0 },
-    { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_1", name: "plant_status", input: {} } },
+    { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_1", name: "enterprise_status", input: {} } },
     { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "{\"a\":" } },
     { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "1}" } },
     { type: "content_block_stop", index: 1 },
@@ -92,7 +92,7 @@ test("Claude stream is read into blocks", async () => {
   const r = await readAnthropicStream(stream(), (d) => { seen += d; });
   assert.equal(seen, "Checking");
   assert.equal(r.stop_reason, "tool_use");
-  assert.deepEqual(r.content[1], { type: "tool_use", id: "toolu_1", name: "plant_status", input: { a: 1 } });
+  assert.deepEqual(r.content[1], { type: "tool_use", id: "toolu_1", name: "enterprise_status", input: { a: 1 } });
 });
 
 test("OpenAPI → tools", () => {
@@ -111,7 +111,7 @@ test("secrets round-trip", () => {
 
 test("offline provider picks a tool, then summarises", async () => {
   const p = offlineProvider();
-  const tools = [{ name: "plant_status" }, { name: "people__peopleOnShift" }];
+  const tools = [{ name: "enterprise_status" }, { name: "people__peopleOnShift" }];
   const r1 = await p.create({ messages: [{ role: "user", content: [{ type: "text", text: "who is on shift?" }] }], tools });
   assert.equal(r1.content[0].name, "people__peopleOnShift");
   const r2 = await p.create({ messages: [{ role: "user", content: [{ type: "text", text: "x" }] }, { role: "assistant", content: r1.content }, { role: "user", content: [{ type: "tool_result", tool_use_id: r1.content[0].id, content: JSON.stringify([{ name: "Ravi K.", role: "supervisor", zone: "conveyor-2" }]) }] }], tools });
@@ -166,4 +166,12 @@ test("threshold moves with human feedback, slowly down, quickly up", () => {
   assert.equal(suggestThreshold(good.slice(0, 5), 0.9), 0.9, "needs enough reviews");
   const bad = [...good, { score: 0.88, verdict: "false_alarm" }];
   assert.ok(suggestThreshold(bad, 0.85) >= 0.89, "a confident false alarm raises it");
+});
+
+test("people: who can reach a person", async () => {
+  const { allows } = await import("../src/people.mjs");
+  assert.equal(allows({ workers: [] }, "brain"), true);
+  assert.equal(allows({ workers: ["followup"] }, "followup"), true);
+  assert.equal(allows({ workers: ["followup"] }, "brain"), false);
+  assert.equal(allows({ workers: ["followup"] }, undefined), true);
 });

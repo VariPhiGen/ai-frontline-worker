@@ -1,4 +1,5 @@
 // Outside channels: WhatsApp (Meta Cloud API), Telegram, and Sumi for calls / local-language voice / email.
+import { allows } from "./people.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mod } from "./clients.mjs";
 import { activity } from "./db.mjs";
@@ -21,12 +22,13 @@ export class Channels {
   }
 
   // ── Sending ─────────────────────────────────────────────
-  async send({ channel, to, text, language, event_id, followup_id, from }) {
+  async send({ channel, to, text, language, event_id, followup_id, from, as }) {
     const c = await this.cfg();
     text = plain(text);
     // A name from the People directory: use that person's own number, chat id or email.
     const person = to && !/^[-+\d\s]+$/.test(String(to)) ? await this.ctx.people?.get(to).catch(() => null) : null;
-    const sumiExtra = async () => { const b = (await this.ctx.settings.get()).sumi ?? {}; return b.brief || b.faq ? { brief: [b.brief, b.faq ? "FAQ:\n" + b.faq : ""].filter(Boolean).join("\n\n") } : {}; };
+    const worker = as ?? from?.id;
+    if (person && !allows(person, worker)) throw Object.assign(new Error(`${person.name} is not reachable by this worker. Change it in People → Who can reach them.`), { status: 403 });
     if (person) {
       language ??= person.language ?? undefined;
       if (channel === "telegram" && person.telegram) to = person.telegram;
@@ -35,7 +37,7 @@ export class Channels {
         const path = channel === "email" ? "/email" : `/${channel}`;
         if (channel === "email" && !person.email) throw new Error(`${person.name} has no email in People`);
         const body = channel === "email" ? { to: person.email, subject: `From ${from?.name ?? "AI Frontline Worker"}`, message: text, followup_id }
-          : { to: person.name, phone: channel === "whatsapp" ? (person.whatsapp || person.phone) : (person.phone || person.whatsapp), language: language ?? "hi", message: text, event_id, followup_id, ...(await sumiExtra()) };
+          : { to: person.name, phone: channel === "whatsapp" ? (person.whatsapp || person.phone) : (person.phone || person.whatsapp), language: language ?? "hi", message: text, event_id, followup_id, worker };
         const r = await mod(this.ctx.site, "sumi", path, "POST", body);
         return { sent: true, via: `sumi:${channel}`, to: person.name, conversation_id: r.conversation_id ?? r.id };
       }
@@ -56,7 +58,7 @@ export class Channels {
     }
     if (["whatsapp", "call", "email"].includes(channel)) {
       const path = channel === "email" ? "/email" : `/${channel}`;
-      const body = channel === "email" ? { to, subject: `From ${from?.name ?? "AI Frontline Worker"}`, message: text } : { to, language: language ?? "hi", message: text, event_id, followup_id, ...(await sumiExtra()) };
+      const body = channel === "email" ? { to, subject: `From ${from?.name ?? "AI Frontline Worker"}`, message: text } : { to, language: language ?? "hi", message: text, event_id, followup_id, worker };
       const r = await mod(this.ctx.site, "sumi", path, "POST", body);
       return { sent: true, via: `sumi:${channel}`, to, conversation_id: r.conversation_id ?? r.id };
     }
@@ -119,7 +121,7 @@ export class Channels {
     const who = await this.contact(channel, externalId, name, def || "brain");
     if (!who.allowed && !c.open) {
       await activity(this.ctx.db, null, "contact", `${name ?? externalId} on ${channel} wants to talk to a worker. Allow them in Settings → Channels.`, { channel, external_id: String(externalId) });
-      await reply(`Hello ${name ?? ""}. Your ${channel} ID ${externalId} is not on the allowed list yet. Ask your plant admin to allow it.`);
+      await reply(`Hello ${name ?? ""}. Your ${channel} ID ${externalId} is not on the allowed list yet. Ask your admin to allow it.`);
       return null;
     }
     const t = String(text ?? "").trim();

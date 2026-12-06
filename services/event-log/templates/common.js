@@ -3,8 +3,11 @@ var AFW = window.AFW || {};
 window.AFW = AFW;
 AFW.data = JSON.parse(document.getElementById("afw-data").textContent || "{}");
 (function applyTheme(t) {
-  var map = { accent: "--accent", accent_text: "--accent-text", accent_soft: "--accent-soft", blue: "--blue", green: "--green", page: "--page", sidebar: "--sidebar", border: "--border", text: "--text", muted: "--muted", font: "--font", mono: "--mono" };
+  // Colours follow light/dark (chosen in the app, else the system). Only the font comes from site.json.
+  var map = { font: "--font", mono: "--mono" };
   for (var k in t || {}) if (map[k]) document.documentElement.style.setProperty(map[k], t[k]);
+  try { var m = localStorage.getItem("afw-theme"); if (m === "light" || m === "dark") document.documentElement.setAttribute("data-theme", m); } catch (e) {}
+  window.addEventListener("storage", function (e) { if (e.key === "afw-theme") { if (e.newValue === "light" || e.newValue === "dark") document.documentElement.setAttribute("data-theme", e.newValue); else document.documentElement.removeAttribute("data-theme"); } });
 })(AFW.data.theme);
 
 AFW.h = function (tag, attrs) {
@@ -48,7 +51,7 @@ AFW.ask = function (text) {
   AFW.toast("Sent to worker: " + text);
 };
 AFW.toast = function (msg) {
-  var t = AFW.h("div", { style: { position: "fixed", bottom: "24px", left: "50%", transform: "translateX(-50%)", background: "#1C1B19", color: "#fff", padding: "12px 18px", borderRadius: "10px", fontSize: "16px", zIndex: 99 } }, msg);
+  var t = AFW.h("div", { style: { position: "fixed", bottom: "24px", left: "50%", transform: "translateX(-50%)", background: "var(--toast)", color: "var(--on-toast)", padding: "12px 18px", borderRadius: "10px", fontSize: "16px", zIndex: 99 } }, msg);
   document.body.append(t); setTimeout(function () { t.remove(); }, 2600);
 };
 AFW.topbar = function (pageName, right) {

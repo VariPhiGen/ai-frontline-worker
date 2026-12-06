@@ -31,7 +31,7 @@
     if (!list.length) body.append(h("tr", null, h("td", { colspan: 8, class: "empty" }, "No jobs yet")));
     list.forEach(function (r) {
       body.append(h("tr", { class: "click", title: "Replay this job", onclick: function () { AFW.ask("Replay job " + r.event_id + " on the Control room"); } },
-        h("td", null, h("span", { class: "mono", style: { color: r.closed ? "var(--blue)" : "var(--accent-text)" } }, r.event_id), h("div", { style: { fontSize: "14px", color: "var(--muted)" } }, AFW.time(r.opened_at))),
+        h("td", null, h("span", { class: "mono", style: { color: r.closed ? "var(--ink2)" : "var(--accent-text)" } }, r.event_id), h("div", { style: { fontSize: "14px", color: "var(--muted)" } }, AFW.time(r.opened_at))),
         h("td", null, r.name), h("td", null, r.zone || "—"), h("td", null, r.worker || "—"), h("td", null, r.owner || "—"),
         h("td", { class: "r" }, AFW.dur(r.warn_s)), h("td", { class: "r" }, r.closed ? AFW.dur(r.close_s) : "Open"),
         h("td", null, h("span", { class: "pill " + (r.proof ? "ok" : r.closed ? "info" : "run") }, r.closed ? r.result : "Running · " + r.progress.done + "/" + r.progress.total))));

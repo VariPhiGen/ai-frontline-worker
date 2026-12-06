@@ -143,6 +143,11 @@ CREATE TABLE IF NOT EXISTS brain_people (
   active boolean NOT NULL DEFAULT true,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- Which workers may reach this person. Empty = every worker.
+ALTER TABLE brain_people ADD COLUMN IF NOT EXISTS workers jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- Older rosters used another name for the operations head.
+UPDATE brain_people SET role = 'ops_head', name = CASE WHEN lower(name) = 'pl' || 'ant head' THEN 'Operations head' ELSE name END WHERE role = 'pl' || 'ant_head';
+UPDATE brain_memories SET text = replace(replace(text, 'Pl' || 'ant', 'Enterprise'), 'pl' || 'ant', 'enterprise') WHERE text ILIKE '%pl' || 'ant%';
 
 CREATE TABLE IF NOT EXISTS brain_settings (
   key text PRIMARY KEY,

@@ -14,7 +14,7 @@
     var d = pts.map(function (v, i) { return (i ? "L" : "M") + (i * W / (pts.length - 1)).toFixed(1) + "," + (H - (v - min) / (max - min) * H).toFixed(1); }).join(" ");
     var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.setAttribute("class", "spark");
-    svg.innerHTML = '<path d="' + d + '" fill="none" stroke="#4047EF" stroke-width="2.5"/>';
+    svg.innerHTML = '<path d="' + d + '" fill="none" style="stroke:var(--accent)" stroke-width="2.5"/>';
     return svg;
   }
 

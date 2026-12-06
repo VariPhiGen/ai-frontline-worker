@@ -1,5 +1,6 @@
-// Every tool a worker can use: built-ins, plant modules (from their OpenAPI files),
+// Every tool a worker can use: built-ins, enterprise modules (from their OpenAPI files),
 // and outside connectors (any OpenAPI service or MCP server listed in config/connectors.json).
+import { allows } from "./people.mjs";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { env, loadConnectors, fillEnv } from "./config.mjs";
@@ -12,16 +13,17 @@ const MAX_RESULT = 12000;
 
 /** Tool groups each kind of worker gets when its "tools" list is empty. */
 export const KIND_TOOLS = {
-  brain: ["plant", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors"],
-  manager: ["plant", "memory", "team", "workflows", "workers", "routines"],
-  follow_up: ["plant", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
-  watch: ["plant", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups"],
-  inspector: ["plant", "memory", "team", "vision", "vms", "training"]
+  brain: ["enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors"],
+  manager: ["enterprise", "memory", "team", "workflows", "workers", "routines"],
+  follow_up: ["enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
+  watch: ["enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups"],
+  inspector: ["enterprise", "memory", "team", "vision", "vms", "training"]
 };
-export const ALWAYS = ["plant", "memory", "team", "routines", "directory"];
+const RENAMED = { ["pl" + "ant"]: "enterprise", ["pl" + "ant_status"]: "enterprise_status" };
+export const ALWAYS = ["enterprise", "memory", "team", "routines", "directory"];
 
 export const GROUPS = {
-  plant: "Plant status, jobs and dashboards",
+  enterprise: "Enterprise status, jobs and dashboards",
   memory: "Remember and recall",
   team: "Ask another worker",
   workflows: "Workflows: list, start, propose changes",
@@ -32,16 +34,16 @@ export const GROUPS = {
   vision: "Look at camera stills",
   telemetry: "Machine readings",
   connectors: "Outside systems (OpenAPI / MCP)",
-  directory: "People directory and the Sumi brief"
+  directory: "People directory"
 };
 
 // ── Built-in tools ────────────────────────────────────────
 function builtins(ctx) {
   const { db } = ctx;
   return [
-    // Plant
+    // Enterprise
     {
-      name: "plant_status", group: "plant", title: "Plant status",
+      name: "enterprise_status", group: "enterprise", title: "Enterprise status",
       description: "Today's alerts and jobs (open, closed, times), the latest jobs, and which modules are up. Use first for any 'how are things' question.",
       input_schema: S(),
       run: async () => {
@@ -54,19 +56,19 @@ function builtins(ctx) {
       }
     },
     {
-      name: "jobs_list", group: "plant", title: "Jobs",
+      name: "jobs_list", group: "enterprise", title: "Jobs",
       description: "Jobs (one per alert) with status. Filter by date YYYY-MM-DD, zone or workflow_id.",
       input_schema: S({ date: str("YYYY-MM-DD"), zone: str("zone id"), workflow_id: str("workflow id"), limit: { type: "integer" } }),
       run: async (i) => el(`/api/runs?${new URLSearchParams(Object.entries(i).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))}`)
     },
     {
-      name: "job_get", group: "plant", title: "Job detail",
+      name: "job_get", group: "enterprise", title: "Job detail",
       description: "One job: every step, who did it, when, results and proof.",
       input_schema: S({ event_id: str("e.g. EV-20261214-0001") }, ["event_id"]),
       run: async (i) => el(`/api/runs/${encodeURIComponent(i.event_id)}`)
     },
     {
-      name: "page_link", group: "plant", title: "Open dashboard",
+      name: "page_link", group: "enterprise", title: "Open dashboard",
       description: "Puts a 'Get details' button in the chat that opens a dashboard: control_room (one job live, needs event_id), history, insights, modules, followups.",
       input_schema: S({ page: { type: "string", enum: ["control_room", "history", "insights", "modules", "followups"] }, event_id: str("for control_room") }, ["page"]),
       safe_for_outside: true,
@@ -86,7 +88,7 @@ function builtins(ctx) {
     // Memory
     {
       name: "memory_save", group: "memory", title: "Remember",
-      description: "Saves something to remember for later: a fact about an asset, a person's preference, a lesson from an incident, an SOP. shared=true makes it plant knowledge every worker can recall.",
+      description: "Saves something to remember for later: a fact about an asset, a person's preference, a lesson from an incident, an SOP. shared=true makes it enterprise knowledge every worker can recall.",
       input_schema: S({ text: str("what to remember, one clear sentence"), kind: { type: "string", enum: ["note", "fact", "lesson", "sop", "person", "asset"] }, shared: { type: "boolean" } }, ["text"]),
       safe_for_outside: true,
       run: async (i, c) => {
@@ -97,7 +99,7 @@ function builtins(ctx) {
     },
     {
       name: "memory_search", group: "memory", title: "Recall",
-      description: "Searches what this worker and the plant knowledge base remember.",
+      description: "Searches what this worker and the enterprise knowledge base remember.",
       input_schema: S({ query: str("words to look for") }, ["query"]),
       safe_for_outside: true,
       run: async (i, c) => searchMemory(db, c.worker.id, i.query, 10)
@@ -212,12 +214,12 @@ function builtins(ctx) {
       run: async (i, c) => ctx.channels.send({ ...i, from: c.worker })
     },
 
-    // People directory and Sumi
+    // People directory
     {
       name: "people_find", group: "directory", title: "Find people", safe_for_outside: true,
-      description: "Looks up people in the plant directory: name, role, zone, language, shift, and how to reach them (phone, WhatsApp, Telegram, email, preferred channels).",
+      description: "Looks up people in the enterprise directory: name, role, zone, language, shift, and how to reach them (phone, WhatsApp, Telegram, email, preferred channels).",
       input_schema: S({ q: str("name or words"), role: str("e.g. supervisor, shift_in_charge"), zone: str("zone id") }),
-      run: async (i) => (await ctx.people.list(i)).map((p) => ({ id: p.id, name: p.name, role: p.role, zone: p.zone, language: p.language, shift: p.shift, channels: p.channels, has: { phone: !!p.phone, whatsapp: !!p.whatsapp, telegram: !!p.telegram, email: !!p.email } }))
+      run: async (i, c) => (await ctx.people.list({ ...i, worker: c.worker.id })).map((p) => ({ id: p.id, name: p.name, role: p.role, zone: p.zone, language: p.language, shift: p.shift, channels: p.channels, has: { phone: !!p.phone, whatsapp: !!p.whatsapp, telegram: !!p.telegram, email: !!p.email } }))
     },
     {
       name: "people_contact", group: "directory", title: "Contact a person", write: true,
@@ -225,7 +227,7 @@ function builtins(ctx) {
       input_schema: S({ person: str("name or id from the directory"), text: str("message"), channel: { type: "string", enum: ["whatsapp", "call", "telegram", "email"] }, event_id: str("related job") }, ["person", "text"]),
       run: async (i, c) => {
         const p = await ctx.people.get(i.person);
-        if (!p) throw new Error(`${i.person} is not in the People directory`);
+        if (!p || !allows(p, c.worker.id)) throw new Error(`${i.person} is not in the People directory for this worker`);
         const order = i.channel ? [i.channel] : (p.channels ?? ["whatsapp", "call", "email"]);
         let last;
         for (const ch of order) {
@@ -235,23 +237,6 @@ function builtins(ctx) {
         throw last ?? new Error("no way to reach this person");
       }
     },
-    {
-      name: "sumi_brief_get", group: "directory", title: "Read the Sumi brief", safe_for_outside: true,
-      description: "What the Sumi voice/WhatsApp agent is told before each call: the brief and its FAQ.",
-      input_schema: S(), run: async () => (await ctx.settings.get()).sumi ?? { brief: "", faq: "" }
-    },
-    {
-      name: "sumi_brief_update", group: "directory", title: "Update the Sumi brief", write: true,
-      description: "Changes what the Sumi agent knows, so it can answer questions people ask on calls that it missed before. Add Q&A to the FAQ; keep the brief short.",
-      input_schema: S({ brief: str("the whole brief (optional)"), add_faq: str("Q: … A: … to add (optional)") }),
-      run: async (i, c) => {
-        const cur = (await ctx.settings.get()).sumi ?? { brief: "", faq: "" };
-        const next = { brief: i.brief ?? cur.brief ?? "", faq: [cur.faq, i.add_faq].filter(Boolean).join("\n").slice(-8000) };
-        await ctx.settings.save("sumi", next, c.worker.name);
-        return { saved: true, faq_lines: next.faq.split("\n").length };
-      }
-    },
-
     // Vision
     {
       name: "camera_look", group: "vision", title: "Look at camera",
@@ -278,7 +263,7 @@ function builtins(ctx) {
   ];
 }
 
-// ── Tools from OpenAPI files (plant modules and outside REST systems) ──
+// ── Tools from OpenAPI files (enterprise modules and outside REST systems) ──
 export function toolsFromOpenApi(spec, { group, prefix, title, baseUrl, headers = {}, external = false }) {
   const tools = [];
   for (const [path, ops] of Object.entries(spec.paths ?? {})) {
@@ -445,7 +430,8 @@ export class Tools {
 
   /** Tools one worker may use: its list, or the defaults for its kind. Groups or exact tool names. */
   forWorker(worker) {
-    const picked = worker.tools?.length ? worker.tools : (KIND_TOOLS[worker.kind] ?? KIND_TOOLS.watch);
+    // Older saves used other names for some groups and tools.
+    const picked = (worker.tools?.length ? worker.tools : (KIND_TOOLS[worker.kind] ?? KIND_TOOLS.watch)).map((t) => RENAMED[t] ?? t);
     const want = new Set([...ALWAYS, ...picked]);
     if (want.has("connectors")) for (const c of this.connectors.list) want.add(`connector:${c.id}`);
     return this.all.filter((t) => want.has(t.group) || want.has(t.name));

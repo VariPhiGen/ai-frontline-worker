@@ -1,4 +1,4 @@
-/* People: everyone the workers may need to reach, and how. Plus the Sumi brief (what the call agent knows). */
+/* People: everyone the workers may need to reach, how, and which workers may reach them. */
 (function () {
   var U = function () { return window.AFWUI; };
   var h = function () { return U().h.apply(null, arguments); };
@@ -9,16 +9,24 @@
 
   function open() {
     root.textContent = "Loading…";
-    Promise.all([api("GET", "/api/people"), api("GET", "/api/sumi/brief").catch(function () { return {}; })]).then(function (x) { render(x[0], x[1]); }).catch(function (e) { root.textContent = e.message; });
+    api("GET", "/api/people").then(render).catch(function (e) { root.textContent = e.message; });
   }
 
-  function render(list, brief) {
+  var workers = function () { return (U().cfg().workers || []); };
+  var wname = function (id) { var w = workers().filter(function (x) { return x.id === id; })[0]; return w ? w.name : id; };
+  function access(p) {
+    var ws = p.workers || [];
+    if (!ws.length) return h("span", { class: "acc all" }, "All workers");
+    return h("span", { class: "acc" }, ws.map(function (id) { return h("span", { class: "wpill" }, wname(id)); }));
+  }
+
+  function render(list) {
     var q = h("input", { class: "pq", placeholder: "Search name, role, zone, number…" });
     var rows = h("div", { class: "ptable" });
     function draw() {
       var t = q.value.toLowerCase();
       rows.textContent = "";
-      rows.append(h("div", { class: "pr ph" }, h("span", null, "Name"), h("span", null, "Role · zone"), h("span", null, "Reach on"), h("span", null, "Shift · language"), h("span")));
+      rows.append(h("div", { class: "pr ph" }, h("span", null, "Name"), h("span", null, "Role · zone"), h("span", null, "Reach on"), h("span", null, "Shift · language"), h("span", null, "Who can reach them"), h("span")));
       list.filter(function (p) { return !t || JSON.stringify(p).toLowerCase().indexOf(t) >= 0; }).forEach(function (p) {
         rows.append(h("div", { class: "pr" + (p.active ? "" : " off") },
           h("span", null, h("b", null, p.name), p.notes ? h("small", null, p.notes) : null),
@@ -28,13 +36,13 @@
             return h("span", { class: "cpill" + (has ? "" : " miss"), title: has ? String(has) : "missing" }, (i + 1) + ". " + c);
           })),
           h("span", null, p.shift || "—", h("small", null, p.language || "")),
+          access(p),
           h("span", { class: "pact" },
             h("button", { class: "copy", onclick: function () { test(p); } }, "Test"),
             isAdmin() ? h("button", { class: "copy", onclick: function () { form(p); } }, "Edit") : null)));
       });
     }
     q.addEventListener("input", draw); draw();
-    var briefIn = h("textarea", { rows: "4" }, brief.brief || ""), faqIn = h("textarea", { rows: "6", placeholder: "Q: When will the belt restart?\nA: Only after the supervisor checks the area." }, brief.faq || "");
     root.textContent = "";
     root.append(
       h("div", null, h("h1", null, "People"), h("p", { class: "lead" }, "Everyone the workers may need to reach, in one place. Workers pick each person's preferred channel: Sumi calls and WhatsApp in their language, the WhatsApp or Telegram bot, or email.")),
@@ -42,13 +50,7 @@
         h("div", { class: "row-h" }, q, isAdmin() ? h("div", { class: "btns" },
           h("button", { class: "btn", onclick: function () { api("POST", "/api/people/import", {}).then(function (r) { U().toast("Imported " + r.imported + " from the People module"); open(); }).catch(function (e) { U().toast(e.message, true); }); } }, "Import from roster"),
           h("button", { class: "btn primary", onclick: function () { form(null); } }, "+ Add person")) : null),
-        list.length ? rows : h("small", { class: "muted" }, "Nobody yet. Add people or import them from the People module.")),
-      h("div", { class: "panel" },
-        h("h2", null, "Sumi brief"),
-        h("div", { class: "sub" }, "What the Sumi call and WhatsApp agent is told before every contact. Workers add answers here when people ask something Sumi could not answer."),
-        h("label", { class: "fld" }, h("span", null, "Brief"), briefIn),
-        h("label", { class: "fld" }, h("span", null, "Questions and answers"), faqIn),
-        isAdmin() ? h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: function () { api("PUT", "/api/sumi/brief", { brief: briefIn.value, faq: faqIn.value }).then(function () { U().toast("Sumi brief saved"); }).catch(function (e) { U().toast(e.message, true); }); } }, "Save brief")) : null));
+        list.length ? rows : h("small", { class: "muted" }, "Nobody yet. Add people or import them from the People module.")));
   }
 
   function test(p) {
@@ -65,6 +67,14 @@
     var fld = function (l, el, hint) { return h("label", { class: "fld" }, h("span", null, l), el, hint ? h("small", null, hint) : null); };
     var order = h("input", { type: "text", value: (x.channels || []).join(", "), placeholder: "whatsapp, call, email" });
     var active = h("input", { type: "checkbox", checked: x.active ? "checked" : null });
+    var picked = (x.workers || []).slice();
+    var every = h("input", { type: "checkbox", checked: picked.length ? null : "checked" });
+    var wbox = h("div", { class: "wpick" }, workers().map(function (w) {
+      var cb = h("input", { type: "checkbox", value: w.id, checked: picked.indexOf(w.id) >= 0 ? "checked" : null });
+      return h("label", { class: "check" }, cb, h("span", null, w.name));
+    }));
+    function sync() { wbox.hidden = every.checked; }
+    every.addEventListener("change", sync); sync();
     var ov, box = h("form", { class: "wform" },
       h("h2", null, p ? "Edit " + p.name : "Add person"),
       h("div", { class: "fgrid" },
@@ -74,6 +84,9 @@
         fld("Telegram chat id", inp("telegram", "They get it by messaging the bot")), fld("Email", inp("email", "name@company.com", "email")),
         fld("Shift", inp("shift", "e.g. A 06:00–14:00")), fld("Reach in this order", order, "whatsapp, call, telegram, email"),
         fld("Notes", inp("notes", "e.g. prefers calls after 18:00"))),
+      h("div", { class: "fld" }, h("span", null, "Who can reach them"),
+        h("label", { class: "check" }, every, h("span", null, "Every worker")), wbox,
+        h("small", null, "Untick to choose. Workers not chosen can't find, message or call this person, and workflows skip them.")),
       h("label", { class: "check" }, active, h("span", null, "Active")),
       h("div", { class: "factions" },
         h("button", { class: "btn primary", type: "submit" }, "Save"),
@@ -83,6 +96,7 @@
       e.preventDefault();
       var d = {}; Object.keys(f).forEach(function (k) { d[k] = f[k].value.trim(); });
       d.channels = order.value.split(",").map(function (s) { return s.trim(); }).filter(Boolean); d.active = active.checked;
+      d.workers = every.checked ? [] : Array.prototype.map.call(wbox.querySelectorAll("input:checked"), function (c) { return c.value; });
       api("PUT", "/api/people/" + (p ? encodeURIComponent(p.id) : "new"), d).then(function () { ov.remove(); U().toast("Saved"); open(); }).catch(function (er) { U().toast(er.message, true); });
     };
     ov = h("div", { class: "overlay", onclick: function (e) { if (e.target === ov) ov.remove(); } }, box);

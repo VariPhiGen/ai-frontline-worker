@@ -1,5 +1,5 @@
 /**
- * Mock plant modules for building and rehearsing without the real systems:
+ * Mock enterprise modules for building and rehearsing without the real systems:
  * VMS, Home Assistant, asset telemetry, ERP, People, Sumi and model training.
  * Open http://localhost:8090 for a control panel (fire alerts, switch modules off).
  */
@@ -138,7 +138,7 @@ const people = [
   { id: "kiran", name: "Kiran P.", role: "worker", zone: "yard", language: "gu", phone: "+91-90000-00004" },
   { id: "dev", name: "Dev R.", role: "worker", zone: "yard", language: "hi", phone: "+91-90000-00005" },
   { id: "asha", name: "Asha N.", role: "area_in_charge", zone: "substation", language: "en", phone: "+91-90000-00006" },
-  { id: "plant-head", name: "Plant head", role: "plant_head", zone: "all", language: "en", phone: "+91-90000-00007" }
+  { id: "ops-head", name: "Operations head", role: "ops_head", zone: "all", language: "en", phone: "+91-90000-00007" }
 ];
 const jobs = new Map();
 app.get("/people/shift", async (req) => people.filter((p) => (!req.query.zone || p.zone === req.query.zone || p.zone === "all") && (!req.query.role || p.role === req.query.role)));

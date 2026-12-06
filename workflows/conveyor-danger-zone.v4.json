@@ -71,7 +71,7 @@
       "max_tries": 3,
       "cadence_s": 600,
       "until": "work_order_closed",
-      "tell_after_max": "plant_head"
+      "tell_after_max": "ops_head"
     },
     {
       "id": "stop",

@@ -7,26 +7,17 @@
     "logo": "brand/variphi-mark.svg",
     "colors": {
       "magenta": "#BE0FCD",
-      "indigo": "#4047EF",
-      "night": "#0E1729"
+      "ink": "#18181B",
+      "white": "#FFFFFF"
     }
   },
   "site": {
     "id": "site_demo_01",
-    "name": "Demo plant",
+    "name": "Demo Enterprise",
     "timezone": "Asia/Kolkata"
   },
   "theme": {
-    "accent": "#BE0FCD",
-    "accent_text": "#9A0CA6",
-    "accent_soft": "#F8E6FA",
-    "blue": "#4047EF",
-    "green": "#1E9E6A",
-    "page": "#F2F4F8",
-    "sidebar": "#E7EAF1",
-    "border": "#DCE1EA",
-    "text": "#151A2D",
-    "muted": "#5A6180",
+    "_note": "Colours follow light/dark mode (each person picks in the top bar). Only the font can be changed here.",
     "font": "Archivo, 'Archivo Variable', system-ui, -apple-system, 'Segoe UI', sans-serif",
     "mono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
   },

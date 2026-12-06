@@ -4,7 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var SUGGEST = {
     manager: ["Show all workers", "Make a Gate Worker for the main gate that speaks Hindi", "Which workflows do we have?"],
-    brain: ["Plant status", "Who is on shift?", "Every weekday at 9:00, send me a shift briefing", "Look at camera 14"],
+    brain: ["Enterprise status", "Who is on shift?", "Every weekday at 9:00, send me a shift briefing", "Look at camera 14"],
     followup: ["Show all follow-ups", "Chase Imran to close work order WO-1 by 5 pm", "Who has not answered today?"]
   };
   var TITLES = { control_room: "Control room", followups: "Follow-ups", history: "History", insights: "Insights", modules: "Modules" };
@@ -47,9 +47,22 @@
     return out.join("");
   }
 
+  // Light / dark / follow the system.
+  (function themeButton() {
+    var b = $("theme"); if (!b || !window.AFWTheme) return;
+    var ICON = { auto: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 2v12" /><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg>',
+      light: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="3"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3"/></svg>',
+      dark: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z"/></svg>' };
+    var NAME = { auto: "System", light: "Light", dark: "Dark" }, NEXT = { auto: "light", light: "dark", dark: "auto" };
+    function draw() { var m = window.AFWTheme.get(); b.innerHTML = ICON[m] + "<span>" + NAME[m] + "</span>"; b.title = "Look: " + NAME[m] + ". Click for " + NAME[NEXT[m]] + "."; }
+    b.onclick = function () { window.AFWTheme.set(NEXT[window.AFWTheme.get()]); draw(); };
+    draw();
+  })();
+
   api("GET", "/api/config").then(function (c) {
     cfg = c;
-    var t = c.theme || {}, map = { accent: "--accent", accent_text: "--accent-text", accent_soft: "--accent-soft", blue: "--blue", green: "--green", page: "--page", sidebar: "--sidebar", border: "--border", text: "--text", muted: "--muted", font: "--font", mono: "--mono" };
+    // Colours come from the light/dark theme; site.json may only change the font.
+    var t = c.theme || {}, map = { font: "--font", mono: "--mono" };
     for (var k in t) if (map[k]) document.documentElement.style.setProperty(map[k], t[k]);
     var b = c.brand || {};
     $("bname").textContent = b.name || c.company || "VariPhi";
@@ -70,7 +83,7 @@
 
   function engineStatus(e) {
     var s = $("status");
-    if (!e || !e.ok) { s.textContent = "● Worker engine not reachable"; s.style.color = "#B42318"; return; }
+    if (!e || !e.ok) { s.textContent = "● Worker engine not reachable"; s.style.color = "var(--red)"; return; }
     var m = e.model || {};
     s.textContent = m.provider === "offline" ? "● Offline mode · add a model in Settings" : "● " + (m.model || "model") + (m.ready ? "" : " · key missing");
     s.style.color = m.provider === "offline" || !m.ready ? "var(--muted)" : "var(--green)";
@@ -123,7 +136,7 @@
     $("wedit").hidden = cfg.user.role !== "admin";
     $("input").placeholder = "Message " + current.name + "…";
     $("chips").textContent = "";
-    (SUGGEST[current.id] || ["What can you do?", "Plant status", "What do you remember?"]).forEach(function (s) { $("chips").append(h("button", { type: "button", onclick: function () { send(s); } }, s)); });
+    (SUGGEST[current.id] || ["What can you do?", "Enterprise status", "What do you remember?"]).forEach(function (s) { $("chips").append(h("button", { type: "button", onclick: function () { send(s); } }, s)); });
     $("msgs").textContent = "";
     var tid = store("afw-thread-" + current.id);
     if (tid) loadThread(tid, current.id);

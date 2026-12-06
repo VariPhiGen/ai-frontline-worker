@@ -28,10 +28,10 @@
     var s = st.services, stats = st.stats || {}, down = st.mocks_down || [], admin = isAdmin();
     root.textContent = "";
     var kids = [
-      h("div", null, h("h1", null, "Control panel"), h("p", { class: "lead" }, "What is running, what needs you, and how to drive the plant.")),
+      h("div", null, h("h1", null, "Control panel"), h("p", { class: "lead" }, "What is running, what needs you, and how to drive the enterprise.")),
       h("div", { class: "grid4" },
         svc("Worker engine", s.engine.ok, s.engine.detail), svc("Model", s.model.ok, s.model.detail),
-        svc("Event log", s.event_log.ok, s.event_log.detail), svc("Sample plant", s.mocks.ok, s.mocks.detail)),
+        svc("Event log", s.event_log.ok, s.event_log.detail), svc("Sample modules", s.mocks.ok, s.mocks.detail)),
       h("div", { class: "grid4" },
         stat("Jobs today", stats.jobs_today != null ? stats.jobs_today : "—"), stat("Median alert → warning", fmt(stats.median_warn_s)),
         stat("Closed with proof", stats.closed_with_proof_pct != null ? stats.closed_with_proof_pct + " %" : "—"), stat("Being chased", st.followups.length)),
@@ -52,7 +52,7 @@
             }) : null))),
       h("div", { class: "grid2" },
         h("div", { class: "panel" },
-          h("h2", null, "Simulate the plant"), h("div", { class: "sub" }, "Sends a real alert. The Brain runs the workflow through the modules — sirens, PA, WhatsApp, follow-ups."),
+          h("h2", null, "Simulate an alert"), h("div", { class: "sub" }, "Sends a real alert. The Brain runs the workflow through the modules — sirens, PA, WhatsApp, follow-ups."),
           admin ? [h("div", { class: "btns" },
             act("Person in conveyor zone", function () { alertNow("conveyor", null, "Conveyor alert"); }, "primary"),
             act("Conveyor 1 · AI check + human review", function () { alertNow("conveyor-1", null, "Conveyor 1 alert"); }),
@@ -134,12 +134,12 @@
           h("div", { class: "feed tall" }, (a.team || []).map(function (x) {
             return h("div", { class: "fi k-" + x.kind }, h("span", { class: "fic" }, KIND_ICON[x.kind] || "•"), h("span", { class: "ft" }, time(x.at)), h("b", null, (x.worker_id || "system") + " "), x.text);
           }))),
-        h("div", { class: "panel" }, h("h2", null, "Plant systems"), h("div", { class: "sub" }, "What the modules were asked to do."),
+        h("div", { class: "panel" }, h("h2", null, "Enterprise systems"), h("div", { class: "sub" }, "What the modules were asked to do."),
           h("div", { class: "feed tall" },
             (a.jobs || []).slice(0, 5).map(function (r) {
               return h("div", { class: "fi", style: "cursor:pointer", onclick: function () { U().details("control_room", r.event_id); } }, h("span", { class: "fic" }, "🚨"), h("span", { class: "ft" }, time(r.opened_at)), h("span", { class: "mono" }, r.event_id), " " + r.name + " · " + (r.closed ? (r.result || "closed") : "running " + r.progress.done + "/" + r.progress.total));
             }),
-            (a.plant || []).slice(0, 40).map(function (x) { return h("div", { class: "fi" }, h("span", { class: "ft" }, time(x.at)), h("b", null, x.module + " "), x.action + " · " + x.detail); })))));
+            (a.systems || []).slice(0, 40).map(function (x) { return h("div", { class: "fi" }, h("span", { class: "ft" }, time(x.at)), h("b", null, x.module + " "), x.action + " · " + x.detail); })))));
   }
   function refreshTeam() {
     api("GET", "/api/control/activity").then(function (a) { var k = JSON.stringify(a); if (k !== lastTeam) { lastTeam = k; renderTeam(a); } }).catch(function (e) { team.textContent = e.message; });

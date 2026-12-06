@@ -24,7 +24,7 @@
 
 On a site with no internet, choose **Settings → Model → Local model (Ollama on this server)**. Also give the Follow-up Agent channels that stay on site: calls through a local gateway, job cards in the People module, the PA and beacons.
 
-A site that has internet but must keep plant data on site can still use Claude: only the conversation text goes to the model. The event log, memory, settings and dashboards stay on the server.
+A site that has internet but must keep enterprise data on site can still use Claude: only the conversation text goes to the model. The event log, memory, settings and dashboards stay on the server.
 
 ## Internet is needed once, to prepare
 
@@ -51,7 +51,7 @@ The siren, PA and messages don't wait for the model, because the workflow runner
 
 - An 8B model on one 16 GB GPU is a reasonable start.
 - CPU-only works for workflows and short questions, but replies are slow.
-- Tool use (calling plant systems) needs a model that supports function calling. Qwen3 and Llama 3.1+ do.
+- Tool use (calling enterprise systems) needs a model that supports function calling. Qwen3 and Llama 3.1+ do.
 
 ## Fonts
 

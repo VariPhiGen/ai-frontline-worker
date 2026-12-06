@@ -2,7 +2,7 @@
 # Configure with .env (see .env.example) and config/site.json.
 #   docker compose up -d --build
 # Services: db · event-log (jobs, workflows, dashboards) · brain (worker engine) · chat-web (the app)
-# Optional profiles: mocks (sample plant) · https (Caddy) · llm (local model server)
+# Optional profiles: mocks (sample enterprise) · https (Caddy) · llm (local model server)
 
 x-module-env: &module-env
   VMS_URL: ${VMS_URL:-http://mocks:8090/vms}

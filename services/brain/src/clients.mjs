@@ -1,4 +1,4 @@
-// HTTP clients: the event log, the plant modules (VMS, Home Assistant, ERP, People, Sumi, training).
+// HTTP clients: the event log, the enterprise modules (VMS, Home Assistant, ERP, People, Sumi, training).
 import { env } from "./config.mjs";
 
 export class HttpError extends Error {
@@ -31,7 +31,7 @@ export function el(path, method = "GET", body) {
 let overrides = {};
 export function setModuleOverrides(o) { overrides = o ?? {}; }
 
-/** Base URL of a plant module: Settings first, then its *_URL variable. */
+/** Base URL of an enterprise module: Settings first, then its *_URL variable. */
 export function moduleBase(site, moduleId) {
   const m = (site.modules ?? []).find((x) => x.id === moduleId);
   const key = m?.base_url_env ?? `${moduleId.toUpperCase()}_URL`;

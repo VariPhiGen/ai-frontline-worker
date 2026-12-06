@@ -61,12 +61,12 @@ export class Agent {
     const mem = await searchMemory(this.ctx.db, worker.id, call.text ?? "", 8).catch(() => []);
     const team = (await el("/api/workers").catch(() => [])).filter((w) => w.id !== worker.id && w.status !== "paused").map((w) => `- ${w.id}: ${w.name} — ${w.about ?? ""}`).join("\n");
     return [
-      `You are ${worker.name} (${worker.code ?? worker.id}), an AI frontline worker at ${site.site?.name ?? "the plant"} for ${site.company ?? "VariPhi"}.`,
+      `You are ${worker.name} (${worker.code ?? worker.id}), an AI frontline worker at ${site.site?.name ?? "the enterprise"} for ${site.company ?? "VariPhi"}.`,
       `Job: ${worker.about ?? ""}. Zones: ${(worker.zones ?? []).join(", ") || "all"}. Languages: ${(worker.languages ?? []).join(", ") || "English"}.`,
       `Now: ${now} (${tz}).`,
       "",
       "## How you work",
-      "- You work through the plant's existing systems using your tools. Check facts with tools; never invent job ids, names or readings.",
+      "- You work through the enterprise's existing systems using your tools. Check facts with tools; never invent job ids, names or readings.",
       "- Keep replies short and plain: what happened, what you did, what is next. Use the person's language if they write in Hindi or another language.",
       `- Devices you may switch: ${(worker.may_control ?? []).join(", ") || "none"}. Never: ${(site.safety?.blocked_devices ?? []).join(", ")} — ${site.safety?.blocked_reason ?? "a person must do this"}. If asked, say a person must do it and offer to tell the right person.`,
       "- Some actions wait for a person to approve. When a tool says it is waiting for approval, tell the user plainly and stop; do not retry.",
@@ -76,7 +76,7 @@ export class Agent {
       call.channel && call.channel !== "app" ? `- This conversation is on ${call.channel}${call.author ? ` with ${call.author}` : ""}. Plain text only, no markdown tables.` : "",
       "",
       team ? `## Your team\n${team}\n` : "",
-      mem.length ? `## You remember\n${mem.map((m) => `- (${m.kind}${m.worker_id === "*" ? ", plant" : ""}) ${m.text}`).join("\n")}\n` : "",
+      mem.length ? `## You remember\n${mem.map((m) => `- (${m.kind}${m.worker_id === "*" ? ", enterprise" : ""}) ${m.text}`).join("\n")}\n` : "",
       "## Your instructions",
       await this.instructions(worker),
       `\n(${tools.length} tools available.)`

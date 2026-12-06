@@ -4,19 +4,19 @@ VariPhi · status on 6 Dec 2026 · ProTecht 2.0 stall demo 14–15 Dec (build we
 
 ## The idea
 
-The idea is AI teammates for plants, built like Grok Bot. Each worker is a persistent bot with a job, a model, tools, memory and a schedule. Workers work **through the systems the plant already has**: cameras, sirens and PA, Home Assistant, ERP, the people roster, and Sumi for calls and WhatsApp. They also work through any other system that has an OpenAPI file or an MCP server. People talk to workers in our app, on WhatsApp or on Telegram. Other software talks to them through an OpenAI-compatible API or MCP.
+The idea is AI teammates for enterprises, built like Grok Bot. Each worker is a persistent bot with a job, a model, tools, memory and a schedule. Workers work **through the systems the enterprise already has**: cameras, sirens and PA, Home Assistant, ERP, the people roster, and Sumi for calls and WhatsApp. They also work through any other system that has an OpenAPI file or an MCP server. People talk to workers in our app, on WhatsApp or on Telegram. Other software talks to them through an OpenAI-compatible API or MCP.
 
 ## Status
 
 | # | Capability | Status |
 |---|---|---|
 | 1 | **Worker engine**: Claude (Sonnet/Opus/Haiku 5.5) or any OpenAI-compatible model (OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, Azure, local Ollama); model chosen per worker | Built |
-| 2 | **Settings page**: model profiles with a Test button, encrypted keys, channels, safety rules, connected systems, plant knowledge, users | Built |
+| 2 | **Settings page**: model profiles with a Test button, encrypted keys, channels, safety rules, connected systems, enterprise knowledge, users | Built |
 | 3 | **Tools**: every module API becomes a tool automatically. Outside systems connect through `config/connectors.json` (OpenAPI or MCP) | Built |
 | 4 | **Safety in code**: conveyor, crane and power isolation are blocked for every worker; each worker switches only its own devices; approvals for gates, changes and outside writes | Built and tested |
 | 5 | **Alerts → workflows**: steps run directly in code (siren in under 1 s); the model only answers "decide" steps | Built and tested |
-| 6 | **Follow-up Agent**: WhatsApp → call → email on a schedule, checks if the work order is closed, escalates to the plant head | Built and tested |
-| 7 | **Memory**: per worker, plus shared plant knowledge (assets, people, SOPs, lessons) | Built |
+| 6 | **Follow-up Agent**: WhatsApp → call → email on a schedule, checks if the work order is closed, escalates to the operations head | Built and tested |
+| 7 | **Memory**: per worker, plus shared enterprise knowledge (assets, people, SOPs, lessons) | Built |
 | 8 | **Routines**: "every weekday 09:00 send a shift briefing" (set up by chat); delivered in the app, WhatsApp or Telegram | Built |
 | 9 | **Team**: workers hand work to each other; Team live shows everything they do | Built |
 | 10 | **Vision**: a worker takes a camera still and looks at it | Built (the sample camera sends a picture the model can't read; real JPEG cameras work) |
@@ -30,10 +30,11 @@ The idea is AI teammates for plants, built like Grok Bot. Each worker is a persi
 | 18 | **Live view for clients**: workers and systems on one screen, moving with real events; TV link without sign-in | Built and tested |
 | 19 | **Integrations catalog**: Home Assistant MCP, SAP (OData / MCP gateway), Oracle (ORDS / SQLcl), Dynamics 365 ERP, OPC UA, any MCP or OpenAPI; Test button | Built; tested with stand-in MCP and OpenAPI servers |
 | 20 | **Any VMS via alert inbox**: paste a sample event, map fields, get a link; alerts start workflows | Built and tested (Milestone-style sample) |
-| 21 | **Approvals per action**: Automatic / Ask a person / Never, plant-wide and per worker | Built and tested |
+| 21 | **Approvals per action**: Automatic / Ask a person / Never, enterprise-wide and per worker | Built and tested |
 | 22 | **Conveyor stop by AI** (stop only, never start), on for conveyor.* | Built and tested |
 | 23 | **Human feedback loop**: model check → person review → feedback to training → threshold adapts → more automatic | Built and tested (30 simulated alerts) |
-| 24 | **People directory and Sumi brief**: numbers, WhatsApp, Telegram, email, preferred channels; workers update the brief | Built and tested |
+| 24 | **People directory**: numbers, WhatsApp, Telegram, email, preferred channels, and which workers may reach each person | Built and tested |
+| 25 | **Sumi agents**: what each Sumi agent knows and answers, set per Sumi worker | Waiting for Sumi details |
 | 25 | **Visual workflow builder** | Built |
 | 26 | **Unlimited workers, each with custom settings and its own approval rules** | Built |
 
@@ -43,7 +44,7 @@ The idea is AI teammates for plants, built like Grok Bot. Each worker is a persi
 2. **PLC/SCADA tags:** connect an OPC UA MCP server from the Integrations catalog (read-only) at a pilot site and tune which tags the workers see.
 3. **Trend warnings:** predict that a limit will be crossed before it is (today: threshold, rate and state rules).
 4. **Shift handover pack:** a PDF in the morning briefing.
-5. **Multi-plant:** one server, several sites, each with its own workers and keys.
+5. **Multi-site:** one server, several sites, each with its own workers and keys.
 
 ## Build week checklist (6–11 Dec)
 
@@ -58,4 +59,4 @@ The idea is AI teammates for plants, built like Grok Bot. Each worker is a persi
 
 - Code: github.com/VariPhiGen/ai-frontline-worker
 - Run: `README.md` · AWS: `DEPLOY-AWS.md` · No internet: `ONPREM.md`
-- How each worker behaves: `prompts/` · Workflows: `workflows/` · Plant setup: `config/site.json`
+- How each worker behaves: `prompts/` · Workflows: `workflows/` · Enterprise setup: `config/site.json`

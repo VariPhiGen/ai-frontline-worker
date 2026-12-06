@@ -24,7 +24,7 @@
       "id": "scada",
       "name": "SCADA tags (read-only, via edge gateway MCP)",
       "type": "mcp",
-      "url": "http://edge-gateway.plant.local:8000/mcp",
+      "url": "http://edge-gateway.site.local:8000/mcp",
       "headers": { "authorization": "Bearer ${SCADA_GATEWAY_TOKEN}" },
       "read_only": true,
       "enabled": false

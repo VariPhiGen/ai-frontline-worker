@@ -72,7 +72,7 @@
     return h("button", { class: "btn small" + (current ? " on" : ""), style: { display: "flex", alignItems: "center", gap: "10px", height: "44px" }, onclick: function () { AFW.ask("Show job " + j.event_id + " on the Control room"); } },
       h("span", { class: "mono", style: { fontSize: "14px" } }, AFW.shortId(j.event_id)), j.name,
       h("span", { style: { width: "80px", height: "6px", background: "var(--border)", borderRadius: "3px", position: "relative", overflow: "hidden" } },
-        h("span", { style: { position: "absolute", left: 0, top: 0, bottom: 0, width: pct + "%", background: current ? "var(--accent)" : "#8C8981" } })),
+        h("span", { style: { position: "absolute", left: 0, top: 0, bottom: 0, width: pct + "%", background: current ? "var(--accent)" : "var(--node-off)" } })),
       h("span", { style: { color: "var(--muted)", fontSize: "14px" } }, j.done + "/" + j.total));
   }));
 
@@ -87,7 +87,7 @@
   var vizWrap = h("div", { class: "card" },
     h("div", { class: "card-h" }, h("span", null, "Workflow by module"),
       h("span", { class: "row", style: { gap: "14px", fontSize: "14px", color: "var(--muted)", fontWeight: 500 } },
-        legend("var(--green)", "Done"), legend("var(--accent)", "Running"), (spec.steps || []).some(function (x) { return x.new_in === spec.version; }) ? legend("var(--blue)", "New in v" + newIn) : null, legend("#B9B6AF", "Pending / not taken"), legend("#8C8981", "Locked"),
+        legend("var(--green)", "Done"), legend("var(--accent)", "Running"), (spec.steps || []).some(function (x) { return x.new_in === spec.version; }) ? legend("var(--ink2)", "New in v" + newIn) : null, legend("var(--border-strong)", "Pending / not taken"), legend("var(--node-off)", "Locked"),
         h("span", { id: "speeds", class: "row", style: { gap: "6px", display: replay.on ? "flex" : "none" } }, [1, 2, 4].map(function (x) {
           return h("button", { class: "btn small", "data-s": x, onclick: function () { replay.speed = x; markSpeed(); } }, x + "×");
         })))),
@@ -107,7 +107,7 @@
     running: ["var(--accent-soft)", "3px solid var(--accent)", "var(--accent)", "#fff"],
     waiting: ["var(--accent-soft)", "3px solid var(--accent)", "var(--accent)", "#fff"],
     failed: ["var(--red-soft)", "2px solid var(--red)", "var(--red)", "#fff"],
-    blocked: ["#F4F3F0", "2px dashed #8C8981", "#8C8981", "#fff"],
+    blocked: ["var(--head)", "2px dashed var(--node-off)", "var(--node-off)", "#fff"],
     skipped: ["transparent", "2px dashed var(--border-strong)", "var(--head)", "var(--muted)"],
     pending: ["var(--panel)", "2px solid var(--border-strong)", "var(--head)", "var(--muted)"]
   };
@@ -143,7 +143,7 @@
   function draw(state) {
     viz.textContent = "";
     L.lanes.forEach(function (l, i) {
-      viz.append(h("div", { style: { position: "absolute", left: 0, right: 0, top: TOP + i * LANE_H + "px", height: LANE_H + "px", borderBottom: "1px dashed #F0EEEA", background: i % 2 ? "#FBFAF8" : "transparent", display: "flex", alignItems: "center", paddingLeft: "20px", fontSize: "16px", fontWeight: 600, color: "#3A3935" } }, l.name));
+      viz.append(h("div", { style: { position: "absolute", left: 0, right: 0, top: TOP + i * LANE_H + "px", height: LANE_H + "px", borderBottom: "1px dashed var(--line-soft)", background: i % 2 ? "var(--row-hover)" : "transparent", display: "flex", alignItems: "center", paddingLeft: "20px", fontSize: "16px", fontWeight: 600, color: "var(--text)" } }, l.name));
     });
     var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("width", vizW); svg.setAttribute("height", vizH);
@@ -162,7 +162,7 @@
       } else { var yl = Math.max(a.y, b.y) + STEP_H + 12; dpath = "M" + (a.x + STEP_W / 2) + " " + (a.y + STEP_H) + "V" + yl + "H" + (b.x + STEP_W / 2) + "V" + (b.y + STEP_H); }
       var p = document.createElementNS(svg.namespaceURI, "path");
       p.setAttribute("d", dpath); p.setAttribute("fill", "none");
-      p.setAttribute("stroke", taken ? "#1F9D63" : dead ? "#C9C6BF" : "#D6D3CC");
+      p.style.stroke = taken ? "var(--green)" : dead ? "var(--border)" : "var(--border-strong)";
       p.setAttribute("stroke-width", taken ? 2.5 : 2);
       if (dead) p.setAttribute("stroke-dasharray", "5 5");
       svg.append(p);
@@ -171,7 +171,7 @@
         labelSeen[pairKey] = true;
         var t = document.createElementNS(svg.namespaceURI, "text");
         t.setAttribute("x", mx + 6); t.setAttribute("y", (y1 + y2) / 2 + (y1 === y2 ? -8 : 4));
-        t.setAttribute("font-size", "13"); t.setAttribute("fill", "#6B6964");
+        t.setAttribute("font-size", "13"); t.style.fill = "var(--muted)";
         t.textContent = (spec.edges || []).filter(function (x) { return x.from === e.from && x.to === e.to; }).map(function (x) { return x.on.replace(/_/g, " "); }).join(" / ");
         svg.append(t);
       }
@@ -180,9 +180,9 @@
     (spec.steps || []).forEach(function (st) {
       var s = state[st.id], status = s ? s.status : (lockedDevice(st.device) ? "blocked" : "pending"), lk = LOOK[status] || LOOK.pending, p = pos(st.id);
       var isNew = st.new_in && st.new_in === spec.version;
-      var border = isNew && status !== "done" ? "2px dashed var(--blue)" : lk[1];
-      var card = h("div", { title: st.type + (st.device ? " · " + st.device : ""), style: { position: "absolute", left: p.x + "px", top: p.y + "px", width: STEP_W + "px", height: STEP_H + "px", borderRadius: "10px", padding: "8px 12px", background: isNew && status === "pending" ? "var(--blue-soft)" : lk[0], border: border, opacity: status === "skipped" ? 0.55 : 1, display: "flex", flexDirection: "column", justifyContent: "center", gap: "2px", boxShadow: status === "running" || status === "waiting" ? "0 0 0 6px rgba(217,72,31,.14)" : "none" } },
-        h("span", { style: { position: "absolute", right: "8px", top: "-12px", fontSize: "13px", fontWeight: 600, padding: "2px 8px", borderRadius: "10px", whiteSpace: "nowrap", background: isNew ? "var(--blue)" : lk[2], color: isNew ? "#fff" : lk[3] } }, isNew ? "New in v" + st.new_in : pillFor(s, st)),
+      var border = isNew && status !== "done" ? "2px dashed var(--ink2)" : lk[1];
+      var card = h("div", { title: st.type + (st.device ? " · " + st.device : ""), style: { position: "absolute", left: p.x + "px", top: p.y + "px", width: STEP_W + "px", height: STEP_H + "px", borderRadius: "10px", padding: "8px 12px", background: isNew && status === "pending" ? "var(--ink2-soft)" : lk[0], border: border, opacity: status === "skipped" ? 0.55 : 1, display: "flex", flexDirection: "column", justifyContent: "center", gap: "2px", boxShadow: status === "running" || status === "waiting" ? "0 0 0 6px rgba(217,72,31,.14)" : "none" } },
+        h("span", { style: { position: "absolute", right: "8px", top: "-12px", fontSize: "13px", fontWeight: 600, padding: "2px 8px", borderRadius: "10px", whiteSpace: "nowrap", background: isNew ? "var(--ink2)" : lk[2], color: isNew ? "var(--panel)" : lk[3] } }, isNew ? "New in v" + st.new_in : pillFor(s, st)),
         h("span", { style: { fontSize: (STEP_W < 160 ? 19 : 21) + "px", fontWeight: 600, lineHeight: 1.15, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, st.name || st.id),
         h("span", { style: { fontSize: "15px", color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, status === "blocked" ? "🔒 " + ((s && s.result) || d.blocked_reason || "A person must do this") : detailFor(st, s)));
       viz.append(card);

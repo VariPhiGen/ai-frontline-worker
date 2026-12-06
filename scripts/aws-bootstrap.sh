@@ -7,7 +7,7 @@
 #
 # DOMAIN  the name that points at this server (an A record to its Elastic IP). Needed for HTTPS.
 # EMAIL   for Let's Encrypt certificate notices.
-# DEMO=1  also start the sample plant (mock VMS, Home Assistant, ERP…) for demos.
+# DEMO=1  also start the sample enterprise (mock VMS, Home Assistant, ERP…) for demos.
 set -eo pipefail
 REPO_URL="${REPO_URL:-https://github.com/VariPhiGen/ai-frontline-worker.git}"
 DIR="${DIR:-$HOME/ai-frontline-worker}"

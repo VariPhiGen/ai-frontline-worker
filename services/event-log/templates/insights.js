@@ -4,7 +4,7 @@
   function kpi(n, v, note) { return h("div", { class: "card kpi" }, h("span", { class: "n" }, n), h("span", { class: "v" }, String(v)), note ? h("span", { class: "n" }, note) : null); }
   var byHour = d.by_hour || [];
   var max = Math.max.apply(null, [1].concat(byHour.map(function (b) { return b.total; })));
-  var colors = ["var(--accent)", "var(--blue)", "#8FA3C0", "var(--green)", "#B9B6AF"];
+  var colors = ["var(--accent)", "var(--ink2)", "var(--amber)", "var(--green)", "var(--node-off)"];
   var names = d.workflow_names || [];
   var chart = h("div", { style: { display: "flex", alignItems: "flex-end", gap: "18px", height: "320px", padding: "0 8px", borderBottom: "1px solid var(--border)" } },
     byHour.map(function (b) {

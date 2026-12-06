@@ -1,4 +1,4 @@
-/* Settings: model (Claude or any OpenAI-compatible model), channels, safety, connectors, users, plant knowledge. Admin only. */
+/* Settings: model (Claude or any OpenAI-compatible model), channels, safety, connectors, users, enterprise knowledge. Admin only. */
 (function () {
   var U = function () { return window.AFWUI; };
   var h = function () { return U().h.apply(null, arguments); };
@@ -6,7 +6,7 @@
   var toast = function (m, b) { return U().toast(m, b); };
   var root = document.getElementById("settings");
   var tab = "model", S = null;
-  var TABS = [["model", "Model"], ["channels", "Channels"], ["safety", "Safety & runner"], ["integrations", "Integrations"], ["knowledge", "Plant knowledge"], ["users", "Users"]];
+  var TABS = [["model", "Model"], ["channels", "Channels"], ["safety", "Safety & runner"], ["integrations", "Integrations"], ["knowledge", "Enterprise knowledge"], ["users", "Users"]];
 
   function field(label, input, hint) { return h("label", { class: "fld" }, h("span", null, label), input, hint ? h("small", null, hint) : null); }
   function inp(value, ph, type) { return h("input", { type: type || "text", value: value == null ? "" : value, placeholder: ph || "" }); }
@@ -160,6 +160,10 @@
   }
 
   // ── Integrations ──
+  function logo(c) {
+    if (!c.logo) return h("span", { class: "clogo blank" }, (c.vendor || c.name || "?").slice(0, 1));
+    return h("span", { class: "clogo" }, h("img", { src: c.logo, alt: "", loading: "lazy" }));
+  }
   function integrations() {
     var box = h("div", { class: "stack" }, "Loading…");
     var cat = "All";
@@ -172,20 +176,21 @@
         grid.textContent = "";
         I.catalog.filter(function (c) { return cat === "All" || c.category === cat; }).forEach(function (c) {
           grid.append(h("button", { class: "ccard", type: "button", onclick: function () { c.type === "inbox" ? inboxForm(null, I) : connectorForm(c, null, I); } },
-            h("div", { class: "ctop" }, h("span", { class: "vendor" }, c.vendor), h("span", { class: "badge " + c.status }, c.status)),
+            h("div", { class: "ctop" }, logo(c), h("span", { class: "vendor" }, c.vendor), h("span", { class: "badge " + c.status }, c.status)),
             h("b", null, c.name), h("span", { class: "csum" }, c.summary),
             h("span", { class: "ctype" }, c.type === "mcp" ? "MCP · link" : c.type === "mcp_stdio" ? "MCP · command" : c.type === "openapi" ? "OpenAPI" : "Webhook in")));
         });
       }
       drawGrid();
       box.append(
-        h("div", { class: "panel" }, h("h2", null, "Plant modules"),
-          h("div", { class: "sub" }, "Where each built-in module lives. Point them at your real systems here (or in .env). Leave the sample plant addresses for demos."),
+        h("div", { class: "panel" }, h("h2", null, "Enterprise modules"),
+          h("div", { class: "sub" }, "Where each built-in module lives. Point them at your real systems here (or in .env). Leave the sample addresses for demos."),
           h("div", { class: "rows" }, I.modules.map(moduleRow))),
         h("div", { class: "panel" }, h("h2", null, "Connected"),
           h("div", { class: "rows" }, I.connectors.length ? I.connectors.map(function (c) {
             var st = c.status || {};
-            return h("div", { class: "rowi" }, h("span", { class: "dot " + (st.ok ? "ok" : "bad") }),
+            var tpl = I.catalog.filter(function (t) { return t.id === c.template; })[0];
+            return h("div", { class: "rowi" }, h("span", { class: "dot " + (st.ok ? "ok" : "bad") }), tpl ? logo(tpl) : null,
               h("div", { class: "grow" }, h("b", null, (c.name || c.id) + " "), h("small", { class: "mono" }, c.id + " · " + (c.type === "mcp_stdio" ? "command" : c.type) + (c.read_only ? " · read-only" : "")), h("br"),
                 h("small", null, st.ok ? st.tools + " tools" : (st.error || "not connected"))),
               c.origin === "app" ? h("button", { class: "copy", onclick: function () { connectorForm(I.catalog.filter(function (t) { return t.id === c.template; })[0] || { type: c.type, name: c.name, fields: [] }, c, I); } }, "Edit") : h("small", { class: "muted" }, "from connectors.json"),
@@ -200,7 +205,7 @@
           }) : h("small", { class: "muted" }, "No inbox yet.")),
           h("div", { class: "btns" }, h("button", { class: "btn", onclick: function () { inboxForm(null, I); } }, "+ New alert inbox"))),
         h("div", { class: "panel" }, h("h2", null, "Add an integration"),
-          h("div", { class: "sub" }, "Ready-made connections to systems plants already use. Changes in outside systems always wait for a person to approve."),
+          h("div", { class: "sub" }, "Ready-made connections to systems you already use. Changes in outside systems always wait for a person to approve."),
           h("div", { class: "chips" }, cats.map(function (c) { return h("button", { type: "button", class: cat === c ? "on" : "", onclick: function (e) { cat = c; Array.prototype.forEach.call(e.target.parentNode.children, function (b) { b.classList.toggle("on", b === e.target); }); drawGrid(); } }, c); })),
           grid));
     }
@@ -327,7 +332,7 @@
   function toLines(o) { return Object.keys(o || {}).map(function (k) { return k + " = " + o[k]; }).join("\n"); }
   function fromLines(t) { var o = {}; String(t || "").split("\n").forEach(function (l) { var i = l.indexOf("="); if (i > 0) o[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }); return o; }
 
-  // ── Plant knowledge (shared memory) ──
+  // ── Enterprise knowledge (shared memory) ──
   function knowledge() {
     var rows = h("div", { class: "rows" });
     var text = inp("", "e.g. Belt 2 fitter is Imran A., ext 214. Night shift starts 22:00."), kind = h("select", null, ["fact", "sop", "asset", "person", "lesson"].map(function (k) { return h("option", { value: k }, k); }));

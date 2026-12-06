@@ -1,5 +1,5 @@
 /**
- * OpenAPI 3.1 connector specs for each plant module.
+ * OpenAPI 3.1 connector specs for each enterprise module.
  * The mock server implements exactly these paths, so the same files work
  * against the mocks and, after changing `servers`, against the real modules.
  * Export them to tools/openapi with:  npm run export-openapi

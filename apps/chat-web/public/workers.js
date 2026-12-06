@@ -51,12 +51,12 @@
           field("May switch", text("may_control", cur && join(cur.may_control), "e.g. siren.conveyor_2, pa.zone_2"), "Conveyor, crane and power isolation can never be added."),
           field("Model", h("span", { class: "inl" }, modelIn, models), "Empty = the default in Settings. Use profile:model, e.g. main:claude-opus-5-5."),
           field("Extra instructions", h("textarea", { name: "instructions", rows: "4", placeholder: "How this worker should behave, in plain words. E.g. Always WhatsApp Meena first. Speak Hindi to workers, English to managers." }, (cur && cur.instructions) || ""), null, true),
-          field("Tools", toolBox, "None ticked = the usual tools for its type. Plant status, memory, team and routines are always on.", true),
+          field("Tools", toolBox, "None ticked = the usual tools for its type. Enterprise status, memory, team and routines are always on.", true),
           field("Answers on", chanBox, "Set up WhatsApp and Telegram in Settings → Channels.", false),
           field("Custom settings", h("textarea", { name: "settings_text", rows: "4", placeholder: "One per line: name = value\nshift_start = 06:00\nescalate_after_min = 10\nsupervisor = Ravi K." }, Object.keys((cur && cur.settings) || {}).map(function (k) { return k + " = " + cur.settings[k]; }).join("\n")), "The worker reads these and uses them. Change them any time.", true),
           field("This worker's approval rules", h("div", { class: "checks pol" }, POL.map(function (p) {
             var v = ((cur && cur.policy) || {})[p[0]] || "";
-            return h("label", { class: "polr" }, h("span", null, p[1]), h("select", { name: "pol:" + p[0] }, [["", "Plant default"], ["auto", "Automatic"], ["ask", "Ask a person"], ["never", "Never"]].map(function (o) { return h("option", { value: o[0], selected: v === o[0] ? "selected" : null }, o[1]); })));
+            return h("label", { class: "polr" }, h("span", null, p[1]), h("select", { name: "pol:" + p[0] }, [["", "Enterprise default"], ["auto", "Automatic"], ["ask", "Ask a person"], ["never", "Never"]].map(function (o) { return h("option", { value: o[0], selected: v === o[0] ? "selected" : null }, o[1]); })));
           })), "Overrides Settings → Safety for this worker only.", true),
           field("Status", status)),
         h("div", { class: "factions" },
@@ -122,7 +122,7 @@
       });
     }
     var add = h("form", { class: "inline-add", onsubmit: function (e) { e.preventDefault(); if (!input.value.trim()) return; api("POST", "/api/memories", { worker_id: w.id, text: input.value.trim(), kind: "fact" }).then(function () { input.value = ""; load(); }); } }, input, h("button", { class: "btn primary", type: "submit" }, "Add"));
-    overlayBox("Memory · " + w.name, "What this worker remembers. It also recalls plant knowledge shared by all workers.", h("div", null, add, list));
+    overlayBox("Memory · " + w.name, "What this worker remembers. It also recalls enterprise knowledge shared by all workers.", h("div", null, add, list));
     load();
   }
 

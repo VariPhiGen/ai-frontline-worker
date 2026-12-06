@@ -1,6 +1,6 @@
 /**
  * Control panel API: one place to see and drive everything.
- * Alerts go to the worker engine, which runs the real workflow through the plant modules.
+ * Alerts go to the worker engine, which runs the real workflow through the enterprise modules.
  */
 export function registerControl(app, o) {
   const { site, el, brain, mocks, admin, EVENT_LOG_PUBLIC_URL, BRAIN_PUBLIC_URL, CHAT_PUBLIC_URL } = o;
@@ -21,7 +21,7 @@ export function registerControl(app, o) {
         event_log: { ok: !!elUp, detail: elUp ? "Jobs, workflows, dashboards" : "Not reachable" },
         engine: { ok: !!engine, detail: engine ? `${engine.tools} tools · ${engine.runner.active_jobs.length} job(s) running` : "Worker engine not reachable" },
         model: { ok: engine ? m.ready : false, detail: engine ? (m.provider === "offline" ? "Offline (no model) · add one in Settings" : `${m.model} · ${m.provider === "anthropic" ? "Claude" : "OpenAI-compatible"}${m.ready ? "" : " · key missing"}`) : "—" },
-        mocks: { ok: !!mockStatus, detail: mockStatus ? "Sample plant running" : "No sample plant (fine with real modules)" }
+        mocks: { ok: !!mockStatus, detail: mockStatus ? "Sample enterprise running" : "No sample modules (fine with real systems)" }
       },
       mocks_down: mockStatus?.down ?? [],
       engine, modules, workflows, stats, workers, approvals, proposals, routines,
@@ -36,7 +36,7 @@ export function registerControl(app, o) {
     };
   });
 
-  // ── Simulate the plant ──────────────────────────────────
+  // ── Simulate an alert ──────────────────────────────────
   const TRIGGERS = {
     conveyor: { type: "vms_alert", module: "vms", alert: "person_in_zone", zone: "conveyor-2", camera: "14", text: "Person in conveyor 2 danger zone" },
     "lone-worker": { type: "vms_alert", module: "vms", alert: "no_motion", zone: "yard", camera: "6", text: "No motion for 5 min in the yard" },
@@ -64,12 +64,12 @@ export function registerControl(app, o) {
     const { id, on } = req.body ?? {};
     if (!id) return reply.code(400).send({ error: "id required" });
     try { return await mocks(`/admin/${on ? "up" : "down"}/${encodeURIComponent(id)}`, { method: "POST" }); }
-    catch (e) { return reply.code(502).send({ error: `sample plant not reachable: ${e.message}` }); }
+    catch (e) { return reply.code(502).send({ error: `sample enterprise not reachable: ${e.message}` }); }
   });
 
   app.get("/api/control/activity", async (req) => ({
     team: await safe(() => brain("/api/activity?limit=40", { req }), []),
-    plant: await safe(() => mocks("/admin/log"), []),
+    systems: await safe(() => mocks("/admin/log"), []),
     jobs: await safe(() => el("/api/runs?limit=8"), [])
   }));
 }

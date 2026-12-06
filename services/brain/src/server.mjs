@@ -194,7 +194,7 @@ export async function buildApp(opts = {}) {
   app.get("/api/tool-groups", R, async () => ctx.tools.groups());
   app.post("/api/connectors/reload", A, async () => { await ctx.tools.load(); return ctx.tools.connectors.summary(); });
 
-  // ── People directory and the Sumi brief ────────────────
+  // ── People directory ───────────────────────────────────
   app.get("/api/people", R, async (req) => ctx.people.list({ ...req.query, all: true }));
   app.put("/api/people/:id", A, async (req) => ctx.people.save({ ...(req.body ?? {}), id: req.params.id === "new" ? undefined : req.params.id }, who(req).user));
   app.delete("/api/people/:id", A, async (req) => ctx.people.remove(req.params.id));
@@ -204,8 +204,6 @@ export async function buildApp(opts = {}) {
     if (!p) throw Object.assign(new Error("not found"), { status: 404 });
     return ctx.channels.send({ channel: req.body?.channel ?? p.channels?.[0] ?? "whatsapp", to: p.name, text: req.body?.text ?? "Test message from the AI Frontline Worker", language: p.language });
   });
-  app.get("/api/sumi/brief", R, async () => (await ctx.settings.get()).sumi ?? {});
-  app.put("/api/sumi/brief", A, async (req) => { await ctx.settings.save("sumi", { brief: req.body?.brief ?? "", faq: req.body?.faq ?? "" }, who(req).user); return (await ctx.settings.get()).sumi; });
 
   // ── Human review and model learning ─────────────────────
   app.get("/api/reviews", R, async (req) => ctx.models.list(req.query.status));
@@ -244,7 +242,7 @@ export async function buildApp(opts = {}) {
   });
   app.post("/api/live/check", W, async (req) => ({ ok: !!req.body?.token && (await ctx.settings.get()).live?.token === req.body.token }));
 
-  // ── Integrations: catalog, connectors, plant module addresses, alert inboxes ──
+  // ── Integrations: catalog, connectors, enterprise module addresses, alert inboxes ──
   const masked = (v) => (v ? "••••" + String(v).slice(-4) : "");
   const hookUrl = (id) => `${env.publicUrl || "http://localhost:8070"}/hooks/in/${encodeURIComponent(id)}`;
   async function integrations() {
@@ -492,17 +490,17 @@ export async function buildApp(opts = {}) {
     const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
     const { StreamableHTTPServerTransport } = await import("@modelcontextprotocol/sdk/server/streamableHttp.js");
     const { z } = await import("zod");
-    const server = new McpServer({ name: "afw-workers", version: "0.3.0" }, { instructions: "Talk to the plant's AI frontline workers. list_workers first, then ask_worker." });
+    const server = new McpServer({ name: "afw-workers", version: "0.3.0" }, { instructions: "Talk to the enterprise's AI frontline workers. list_workers first, then ask_worker." });
     const text = (v) => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 2) }] });
-    server.registerTool("list_workers", { description: "The plant's AI workers and what each does." }, async () => text((await el("/api/workers")).map((w) => ({ id: w.id, name: w.name, about: w.about, status: w.status }))));
+    server.registerTool("list_workers", { description: "The enterprise's AI workers and what each does." }, async () => text((await el("/api/workers")).map((w) => ({ id: w.id, name: w.name, about: w.about, status: w.status }))));
     server.registerTool("ask_worker", {
-      description: "Send a message to a worker and get its answer. It can check plant systems and act within its permissions.",
+      description: "Send a message to a worker and get its answer. It can check enterprise systems and act within its permissions.",
       inputSchema: { worker_id: z.string(), message: z.string(), conversation: z.string().optional().describe("Reuse the same value to continue a conversation") }
     }, async (a) => {
       const out = await ctx.agent.run({ workerId: a.worker_id, text: a.message, threadId: `mcp-${req.key.name}-${a.conversation ?? "default"}-${a.worker_id}`.replace(/[^\w-]/g, "_"), author: `mcp:${req.key.name}`, channel: "api" });
       return text(out.text);
     });
-    server.registerTool("plant_activity", { description: "Latest things the workers did." }, async () => text((await db.query(`SELECT at, worker_id, kind, text FROM brain_activity ORDER BY id DESC LIMIT 30`)).rows));
+    server.registerTool("enterprise_activity", { description: "Latest things the workers did." }, async () => text((await db.query(`SELECT at, worker_id, kind, text FROM brain_activity ORDER BY id DESC LIMIT 30`)).rows));
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.hijack();
     reply.raw.on("close", () => { transport.close(); server.close(); });
@@ -536,7 +534,7 @@ const OPENAPI = {
     "/api/routines": { get: { operationId: "routines", summary: "Scheduled jobs", responses: { 200: { description: "List" } } } },
     "/api/memories": { get: { operationId: "memories", summary: "What workers remember", responses: { 200: { description: "List" } } } },
     "/api/activity": { get: { operationId: "activity", summary: "What workers did", responses: { 200: { description: "List" } } } },
-    "/mcp": { post: { operationId: "mcp", summary: "MCP server (streamable HTTP): list_workers, ask_worker, plant_activity", responses: { 200: { description: "MCP" } } } }
+    "/mcp": { post: { operationId: "mcp", summary: "MCP server (streamable HTTP): list_workers, ask_worker, enterprise_activity", responses: { 200: { description: "MCP" } } } }
   }
 };
 

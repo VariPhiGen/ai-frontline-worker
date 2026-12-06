@@ -1,4 +1,4 @@
-# Mock plant modules for rehearsals (not for production)
+# Mock enterprise modules for rehearsals (not for production)
 FROM node:22-alpine
 ENV NODE_ENV=production
 WORKDIR /app

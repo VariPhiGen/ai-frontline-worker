@@ -6,8 +6,8 @@ About 20 minutes. Requirements: an AWS account, a domain name you can add a DNS 
 
 | Use | Instance | vCPU / RAM | Approx. cost (on-demand, Mumbai) |
 |---|---|---|---|
-| Demo, one plant (recommended) | **m7g.large** (ARM) | 2 / 8 GB | about $43/month |
-| Several plants, many workers | m7g.xlarge | 4 / 16 GB | about $85/month |
+| Demo, one site (recommended) | **m7g.large** (ARM) | 2 / 8 GB | about $43/month |
+| Several sites, many workers | m7g.xlarge | 4 / 16 GB | about $85/month |
 | Local model on the server (no Claude) | g-series GPU instance | — | much more; usually better on-prem |
 
 Disk: 50 GB gp3. OS: **Ubuntu 24.04 LTS** (arm64 for m7g). The model runs at Claude's end, so the server needs no GPU.
@@ -30,7 +30,7 @@ git clone https://github.com/VariPhiGen/ai-frontline-worker.git && cd ai-frontli
 DOMAIN=afw.yourcompany.com EMAIL=you@yourcompany.com DEMO=1 bash scripts/aws-bootstrap.sh
 ```
 
-`DEMO=1` also starts the sample plant. Leave it out when real modules are connected. For a private repo, use a GitHub deploy key or a fine-grained token to clone.
+`DEMO=1` also starts the sample enterprise. Leave it out when real modules are connected. For a private repo, use a GitHub deploy key or a fine-grained token to clone.
 
 The script installs Docker, adds swap, creates `.env` with random keys, turns on HTTPS (Let's Encrypt), builds and starts everything, and schedules a nightly database backup. At the end it prints the admin username and password.
 
@@ -39,7 +39,7 @@ The script installs Docker, adds swap, creates `.env` with random keys, turns on
 1. Open `https://afw.yourcompany.com` and sign in.
 2. **Settings → Users:** change the admin password and add your team (operators or admins).
 3. **Settings → Model:** choose Claude, paste your key, **Test**, then **Save**.
-4. **Control panel → Simulate the plant** to see a full job run.
+4. **Control panel → Simulate an alert** to see a full job run.
 
 ## 5. WhatsApp and Telegram (optional)
 
