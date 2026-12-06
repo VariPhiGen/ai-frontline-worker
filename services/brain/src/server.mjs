@@ -494,11 +494,11 @@ export async function buildApp(opts = {}) {
   // Download a local model into Docker Model Runner (Docker Desktop), with progress.
   app.post("/api/settings/model/download", A, async (req) => {
     const b = req.body ?? {};
-    if (!isDmr(b.base_url ?? "")) throw Object.assign(new Error("Download works for Local model on Docker Desktop"), { status: 422 });
+    if (!isLocalUrl(b.base_url ?? "")) throw Object.assign(new Error("Download works for a Local model"), { status: 422 });
     if (!/^[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?$/.test(b.model ?? "")) throw Object.assign(new Error("model name?"), { status: 422 });
     return dmrDownload(b.base_url, localId(b.base_url, b.model));
   });
-  app.get("/api/settings/model/download", A, async (req) => dmrStatus(localId("http://model-runner.docker.internal/engines/v1", String(req.query.model ?? ""))) ?? { state: "none" });
+  app.get("/api/settings/model/download", A, async (req) => (dmrStatus(String(req.query.model ?? "")) ?? dmrStatus(localId("http://model-runner.docker.internal/engines/v1", String(req.query.model ?? "")))) ?? { state: "none" });
   app.post("/api/settings/model/test", A, async (req) => {
     const b = req.body ?? {};
     const s = await ctx.settings.get();

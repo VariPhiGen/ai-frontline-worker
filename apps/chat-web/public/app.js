@@ -105,7 +105,9 @@
 
   function renderWorkers() {
     $("workers").textContent = "";
-    var q = ($("wsearch").value || "").toLowerCase();
+    // The search box only shows with many workers. Browsers sometimes autofill it (e.g. with a saved
+    // username when a password field is on screen), which used to hide every worker.
+    var q = $("wsearch").hidden || cfg.workers.length <= 6 ? "" : ($("wsearch").value || "").toLowerCase();
     $("wcount").textContent = cfg.workers.length > 6 ? "· " + cfg.workers.length : "";
     $("wsearch").hidden = cfg.workers.length <= 6;
     cfg.workers.filter(function (w) { return !q || (w.name + " " + (w.about || "") + " " + (w.code || "")).toLowerCase().indexOf(q) >= 0; }).forEach(function (w) {

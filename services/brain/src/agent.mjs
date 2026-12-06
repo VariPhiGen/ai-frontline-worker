@@ -17,7 +17,7 @@ const MAX_INPUT = Number(process.env.MAX_MESSAGE_CHARS ?? 20000);
  *  is not on this computer yet starts downloading by itself. */
 function modelTrouble(model, err) {
   const local = model.provider === "openai" && isLocalUrl(model.baseUrl);
-  if (local && isDmr(model.baseUrl ?? "") && /not.?found|404/i.test(err.message)) {
+  if (local && (isDmr(model.baseUrl ?? "") || /:11434(\/|$)/.test(model.baseUrl ?? "")) && /not.?found|404/i.test(err.message)) {
     const id = localId(model.baseUrl, model.model);
     const j = dmrDownload(model.baseUrl, id);
     const pct = j.total ? ` (${Math.floor((100 * j.done) / j.total)}% so far)` : "";

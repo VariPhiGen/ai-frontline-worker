@@ -50,9 +50,9 @@ export const PRESETS = [
       { id: "docker", label: "Docker Desktop on this computer (recommended)", base_url: "http://model-runner.docker.internal/engines/v1", models: ["ai/qwen3:8B-Q4_K_M"], download: true,
         hint: "Docker Desktop's model runner (Settings → AI → Enable Docker Model Runner). Press Download model once." },
       { id: "ollama-host", label: "Ollama app on this computer", base_url: "http://host.docker.internal:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b"],
-        hint: "Install Ollama from ollama.com and run: ollama pull qwen3:8b" },
+        hint: "Install the Ollama app from ollama.com and open it, then press Download model." },
       { id: "ollama", label: "Ollama container on this server (Linux)", base_url: "http://llm:11434/v1", models: ["qwen3:8b", "qwen3:4b", "qwen3:14b", "qwen2.5vl:7b"],
-        hint: "Start it with ./scripts/pull-model.sh (llm profile)." },
+        hint: "Start it with: docker compose --profile llm up -d llm, then press Download model." },
       { id: "vllm", label: "Another model server on the network (vLLM, LM Studio)", base_url: "http://llm:8000/v1", models: [],
         hint: "Its OpenAI-compatible /v1 address." }
     ] },

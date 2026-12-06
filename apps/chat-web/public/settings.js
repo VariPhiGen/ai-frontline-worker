@@ -73,8 +73,8 @@
             field("Name", id, "Workers can pick it as name:model"),
             field("Provider", presetSel),
             srvSel ? field("Runs on", srvSel) : null,
-            p.provider === "offline" ? null : field("Model", h("span", { class: "mfield" }, dl, mod), (p._live ? p._live.length + " models available to this key. " : "Load models shows every model this key can use. ") + "Each worker can use a different one (Edit worker → Model)."),
-            p.provider === "offline" ? null : field("API key", key, p.api_key ? "Saved. Leave as is to keep it." : null),
+            p.provider === "offline" ? null : field("Model", h("span", { class: "mfield" }, dl, mod), srv ? "Download model puts it on " + (srv.id === "docker" || srv.id === "ollama-host" ? "this computer" : "the model server") + " (once). Each worker can use a different model (Edit worker → Model)." : (p._live ? p._live.length + " models available to this key. " : "Load models shows every model this key can use. ") + "Each worker can use a different one (Edit worker → Model)."),
+            p.provider === "offline" || (srv && !pre.needs_key) ? null : field("API key", key, p.api_key ? "Saved. Leave as is to keep it." : null),
             p.provider === "offline" || pre.id === "claude" ? null : field("Server address", base, srv ? srv.hint : "OpenAI-compatible /v1 address")),
           p.provider === "offline" ? h("div", { class: "notice" }, "Offline: workers answer simple questions and run workflows, but can't reason. Good for testing.") : null,
           h("div", { class: "btns" },
@@ -86,8 +86,8 @@
                 result.className = "cs " + (r.ok ? "okt" : "errt");
               });
             } }, "Test"),
-            srv && srv.download ? (function () {
-              // Local model (Docker): download it into Docker Desktop's model runner, with progress.
+            srv && srv.id !== "vllm" ? (function () {
+              // Local model: download it onto the model server (Docker Desktop or Ollama), with progress.
               var b = h("button", { class: "btn", type: "button" }, "Download model");
               function poll() {
                 api("GET", "/api/settings/model/download?model=" + encodeURIComponent(p.model)).then(function (j) {

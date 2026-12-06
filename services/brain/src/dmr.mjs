@@ -6,8 +6,17 @@ const jobs = new Map(); // model → { state, done, total, error, at }
 export const isDmr = (baseUrl) => { try { return /^model-runner\.docker\.internal$|^localhost$|^127\.0\.0\.1$/.test(new URL(baseUrl).hostname) && /\/engines(\/|$)/.test(new URL(baseUrl).pathname); } catch { return false; } };
 const root = (baseUrl) => { const u = new URL(baseUrl); return `${u.protocol}//${u.host}`; };
 
+// Ollama (the app on this computer, or the container): /api/tags lists, /api/pull downloads.
+const ollamaRoot = (baseUrl) => root(baseUrl);
+async function ollamaInstalled(baseUrl) {
+  const r = await fetch(`${ollamaRoot(baseUrl)}/api/tags`, { signal: AbortSignal.timeout(10000) });
+  if (!r.ok) throw new Error(`the model server answered ${r.status}`);
+  return ((await r.json()).models ?? []).map((m) => m.name ?? m.model).filter(Boolean);
+}
+
 /** Models already downloaded in Docker Model Runner. */
 export async function installed(baseUrl) {
+  if (!isDmr(baseUrl)) return ollamaInstalled(baseUrl);
   const r = await fetch(`${root(baseUrl)}/models`, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error(`Docker Model Runner answered ${r.status}`);
   const list = await r.json();
@@ -35,8 +44,10 @@ export function download(baseUrl, model) {
   jobs.set(model, job);
   (async () => {
     try {
-      if (has(await installed(baseUrl), model)) { job.state = "done"; await configure(baseUrl, model).catch(() => {}); return; }
-      const r = await fetch(`${root(baseUrl)}/models/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: model }) });
+      if (has(await installed(baseUrl), model)) { job.state = "done"; if (isDmr(baseUrl)) await configure(baseUrl, model).catch(() => {}); return; }
+      const r = isDmr(baseUrl)
+        ? await fetch(`${root(baseUrl)}/models/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from: model }) })
+        : await fetch(`${ollamaRoot(baseUrl)}/api/pull`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, stream: true }) });
       if (!r.ok) throw new Error(`${r.status}: ${(await r.text()).slice(0, 200)}`);
       // Progress comes as JSON lines: {"type":"progress","total":…,"pulled":…} … {"type":"success"}.
       const dec = new TextDecoder(); let buf = "";
@@ -47,14 +58,15 @@ export function download(baseUrl, model) {
           if (!line) continue;
           try {
             const e = JSON.parse(line);
-            if (e.type === "error") throw new Error(e.message ?? "download failed");
-            if (e.total) job.total = e.total;
+            if (e.type === "error" || e.error) throw new Error(e.message ?? e.error ?? "download failed");
+            // Docker: {total, pulled}. Ollama: {total, completed} per layer; the big layer is the model.
+            if (e.total && e.total >= job.total) { job.total = e.total; if (e.completed != null) job.done = e.completed; }
             if (e.pulled != null) job.done = e.pulled;
           } catch (err) { if (err instanceof SyntaxError) continue; throw err; }
         }
       }
       if (!has(await installed(baseUrl), model)) throw new Error("the download ended but the model is not listed");
-      await configure(baseUrl, model).catch(() => {});
+      if (isDmr(baseUrl)) await configure(baseUrl, model).catch(() => {});
       job.state = "done";
     } catch (err) { job.state = "error"; job.error = err.message; }
   })();
