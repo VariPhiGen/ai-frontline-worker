@@ -330,3 +330,21 @@ ol.steps{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px;line-hei
 .panel.subtle{background:var(--sunken);box-shadow:none;padding:12px 14px;display:grid;gap:8px}
 .msgapps h2.sec{margin:8px 0 0}
 .panel.subtle>button{justify-self:start}
+/* Chat: header on one line (wraps as a whole when narrow), tidy tables and suggestions */
+.chat .head{flex-wrap:wrap;align-items:center;row-gap:8px}
+.chat .head h1{white-space:nowrap}
+.chat .head #wcode{white-space:nowrap;font-size:13px}
+.chat .head .btn{white-space:nowrap}
+.msg.bot{overflow-wrap:anywhere}
+.msg.bot ol{margin:4px 0 8px;padding-left:24px}
+.mdtable{overflow-x:auto;margin:6px 0 10px;border:1px solid var(--border);border-radius:10px;max-width:100%}
+.mdtable table{border-collapse:collapse;width:100%;font-size:14.5px;line-height:1.4}
+.mdtable th,.mdtable td{padding:7px 12px;text-align:left;border-bottom:1px solid var(--border);vertical-align:top;overflow-wrap:normal;white-space:nowrap}
+.mdtable td:last-child,.mdtable th:last-child{white-space:normal;min-width:120px}
+.mdtable th{background:var(--sunken);font-weight:600;font-size:13.5px}
+.mdtable tr:last-child td{border-bottom:0}
+.composer .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.composer .chips::-webkit-scrollbar{display:none}
+.composer .chips button{flex:none;height:32px;font-size:14px;white-space:nowrap}
+.chat .head .btn{height:34px;padding:0 12px;font-size:14px}
+.mdtable+br{display:none}

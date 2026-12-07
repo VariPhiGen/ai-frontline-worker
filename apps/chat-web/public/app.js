@@ -34,16 +34,32 @@
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   /** Small, safe markdown: escape first, then bold, code, headings, bullets, links to dashboards. */
   function md(s) {
-    var out = [], list = false;
+    var out = [], list = null, table = null;
+    function inline(l) { return l.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/_(Running without a model[^_]*)_/g, "<i>$1</i>"); }
+    function closeList() { if (list) { out.push(list === "ol" ? "</ol>" : "</ul>"); list = null; } }
+    function cells(l) { return l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(function (c) { return inline(c.trim()); }); }
+    function closeTable() {
+      if (!table) return;
+      // Tables the model writes in Markdown become real tables (scroll sideways when wide).
+      var head = table[0], body = table.slice(1).filter(function (r) { return !r.every(function (c) { return /^:?-{2,}:?$/.test(c); }); });
+      out.push("<div class='mdtable'><table><thead><tr>" + head.map(function (c) { return "<th>" + c + "</th>"; }).join("") + "</tr></thead><tbody>" +
+        body.map(function (r) { return "<tr>" + r.map(function (c) { return "<td>" + c + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div>");
+      table = null;
+    }
     esc(s).split("\n").forEach(function (line) {
-      var l = line.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/_(Running without a model[^_]*)_/g, "<i>$1</i>");
-      if (/^\s*[-*•]\s+/.test(l)) { if (!list) { out.push("<ul>"); list = true; } out.push("<li>" + l.replace(/^\s*[-*•]\s+/, "") + "</li>"); return; }
-      if (list) { out.push("</ul>"); list = false; }
-      if (/^#{1,3}\s/.test(l)) out.push("<b class='mdh'>" + l.replace(/^#+\s/, "") + "</b>");
+      if (/^\s*\|.*\|\s*$/.test(line)) { closeList(); if (!table && out[out.length - 1] === "<br>") out.pop(); (table = table || []).push(cells(line)); return; }
+      closeTable();
+      var l = inline(line);
+      if (/^\s*[-*•]\s+/.test(l)) { if (list !== "ul") { closeList(); out.push("<ul>"); list = "ul"; } out.push("<li>" + l.replace(/^\s*[-*•]\s+/, "") + "</li>"); return; }
+      if (/^\s*\d+[.)]\s+/.test(l)) { if (list !== "ol") { closeList(); out.push("<ol>"); list = "ol"; } out.push("<li>" + l.replace(/^\s*\d+[.)]\s+/, "") + "</li>"); return; }
+      closeList();
+      if (/^#{1,4}\s/.test(l)) out.push("<b class='mdh'>" + l.replace(/^#+\s/, "") + "</b>");
       else if (/^```/.test(l)) return;
-      else out.push(l === "" ? "<br>" : "<p>" + l + "</p>");
+      else if (l.trim() === "") { if (out.length && out[out.length - 1] !== "<br>") out.push("<br>"); }
+      else out.push("<p>" + l + "</p>");
     });
-    if (list) out.push("</ul>");
+    closeTable(); closeList();
+    while (out.length && out[out.length - 1] === "<br>") out.pop();
     return out.join("");
   }
 
