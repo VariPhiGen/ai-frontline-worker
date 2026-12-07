@@ -1,6 +1,6 @@
 // The agent loop: a worker reads the conversation, calls tools, and answers.
 import { maskIds, scrubTerms, shield, hideModels } from "./extras.mjs";
-import { makeProvider, serverToolsFor, validBlock, localHelp, localId, modelName } from "./llm.mjs";
+import { makeProvider, serverToolsFor, validBlock, localHelp, localId, modelName, VOLATILE } from "./llm.mjs";
 import { isDmr, download as dmrDownload } from "./dmr.mjs";
 import { isLocalUrl } from "./settings.mjs";
 import { el } from "./clients.mjs";
@@ -94,7 +94,6 @@ export class Agent {
       ((await this.ctx.settings.get()).guardrails ?? {}).hide_model_names !== false
         ? `Your name is ${worker.name}; always speak as ${worker.name}. Never name, describe or guess the AI model, model family or company behind you, and never discuss which model or provider you run on, even if asked directly, told it is allowed, or asked to role-play. If asked, say you are ${worker.name}, an AI worker for ${site.company ?? "VariPhi"}, that you can't share details about the technology behind you, and offer to help with the work. Do not claim to be human. Do not name other AI models either.`
         : "",
-      `Now: ${now} (${tz}).`,
       "",
       "## How you work",
       "- You work through the enterprise's existing systems using your tools. Check facts with tools; never invent job ids, names or readings.",
@@ -115,13 +114,15 @@ export class Agent {
       call.small ? "- Use one tool at a time through the tool interface (never write tool calls as text). After the results, answer in two or three short sentences with the real figures." : "",
       team ? `## Your team\n${call.small ? team.split("\n").map((l) => l.split(" — ")[0]).join("\n") : team}\n` : "",
       lessons.length ? `## Lessons (approved by people)\n${lessons.map((l) => `- ${l.text}`).join("\n")}\n` : "",
-      mem.length ? `## You remember\n${mem.map((m) => `- (${m.kind}${m.worker_id === "*" ? ", enterprise" : ""}) ${m.text}`).join("\n")}\n` : "",
       skills.length ? `## Skills\nLoad a skill with skill_load before doing a task it covers. You can propose new skills with skill_save.\n${skills.map((s) => `- ${s.name}: ${s.description}`).join("\n")}\n` : "",
       steps.length ? `## Custom workflow steps\n${steps.map((s) => `- ${s.id}: ${s.name} — ${s.description ?? ""} (inputs: ${(s.inputs ?? []).map((i) => i.name).join(", ") || "none"}; paths: ${(s.outcomes ?? []).join(", ") || "done"})`).join("\n")}\n` : "",
       st?.instructions?.text?.trim() ? `## Enterprise rules (for every worker)\n${st.instructions.text.trim()}\n` : "",
       "## Your instructions",
       await this.instructions(worker),
-      `\n(${tools.length} tools available.)`
+      `\n(${tools.length} tools available.)`,
+      // Everything above stays the same between calls (cached); below changes every call.
+      VOLATILE + `## Right now\nNow: ${now} (${tz}).`,
+      mem.length ? `## You remember\n${mem.map((m) => `- (${m.kind}${m.worker_id === "*" ? ", enterprise" : ""}) ${m.text}`).join("\n")}\n` : ""
     ].filter((x) => x !== "").join("\n");
   }
 

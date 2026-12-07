@@ -11,6 +11,26 @@ import { env } from "./config.mjs";
  */
 import { isDmr, configure as configureDmr } from "./dmr.mjs";
 
+/** Splits a worker's instructions into the part that stays the same (cached by the model provider, about
+ *  10× cheaper to resend) and the part that changes every call (time, memories). */
+export const VOLATILE = "\n\u0000--changes-every-call--\u0000\n";
+const stableOf = (system) => String(system ?? "").split(VOLATILE)[0];
+const volatileOf = (system) => String(system ?? "").split(VOLATILE)[1] ?? "";
+const joined = (system) => String(system ?? "").replace(VOLATILE, "\n");
+
+function withCacheMark(messages) {
+  if (!messages?.length) return messages;
+  const out = messages.slice();
+  const last = out[out.length - 1];
+  if (!Array.isArray(last.content) || !last.content.length) return messages;
+  const blocks = last.content.slice();
+  const i = blocks.length - 1;
+  if (!["text", "tool_result", "image", "document"].includes(blocks[i].type)) return messages;
+  blocks[i] = { ...blocks[i], cache_control: { type: "ephemeral" } };
+  out[out.length - 1] = { ...last, content: blocks };
+  return out;
+}
+
 export function makeProvider(cfg = {}) {
   if (cfg.provider === "anthropic") return anthropicProvider(cfg);
   if (cfg.provider === "vgi") return vgiProvider(cfg);
@@ -108,8 +128,9 @@ function anthropicProvider(cfg) {
       const body = {
         model: model || cfg.model || "claude-sonnet-5-5",
         max_tokens: maxTokens || env.maxTokens,
-        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-        messages,
+        system: [{ type: "text", text: stableOf(system), cache_control: { type: "ephemeral" } }, ...(volatileOf(system).trim() ? [{ type: "text", text: volatileOf(system) }] : [])],
+        // The conversation so far is cached too: each step of a multi-step task resends it at the cached rate.
+        messages: withCacheMark(messages),
         stream: true
       };
       if (tools?.length) body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
@@ -266,7 +287,7 @@ function openaiProvider(cfg) {
     name: "openai",
     ready: !!base,
     async create({ system, messages, tools, model, maxTokens, onText, signal }) {
-      const out = [{ role: "system", content: system }];
+      const out = [{ role: "system", content: joined(system) }];
       for (const m of messages) {
         if (m.role === "assistant") {
           const text = m.content.filter((b) => b.type === "text").map((b) => b.text).join("");

@@ -166,6 +166,7 @@ CREATE TABLE IF NOT EXISTS brain_usage (
   calls integer NOT NULL DEFAULT 0,
   PRIMARY KEY (day, worker_id)
 );
+ALTER TABLE brain_usage ADD COLUMN IF NOT EXISTS cached_tokens bigint NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS brain_settings (
   key text PRIMARY KEY,
