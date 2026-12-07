@@ -394,3 +394,5 @@ ol.steps{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px;line-hei
 .sumirow .grow{flex:1;min-width:0}.chip.ok{background:var(--green-soft);color:var(--green-text)}.chip.warn{background:var(--amber-bg);color:var(--amber-text,#8a5a00)}
 .sumiact{display:flex;flex-direction:column;gap:6px}.sumiact .inl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sumiact select,.sumiact input{max-width:320px}
 .sumipv{white-space:pre-wrap;background:var(--hover);border-radius:8px;padding:10px 12px;font-size:12.5px;max-height:320px;overflow:auto;margin:0}.sumipv:empty{display:none}
+
+.msg.note{align-self:center;max-width:90%;background:none;border:1px dashed var(--border);color:var(--muted);font-size:14px;padding:6px 12px}

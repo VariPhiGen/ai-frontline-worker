@@ -361,7 +361,7 @@ function builtins(ctx) {
       name: "send_message", group: "channels", title: "Send message", write: true,
       description: "Sends a message now on a channel: whatsapp, call, sms, email, telegram, slack, teams. 'to' is a person's name from People (best: their numbers and email are used), a phone number (+91…), an email address, or a Slack channel (#ops). The platform picks the integration for the channel (Settings → Channels and routing). A channel nobody has set up says so; channel_ensure sets it up.",
       input_schema: S({ channel: { type: "string", enum: ["whatsapp", "call", "sms", "email", "telegram", "slack", "teams"] }, to: str("person, number or chat id"), text: str("message"), language: str("hi, en, gu, ta…"), event_id: str("related job") }, ["channel", "to", "text"]),
-      run: async (i, c) => ctx.channels.send({ ...i, from: c.worker })
+      run: async (i, c) => ctx.channels.send({ ...i, from: c.worker, thread_id: c.threadId })
     },
 
     // ── Live plant data ──
@@ -540,7 +540,7 @@ function builtins(ctx) {
       name: "sumi_call", group: "sumi", title: "SUMI call", write: true, sumi: true,
       description: "SUMI phones a person and talks to them in their language (Hindi, Gujarati, Tamil, English…), then reports what they said. 'to' is a name from People or a phone number (+91…). 'message' is what SUMI should tell or ask them.",
       input_schema: S({ to: str("person's name or phone number"), message: str("what to tell or ask"), language: str("hi, en, gu, ta, mr, bn…"), event_id: str("related job") }, ["to", "message"]),
-      run: async (i, c) => ctx.channels.send({ channel: "call", to: i.to, text: i.message, language: i.language, event_id: i.event_id, from: c.worker })
+      run: async (i, c) => ({ ...(await ctx.channels.send({ channel: "call", to: i.to, text: i.message, language: i.language, event_id: i.event_id, from: c.worker, thread_id: c.threadId })), note: "The result comes back to this chat by itself when the call ends." })
     },
     {
       name: "sumi_agent", group: "sumi", title: "My SUMI agent", sumi: true, safe_for_outside: true,
@@ -629,9 +629,9 @@ function builtins(ctx) {
     // People directory
     {
       name: "people_find", group: "directory", title: "Find people", safe_for_outside: true,
-      description: "Looks up people in the enterprise directory: name, role, zone, language, shift, and how to reach them (phone, WhatsApp, Telegram, email, preferred channels).",
+      description: "Looks up people in the enterprise directory: name, role, zone, language, shift, and how to reach them (phone, WhatsApp, Telegram, email, preferred channels). Spellings are matched loosely (Nitish finds Nithish); a result marked similar_name is a close spelling: say the name you found.",
       input_schema: S({ q: str("name or words"), role: str("e.g. supervisor, shift_in_charge"), zone: str("zone id") }),
-      run: async (i, c) => (await ctx.people.list({ ...i, worker: c.worker.id })).map((p) => ({ id: p.id, name: p.name, role: p.role, zone: p.zone, language: p.language, shift: p.shift, channels: p.channels, has: { phone: !!p.phone, whatsapp: !!p.whatsapp, telegram: !!p.telegram, email: !!p.email } }))
+      run: async (i, c) => (await ctx.people.search({ ...i, worker: c.worker.id })).map((p) => ({ id: p.id, name: p.name, role: p.role, zone: p.zone, language: p.language, shift: p.shift, channels: p.channels, has: { phone: !!p.phone, whatsapp: !!p.whatsapp, telegram: !!p.telegram, email: !!p.email } }))
     },
     {
       name: "people_add", group: "directory", title: "Add a person", write: true,
@@ -679,14 +679,14 @@ function builtins(ctx) {
     {
       name: "people_contact", group: "directory", title: "Contact a person", write: true,
       description: "Reaches a person from the directory on their preferred channel (or the one you name): SUMI calls or WhatsApp in their language, the WhatsApp/Telegram bot, or email.",
-      input_schema: S({ person: str("name or id from the directory"), text: str("message"), channel: { type: "string", enum: ["whatsapp", "call", "telegram", "email"] }, event_id: str("related job") }, ["person", "text"]),
+      input_schema: S({ person: str("name or id from the directory"), text: str("message"), channel: { type: "string", enum: ["whatsapp", "call", "sms", "telegram", "email", "slack", "teams"] }, event_id: str("related job") }, ["person", "text"]),
       run: async (i, c) => {
-        const p = await ctx.people.get(i.person);
+        const p = await ctx.people.get(i.person) ?? await ctx.people.closest(i.person, c.worker.id);
         if (!p || !allows(p, c.worker.id)) throw new Error(`${i.person} is not in the People directory for this worker`);
         const order = i.channel ? [i.channel] : (p.channels ?? ["whatsapp", "call", "email"]);
         let last;
         for (const ch of order) {
-          try { return await ctx.channels.send({ channel: ch, to: p.name, text: i.text, language: p.language, event_id: i.event_id, from: c.worker }); }
+          try { return { ...(await ctx.channels.send({ channel: ch, to: p.name, text: i.text, language: p.language, event_id: i.event_id, from: c.worker, thread_id: c.threadId })), ...(ch === "call" ? { note: "The call's result comes back to this chat by itself when it ends." } : {}) }; }
           catch (err) { last = err; }
         }
         throw last ?? new Error("no way to reach this person");

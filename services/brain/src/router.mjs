@@ -57,11 +57,11 @@ export function connectors(ctx) {
         if (c.omni_agent_id) out.push({ id: `sumi-omni:${c.omni_agent_id}`, vendor_id: c.omni_agent_id, name: "SUMI omni agent", channels: ["whatsapp", "email", "sms"], kind: "omni", status: "live" });
         return out;
       },
-      async send({ endpoint, channel, person, to, text, language, event_id, followup_id, worker, from, wait_id, question, answers, code, purpose }) {
+      async send({ endpoint, channel, person, to, text, language, event_id, followup_id, worker, from, wait_id, question, answers, code, purpose, thread_id }) {
         const phone = channel === "whatsapp" ? (person?.whatsapp || person?.phone) : (person?.phone || person?.whatsapp);
         const x = { name: person?.name ?? (/^[-+\d\s]+$/.test(String(to)) ? undefined : String(to)), phone: phone ?? (/^[-+\d\s]+$/.test(String(to)) ? String(to) : undefined),
           email: person?.email ?? (channel === "email" ? String(to) : undefined), message: text, language: language ?? person?.language ?? "hi",
-          event_id, followup_id, worker, from: from?.name, wait_id, question, answers, code, purpose };
+          event_id, followup_id, worker, from: from?.name, wait_id, question, answers, code, purpose, thread_id };
         if (channel === "email" ? !x.email : !x.phone) throw Object.assign(new Error(`${person?.name ?? to} has no ${channel === "email" ? "email" : "phone number"}`), { skip: true });
         const r = channel === "call" ? await ctx.sumi.call({ ...x, agent: endpoint.vendor_id })
           : await ctx.sumi.message({ ...x, channel, via: { kind: endpoint.kind === "omni" ? "omni" : "agent", agent_id: endpoint.vendor_id } });

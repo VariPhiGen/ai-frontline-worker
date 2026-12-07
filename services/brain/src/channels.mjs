@@ -24,7 +24,7 @@ export class Channels {
   }
 
   // ── Sending ─────────────────────────────────────────────
-  async send({ channel, to, text, language, event_id, followup_id, from, as, wait_id, agent, endpoint, purpose, zone, question, answers, code }) {
+  async send({ channel, to, text, language, event_id, followup_id, from, as, wait_id, agent, endpoint, purpose, zone, question, answers, code, thread_id }) {
     text = plain(text);
     // A name from the People directory: use that person's own number, chat id or email.
     const person = to && !/^[-+\d\s]+$/.test(String(to)) ? await this.ctx.people?.get(to).catch(() => null) : null;
@@ -49,7 +49,7 @@ export class Channels {
     // Channels and routing: the route for this channel picks the endpoint (SUMI agent, WhatsApp number, bot…),
     // trying the next one if it refuses. Integrations are connected once; routes are made automatically.
     const ep = endpoint || (agent && !["own", "shared", "auto"].includes(agent) ? `sumi:${agent}` : undefined);
-    const r = await this.ctx.router.deliver({ channel, to, person, text, language: language ?? person?.language, event_id, followup_id, worker, from, wait_id, purpose, zone, endpoint: ep, shared: agent === "shared", question, answers, code });
+    const r = await this.ctx.router.deliver({ channel, to, person, text, language: language ?? person?.language, event_id, followup_id, worker, from, wait_id, purpose, zone, endpoint: ep, shared: agent === "shared", question, answers, code, thread_id });
     if (r) return r;
     throw Object.assign(new Error(`Nothing carries ${channel} yet. Ask a worker to set it up, or use Set up in Settings → Channels and routing.`), { status: 422 });
   }

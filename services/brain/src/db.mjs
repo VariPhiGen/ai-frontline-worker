@@ -321,6 +321,8 @@ CREATE TABLE IF NOT EXISTS sumi_conversations (
 CREATE INDEX IF NOT EXISTS sumi_open ON sumi_conversations (created_at) WHERE done_at IS NULL;
 ALTER TABLE sumi_conversations ADD COLUMN IF NOT EXISTS wait_id text;
 ALTER TABLE sumi_conversations ADD COLUMN IF NOT EXISTS agent_id text;
+-- The chat a call or message was asked from: its result is reported there.
+ALTER TABLE sumi_conversations ADD COLUMN IF NOT EXISTS thread_id text;
 -- Each worker's own SUMI agents (worker_id '*' = the shared agent). kind: call, or omni (WhatsApp / email).
 CREATE TABLE IF NOT EXISTS sumi_agents (
   worker_id text NOT NULL,

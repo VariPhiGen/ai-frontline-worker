@@ -58,6 +58,17 @@ export function check(p, cc = "91") {
 const roleOf = (r) => String(r ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
 const slug = (s) => String(s ?? "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 
+/** How far apart two name spellings are, after the usual Indian-English spelling variants are evened out. */
+export function nameDistance(a, b) {
+  const key = (x) => String(x).toLowerCase().normalize("NFKD").replace(/[^a-z]/g, "").replace(/([bcdgkpstj])h/g, "$1").replace(/ee|ie/g, "i").replace(/oo|ou/g, "u").replace(/aa/g, "a").replace(/w/g, "v").replace(/z/g, "j").replace(/(.)\1+/g, "$1");
+  const s = key(a), t = key(b);
+  if (!s || !t) return 99;
+  const d = Array.from({ length: s.length + 1 }, (_, i) => [i, ...Array(t.length).fill(0)]);
+  for (let j = 1; j <= t.length; j++) d[0][j] = j;
+  for (let i = 1; i <= s.length; i++) for (let j = 1; j <= t.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (s[i - 1] === t[j - 1] ? 0 : 1));
+  return d[s.length][t.length];
+}
+
 /** True when this worker may reach this person (no list = every worker). */
 export const allows = (p, workerId) => !workerId || !Array.isArray(p?.workers) || !p.workers.length || p.workers.includes(workerId);
 
@@ -72,6 +83,20 @@ export class People {
     if (q.all) where.shift();
     const rows = (await this.ctx.db.query(`SELECT * FROM brain_people ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY name`, args)).rows;
     return q.worker ? rows.filter((p) => allows(p, q.worker)) : rows;
+  }
+  /** People by name, role or words; when nothing matches a name, close spellings (Nitish → Nithish, Suresh → Sooresh). */
+  async search(q = {}) {
+    const rows = await this.list(q);
+    if (rows.length || !q.q) return rows;
+    const all = await this.list({ ...q, q: undefined });
+    const want = String(q.q).toLowerCase().split(/\s+/).filter(Boolean);
+    return all.map((p) => ({ p, d: Math.min(...want.map((w) => Math.min(...String(p.name).toLowerCase().split(/\s+/).map((n) => nameDistance(w, n))))) }))
+      .filter((x) => x.d <= 2).sort((a, b) => a.d - b.d).slice(0, 5).map((x) => ({ ...x.p, similar_name: true }));
+  }
+  /** One person by a close spelling of their name, only when it is the single close match. */
+  async closest(name, worker) {
+    const hits = (await this.search({ q: name, worker })).filter((p) => p.similar_name);
+    return hits.length === 1 ? hits[0] : null;
   }
   async get(idOrName) {
     const r = await this.ctx.db.query(`SELECT * FROM brain_people WHERE id=$1 OR lower(name)=lower($1) LIMIT 1`, [String(idOrName ?? "")]);

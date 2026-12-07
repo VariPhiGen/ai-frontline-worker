@@ -97,3 +97,11 @@ test("history helpers", () => {
   assert.equal(rows[0]._value, "5");
   assert.ok(Math.abs(rel("2h").getTime() - (Date.now() - 72e5)) < 1000);
 });
+
+import { nameDistance } from "../src/people.mjs";
+test("name spellings", () => {
+  assert.equal(nameDistance("Nitish", "Nithish"), 0);
+  assert.equal(nameDistance("Suresh", "Sooresh"), 0);
+  assert.equal(nameDistance("Vikas", "Wikas"), 0);
+  assert.ok(nameDistance("Ravi", "Mohan") > 2);
+});

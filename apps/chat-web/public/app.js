@@ -181,6 +181,12 @@
       $("msgs").textContent = "";
       var aprIds = [];
       t.messages.forEach(function (m) {
+        if (m.role === "user" && m.author === "sumi") {
+          // A call or message result the platform put in this chat; the worker's answer follows it.
+          var first = (m.content.filter(function (b) { return b.type === "text"; })[0] || {}).text || "";
+          $("msgs").append(h("div", { class: "msg note" }, "📞 " + first.replace(/^\(result\)\s*/, "").split("\n")[0].replace(/ Tell the user.*$/, "")));
+          return;
+        }
         if (m.role === "user") {
           var txt = m.content.filter(function (b) { return b.type === "text"; }).map(function (b) { return b.text; }).join("\n");
           var imgs = m.content.filter(function (b) { return b.type === "image"; }).length;
@@ -397,6 +403,8 @@
     try { es = new EventSource("/api/live/stream"); } catch (e) { return; }
     es.onmessage = function (m) {
       var e; try { e = JSON.parse(m.data); } catch (x) { return; }
+      // A call or message result landed in a chat: show it if that chat is open.
+      if (e.kind === "thread" && current && e.worker === current.id && store("afw-thread-" + current.id) === e.thread_id && !busy) { loadThread(e.thread_id, current.id); return; }
       if (e.kind !== "worker" || !e.worker) return;
       presence[e.worker] = { status: e.status, doing: e.doing };
       var b = document.querySelector('[data-worker="' + e.worker + '"]'); if (!b) return;
