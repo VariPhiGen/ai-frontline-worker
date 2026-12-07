@@ -152,15 +152,15 @@ Settings → Model → **Background work**: routine work nobody is waiting on (D
 
 ## Voice (Settings → Voice)
 
-People can talk to workers instead of typing: the 🎙️ button in the chat, or a voice note on WhatsApp or Telegram.
+**One button.** Press **Voice** next to the chat box: the worker listens, notices when you start and stop speaking, answers aloud, and listens again. Press it again (or Esc) to stop. While it speaks it does not listen, so it never hears itself.
 
-- **Speech to text runs on this server for free** (the `voice` service): Whisper large-v3-turbo by default (`WHISPER_MODEL=small` is faster on a CPU). For Tamil, Telugu, Odia and other Indian languages, build it with `VOICE_WITH_INDIC=1` and choose IndicConformer, or choose Sarvam (cloud, ₹30 per audio hour). If Sarvam fails, or the day's rupee limit is reached, Whisper answers, so voice keeps working.
+- **Free and on this server** (the `voice` service): Whisper turns speech into text (`WHISPER_MODEL=small` by default, quick on a laptop; `large-v3-turbo` is more accurate and best with a GPU). For Tamil, Telugu, Odia and other Indian languages, build it with `VOICE_WITH_INDIC=1` and choose IndicConformer. Replies are spoken by a local voice (English and Hindi). Nothing goes to a cloud speech service.
+- The first start downloads the speech model and voices; the button shows "Getting voice ready" until they are in.
 - **Commands with no AI**: "status of conveyor 2", "acknowledge EV-0012", "who is on shift", "read my alerts", also in Hinglish and Hindi ("conveyor do ka status", "shift pe kaun hai", "alerts batao"). Anything else goes to the worker as text, marked as spoken.
 - **Read-back**: before an action ("acknowledge EV-…"), the platform repeats what it understood and waits for "yes" / "haan". Workers do the same for spoken requests. Voice never starts equipment.
-- **Answers by voice note**: a shift in-charge can answer a waiting question ("clear hai", "need help") with a WhatsApp voice note; it settles the question like a button.
-- **Spoken replies**: 🔈 in the chat reads replies aloud (local voice, or Sarvam Bulbul). Voice-note replies on WhatsApp and Telegram are optional.
-- **PA announcements**: workers (`voice_announce`) and playbooks speak in the site's language; romanised Hindi is converted to Devanagari for Sarvam Bulbul. The audio goes to the PA system address set in Settings → Voice and is kept 7 days at a link.
-- Sarvam use is metered in rupees next to the model costs, with its own daily limit.
+- **Voice notes**: on WhatsApp and Telegram, a voice note works like a typed message, and a shift in-charge can answer a waiting question with one ("clear hai"). Replying with a voice note is optional.
+- **PA announcements**: workers (`voice_announce`) and playbooks speak in the site's language; the audio goes to the PA system address set in Settings → Voice and is kept 7 days at a link.
+- The mic works on `localhost` or over https (browsers block it on plain http).
 
 ## Playbooks (Settings → Playbooks)
 

@@ -9,60 +9,58 @@
   function sel(value, opts) { return h("select", null, opts.map(function (o) { return h("option", { value: o[0], selected: String(o[0]) === String(value) ? "selected" : null }, o[1]); })); }
   function check(on, label) { var c = h("input", { type: "checkbox", checked: on ? "checked" : null }); return { el: h("label", { class: "check" }, c, h("span", null, label)), get: function () { return c.checked; } }; }
 
-  // ── Voice ──
+  // ── Voice (free, on this server) ──
   function voice(S, save) {
     var v = JSON.parse(JSON.stringify(S.voice || {}));
-    v.stt = v.stt || {}; v.tts = v.tts || {}; v.pa = v.pa || {}; v.sarvam = v.sarvam || {};
+    v.stt = v.stt || {}; v.tts = v.tts || {}; v.pa = v.pa || {};
     var status = h("div", { class: "sub" }, "Checking the voice service…");
-    api("GET", "/api/voice/status").then(function (s) {
-      status.textContent = s.service.ok
-        ? "Voice service running · speech model " + s.service.whisper_model + (s.service.gpu ? " on GPU" : " on CPU") + (s.service.indic ? " · IndicConformer installed" : "") + " · Sarvam " + (s.sarvam ? "key saved" : "not set") + " · cloud speech today: ₹" + s.usage_today.inr + " (" + s.usage_today.uses + " uses)"
-        : s.service.error;
-    }).catch(function (e) { status.textContent = e.message; });
-    var on = check(v.enabled !== false, "Voice on (mic in the chat, WhatsApp and Telegram voice notes)");
-    var stt = sel(v.stt.engine || "whisper", [["whisper", "Whisper on this server (free)"], ["indic", "IndicConformer on this server (free, 22 Indian languages)"], ["sarvam", "Sarvam (cloud, ₹30 per audio hour)"]]);
+    function check() {
+      api("GET", "/api/voice/status").then(function (s) {
+        if (!s.service.ok) { status.textContent = s.service.error; return; }
+        var st = s.service.state || {};
+        status.textContent = (s.service.ready ? "Ready" : "Getting ready: " + (st.whisper || "loading")) + " · speech model " + s.service.whisper_model + (s.service.gpu ? " on GPU" : " on CPU") +
+          (s.service.indic ? " · IndicConformer installed" : "") + " · voices: " + (st.piper || "");
+        if (!s.service.ready) setTimeout(check, 5000);
+      }).catch(function (e) { status.textContent = e.message; });
+    }
+    check();
+    var on = check0(v.enabled !== false, "Voice on (the Voice button in the chat, WhatsApp and Telegram voice notes)");
+    var stt = sel(v.stt.engine || "whisper", [["whisper", "Whisper"], ["indic", "IndicConformer (22 Indian languages; needs VOICE_WITH_INDIC=1)"]]);
+    var model = sel(v.stt.model || "", [["", "As set on the server (WHISPER_MODEL)"], ["small", "small: quick on a laptop"], ["large-v3-turbo", "large-v3-turbo: most accurate, best with a GPU"], ["tiny", "tiny: fastest, rough"]]);
     var lang = sel(v.stt.language || "auto", [["auto", "Detect"], ["hi", "Hindi"], ["en", "English"], ["mr", "Marathi"], ["gu", "Gujarati"], ["ta", "Tamil"], ["te", "Telugu"], ["kn", "Kannada"], ["bn", "Bengali"], ["pa", "Punjabi"], ["or", "Odia"], ["ml", "Malayalam"]]);
-    var tts = sel(v.tts.engine || "local", [["local", "Local voice on this server (free)"], ["sarvam", "Sarvam Bulbul (cloud)"]]);
-    var ttsModel = sel(v.tts.sarvam_model || "bulbul:v4-flash", [["bulbul:v4-flash", "Bulbul v4 Flash · ₹20 / 10,000 characters"], ["bulbul:v3", "Bulbul v3 · ₹30 / 10,000 characters"]]);
-    var speaker = inp(v.tts.speaker, "e.g. shubh (optional)");
-    var key = inp(v.sarvam.api_key, "Sarvam API subscription key", "password"); key.setAttribute("autocomplete", "new-password");
-    var limit = inp(v.daily_inr_limit == null ? 100 : v.daily_inr_limit, "100", "number");
-    var readback = check(v.readback !== false, "Read back actions and wait for \"yes\" (recommended: speech can be misheard)");
-    var replies = check(!!v.voice_replies, "Reply to WhatsApp and Telegram voice notes with a voice note too");
-    var typed = check(!!v.commands_in_text, "Also answer typed commands (\"read my alerts\") by rule, without AI");
-    var paEng = sel(v.pa.engine || "sarvam", [["sarvam", "Sarvam Bulbul (most natural)"], ["local", "Local voice (free)"]]);
+    var readback = check0(v.readback !== false, "Read back actions and wait for \"yes\" (recommended: speech can be misheard)");
+    var replies = check0(!!v.voice_replies, "Reply to WhatsApp and Telegram voice notes with a voice note too");
+    var typed = check0(!!v.commands_in_text, "Also answer typed commands (\"read my alerts\") by rule, without AI");
     var paLang = inp(v.pa.language || "hi", "hi");
-    var paModel = sel(v.pa.sarvam_model || "bulbul:v3", [["bulbul:v3", "Bulbul v3"], ["bulbul:v4-flash", "Bulbul v4 Flash"]]);
     var paUrl = inp(v.pa.url, "https://pa-gateway.local/announce (optional)");
     var paTok = inp(v.pa.token, "Bearer token (optional)", "password");
-    var tryText = inp("Kripya helmet pehniye. Please wear your helmet.", "Text to hear");
+    var tryText = inp("Please wear your helmet.", "Text to hear");
+    var tryLang = sel("en", [["en", "English"], ["hi", "Hindi"]]);
     function collect() {
-      v.enabled = on.get(); v.stt.engine = stt.value; v.stt.language = lang.value; v.tts.engine = tts.value; v.tts.sarvam_model = ttsModel.value; v.tts.speaker = speaker.value.trim();
-      v.sarvam.api_key = key.value.trim(); v.daily_inr_limit = Number(limit.value) || 0; v.readback = readback.get(); v.voice_replies = replies.get(); v.commands_in_text = typed.get();
-      v.pa.engine = paEng.value; v.pa.language = paLang.value.trim() || "hi"; v.pa.sarvam_model = paModel.value; v.pa.url = paUrl.value.trim(); v.pa.token = paTok.value.trim();
+      v.enabled = on.get(); v.stt.engine = stt.value; v.stt.model = model.value; v.stt.language = lang.value;
+      v.readback = readback.get(); v.voice_replies = replies.get(); v.commands_in_text = typed.get();
+      v.pa.language = paLang.value.trim() || "hi"; v.pa.url = paUrl.value.trim(); v.pa.token = paTok.value.trim();
       return v;
     }
     return h("div", { class: "stack" },
       h("div", { class: "panel" }, h("h2", null, "Voice"), status, on.el,
+        h("div", { class: "sub" }, "Free and on this server: speech is turned into text here and replies are spoken by a local voice. Nothing goes to a cloud speech service."),
         h("div", { class: "fgrid" },
-          field("Speech to text", stt, "If a cloud engine fails, Whisper on this server answers, so voice works offline."),
-          field("Language people speak", lang, "Detect works for Hindi, English and Hinglish. Pick one for regional languages."),
-          field("Spoken replies", tts, "Turn on the 🔈 button in the chat to hear replies."),
-          field("Sarvam voice model", ttsModel), field("Sarvam speaker", speaker),
-          field("Sarvam key", key, v.sarvam.api_key ? "Saved. Leave as is to keep it." : "Only needed for the Sarvam options."),
-          field("Cloud speech limit per day (₹)", limit, "After this, voice uses the free local engines until tomorrow. 0 = no limit.")),
+          field("Speech to text", stt), field("Speech model", model, "A new model downloads the first time it is used."),
+          field("Language people speak", lang, "Detect works for Hindi, English and Hinglish. Pick one for regional languages.")),
         readback.el, replies.el, typed.el,
-        h("div", { class: "sub" }, "Spoken commands answered by rules, no AI: \"status of conveyor 2\", \"acknowledge EV-0012\", \"who is on shift\", \"read my alerts\" (also in Hindi). Anything else goes to the worker. Voice can never start equipment.")),
-      h("div", { class: "panel" }, h("h2", null, "PA announcements"),
-        h("div", { class: "sub" }, "Workers and playbooks can make spoken announcements in the site's language. The audio is also kept for 7 days at a link a PA system can play."),
-        h("div", { class: "fgrid" }, field("Voice", paEng), field("Language", paLang, "hi, en, ta, mr…"), field("Sarvam model", paModel), field("PA system address", paUrl, "Gets {zone, text, language, audio_url} as JSON."), field("PA token", paTok)),
-        h("div", { class: "inline-add" }, tryText, h("button", { class: "btn", type: "button", onclick: function () {
-          fetch("/api/voice/speak", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: tryText.value, language: paLang.value || "hi", purpose: "pa" }) })
+        h("div", { class: "sub" }, "In the chat, press Voice once: the worker listens, answers aloud, and listens again until you press it again (or Esc). Commands answered by rules, no AI: \"status of conveyor 2\", \"acknowledge EV-0012\", \"who is on shift\", \"read my alerts\" (also in Hindi). Anything else goes to the worker. Voice can never start equipment."),
+        h("div", { class: "inline-add" }, tryText, tryLang, h("button", { class: "btn", type: "button", onclick: function () {
+          fetch("/api/voice/speak", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: tryText.value, language: tryLang.value }) })
             .then(function (r) { if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || r.status); }); return r.blob(); })
-            .then(function (b) { new Audio(URL.createObjectURL(b)).play(); }).catch(function (e) { toast("Could not speak: " + e.message, true); });
+            .then(function (b) { return new Audio(URL.createObjectURL(b)).play(); }).catch(function (e) { toast("Could not speak: " + e.message, true); });
         } }, "Play"))),
+      h("div", { class: "panel" }, h("h2", null, "PA announcements"),
+        h("div", { class: "sub" }, "Workers and playbooks can make spoken announcements in the site's language. The audio is kept for 7 days at a link a PA system can play."),
+        h("div", { class: "fgrid" }, field("Language", paLang, "hi or en"), field("PA system address", paUrl, "Gets {zone, text, language, audio_url} as JSON."), field("PA token", paTok))),
       h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: function () { save("voice", collect()); } }, "Save voice settings")));
   }
+  function check0(onv, label) { return check(onv, label); }
 
   // ── Playbooks and camera second opinions ──
   function playbooks(S, save) {

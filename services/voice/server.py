@@ -35,6 +35,10 @@ PIPER_BASE = os.environ.get("PIPER_VOICES_URL", "https://huggingface.co/rhasspy/
 # One default local voice per language (Piper voice ids). Override with PIPER_VOICES='{"hi":"hi_IN-pratham-medium"}'.
 PIPER_VOICES = {"en": "en_US-lessac-medium", "hi": "hi_IN-rohan-medium", **json.loads(os.environ.get("PIPER_VOICES", "{}") or "{}")}
 os.makedirs(MODELS, exist_ok=True)
+TMP = os.environ.get("VOICE_TMP", "/tmp")
+WHISPER_SIZES = {"tiny", "base", "small", "medium", "large-v3", "large-v3-turbo", "turbo", "distil-large-v3"}
+# What the platform shows in Settings → Voice while the models are prepared.
+STATE = {"whisper": "starting", "piper": "starting"}
 
 _lock = threading.Lock()
 _whisper, _indic, _piper = {}, None, {}
@@ -50,21 +54,33 @@ def cuda():
 
 
 def pcm16k(data: bytes) -> np.ndarray:
-    """Any audio → mono 16 kHz float32, through ffmpeg (handles WhatsApp/Telegram opus, browser webm)."""
-    p = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", "pipe:0", "-t", str(MAX_SECONDS),
-                        "-f", "s16le", "-ac", "1", "-ar", "16000", "pipe:1"], input=data, capture_output=True, timeout=60)
+    """Any audio → mono 16 kHz float32, through ffmpeg (WhatsApp/Telegram opus, browser webm, Safari mp4, wav).
+    Read from a temporary file, not a pipe: MP4 from Safari keeps its index at the end and can't be read from a pipe."""
+    if not data or len(data) < 100:
+        raise ValueError("the recording is empty")
+    with tempfile.NamedTemporaryFile(suffix=".audio", dir=TMP) as f:
+        f.write(data); f.flush()
+        p = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", f.name, "-t", str(MAX_SECONDS),
+                            "-f", "s16le", "-ac", "1", "-ar", "16000", "pipe:1"], capture_output=True, timeout=60)
     if p.returncode != 0 or not p.stdout:
         raise ValueError("could not read the audio: " + p.stderr.decode(errors="ignore")[-200:])
     return np.frombuffer(p.stdout, np.int16).astype(np.float32) / 32768.0
 
 
 def whisper(name):
+    if name not in WHISPER_SIZES: name = WHISPER_MODEL
     with _lock:
         if name not in _whisper:
             from faster_whisper import WhisperModel
             gpu = cuda()
-            _whisper[name] = WhisperModel(name, device="cuda" if gpu else "cpu", compute_type="float16" if gpu else "int8",
-                                          download_root=os.path.join(MODELS, "whisper"))
+            STATE["whisper"] = f"downloading or loading {name} (first time only)"
+            try:
+                _whisper[name] = WhisperModel(name, device="cuda" if gpu else "cpu", compute_type="float16" if gpu else "int8",
+                                              download_root=os.path.join(MODELS, "whisper"))
+            except Exception as e:
+                STATE["whisper"] = f"error: {type(e).__name__}: {e}"[:300]
+                raise
+            STATE["whisper"] = "ready"
         return _whisper[name]
 
 
@@ -146,7 +162,8 @@ class H(BaseHTTPRequestHandler):
             try: import transformers  # noqa
             except ImportError: indic = False
             else: indic = True
-            return self.send(200, {"whisper_model": WHISPER_MODEL, "gpu": cuda(), "indic": indic, "voices": PIPER_VOICES,
+            return self.send(200, {"whisper_model": WHISPER_MODEL, "gpu": cuda(), "indic": indic, "voices": PIPER_VOICES, "state": STATE,
+                                   "ready": STATE["whisper"] == "ready",
                                    "loaded": {"whisper": list(_whisper), "indic": _indic is not None, "piper": list(_piper)}})
         self.send(404, {"error": "not found"})
 
@@ -184,6 +201,16 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     if os.environ.get("VOICE_PRELOAD", "1") == "1":
-        # Load Whisper in the background so the first command is not slow.
-        threading.Thread(target=lambda: whisper(WHISPER_MODEL), daemon=True).start()
+        # Load Whisper and the English and Hindi voices in the background so the first command is not slow.
+        def preload():
+            try: whisper(WHISPER_MODEL)
+            except Exception as e: print("whisper preload failed:", e, flush=True)
+            try:
+                STATE["piper"] = "downloading voices"
+                for l in ("en", "hi"): piper_voice(l, None)
+                STATE["piper"] = "ready"
+            except Exception as e:
+                STATE["piper"] = f"error: {e}"[:300]; print("voice preload failed:", e, flush=True)
+        threading.Thread(target=preload, daemon=True).start()
+    print(f"voice service on {PORT}, speech model {WHISPER_MODEL}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()

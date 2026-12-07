@@ -109,23 +109,68 @@
             m.profiles.length > 1 ? h("button", { class: "btn danger", type: "button", onclick: function () { m.profiles.splice(idx, 1); if (m.default_profile === p.id) m.default_profile = m.profiles[0].id; draw(); } }, "Remove") : null),
           result));
       });
-      // Background work: routine jobs nobody waits on run on a cheaper model.
+      // Background work: routine jobs nobody waits on, on a model of its own choosing — any profile, any model,
+      // so a site can pair a small model for background with a large one for chat (Claude, VGI SLM, Ollama…).
       m.background = m.background || { enabled: true, model: "auto", escalate: true };
-      var bgSel = h("select", null, [h("option", { value: "auto" }, "Automatic: Claude Haiku 5.5 when workers run on Claude (recommended)"), h("option", { value: "off" }, "Off: each worker's own model")]
-        .concat([].concat.apply([], m.profiles.map(function (p) {
-          var pre = presets.filter(function (x) { return x.id === p.preset; })[0] || { models: [], labels: {} };
-          return [p.model].concat(pre.models || []).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).map(function (mo) {
-            return h("option", { value: p.id + ":" + mo }, (p.id) + " · " + ((pre.labels || {})[mo] || mo).split(" · ")[0]);
-          });
-        }))));
-      bgSel.value = m.background.enabled === false ? "off" : (m.background.model || "auto");
-      bgSel.onchange = function () { if (bgSel.value === "off") m.background.enabled = false; else { m.background.enabled = true; m.background.model = bgSel.value; } };
-      var esc = h("input", { type: "checkbox", checked: m.background.escalate !== false ? "checked" : null });
-      esc.onchange = function () { m.background.escalate = esc.checked; };
+      m.background.workers = m.background.workers || {};
+      var bg = m.background;
+      function bgSplit(v) { v = String(v || ""); var i = v.indexOf(":"); var p = i > 0 ? m.profiles.filter(function (x) { return x.id === v.slice(0, i); })[0] : null; return p ? { profile: p.id, model: v.slice(i + 1) } : { profile: "", model: v }; }
+      function modelsOf(pid) {
+        var p = m.profiles.filter(function (x) { return x.id === pid; })[0]; if (!p) return [];
+        var pre = presets.filter(function (x) { return x.id === p.preset; })[0] || { models: [] };
+        var srv = pre.servers ? (pre.servers.filter(function (v) { return v.id === p.server; })[0] || pre.servers[0]) : null;
+        return [p.model].concat((srv || pre).models || [], p._live || []).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+      }
+      var mode = bg.enabled === false ? "off" : (!bg.model || bg.model === "auto") ? "auto" : "own";
+      var cur = bgSplit(mode === "own" ? bg.model : "");
+      var modeSel = h("select", null, h("option", { value: "own", selected: mode === "own" ? "selected" : null }, "Its own model (choose below)"),
+        h("option", { value: "auto", selected: mode === "auto" ? "selected" : null }, "Automatic: the small model of the same family (Claude → Haiku), else the worker's model"),
+        h("option", { value: "off", selected: mode === "off" ? "selected" : null }, "Off: each worker's own model"));
+      var profSel = h("select", null, m.profiles.map(function (p) { return h("option", { value: p.id, selected: p.id === (cur.profile || m.default_profile) ? "selected" : null }, p.id + " · " + (p.preset || p.provider)); }));
+      var modelSel = h("select"), modelTxt = inp(cur.model, "Type the model name, e.g. vgi-slm-4b or claude-haiku-5-5");
+      function fillModels() {
+        var list = modelsOf(profSel.value);
+        modelSel.textContent = "";
+        list.forEach(function (x) { modelSel.append(h("option", { value: x, selected: x === cur.model ? "selected" : null }, x)); });
+        modelSel.append(h("option", { value: "__other", selected: cur.model && list.indexOf(cur.model) < 0 ? "selected" : null }, "Other… (type a name)"));
+        modelTxt.hidden = modelSel.value !== "__other";
+      }
+      function sync() {
+        bg.enabled = modeSel.value !== "off";
+        var mod = modelSel.value === "__other" ? modelTxt.value.trim() : modelSel.value;
+        bg.model = modeSel.value === "own" ? profSel.value + ":" + mod : "auto";
+        own.hidden = modeSel.value !== "own";
+      }
+      fillModels();
+      modeSel.onchange = sync; profSel.onchange = function () { cur.model = ""; fillModels(); sync(); };
+      modelSel.onchange = function () { modelTxt.hidden = modelSel.value !== "__other"; if (!modelTxt.hidden) modelTxt.focus(); sync(); };
+      modelTxt.oninput = sync;
+      var bgRes = h("div", { class: "cs" });
+      var testBtn = h("button", { class: "btn", type: "button", onclick: function () {
+        var p = m.profiles.filter(function (x) { return x.id === profSel.value; })[0]; if (!p) return;
+        bgRes.textContent = "Testing…"; bgRes.className = "cs";
+        api("POST", "/api/settings/model/test", { id: p.id, provider: p.provider, base_url: p.base_url, api_key: p.api_key, model: modelSel.value === "__other" ? modelTxt.value.trim() : modelSel.value }).then(function (r) {
+          bgRes.textContent = r.ok ? "✓ Works · replied “" + r.reply + "” in " + r.ms + " ms" : "✗ " + r.error; bgRes.className = "cs " + (r.ok ? "okt" : "errt");
+        }).catch(function (e) { bgRes.textContent = "✗ " + e.message; bgRes.className = "cs errt"; });
+      } }, "Test");
+      var own = h("div", { class: "fgrid" }, field("Runs on", profSel, "Any model profile above, including a second local server just for background work."),
+        field("Model", h("span", { class: "mfield" }, modelSel, modelTxt), "For example a 4B model for background and an 8B or Claude model for chat."), h("div", { class: "btns" }, testBtn, bgRes));
+      own.hidden = mode !== "own";
+      // Optional: a different background model for particular workers.
+      var perBox = h("textarea", { rows: 3, placeholder: "One per line: worker id = profile:model\nfollowup = local:vgi-slm-4b" },
+        Object.keys(bg.workers).map(function (k) { return k + " = " + bg.workers[k]; }).join("\n"));
+      perBox.oninput = function () {
+        var o = {}; perBox.value.split("\n").forEach(function (l) { var i = l.indexOf("="); if (i > 0 && l.slice(0, i).trim() && l.slice(i + 1).trim()) o[l.slice(0, i).trim()] = l.slice(i + 1).trim(); });
+        bg.workers = o;
+      };
+      var esc = h("input", { type: "checkbox", checked: bg.escalate !== false ? "checked" : null });
+      esc.onchange = function () { bg.escalate = esc.checked; };
+      sync();
       wrap.append(h("div", { class: "panel" }, h("h2", null, "Background work"),
-        h("div", { class: "sub" }, "Desk sessions, routines and briefings, follow-up replies and job reviews run on this model. People chatting with a worker always get the worker's own model."),
-        h("div", { class: "fgrid" }, field("Model for background work", bgSel, "Automatic uses Claude Haiku 5.5 (about 20× cheaper than Sonnet). A local model costs nothing per message on sites with a GPU."),
-          h("label", { class: "check" }, esc, h("span", null, "If it fails or gets stuck, try once on the worker's own model")))));
+        h("div", { class: "sub" }, "Desk sessions, routines and briefings, follow-up replies and job reviews run on this model, separate from the chat model. People chatting with a worker always get the worker's own model."),
+        h("div", { class: "fgrid" }, field("Background model", modeSel)), own,
+        h("div", { class: "fgrid" }, field("Per worker (optional)", perBox, "Overrides the background model for these workers. Use the profile names above.")),
+        h("label", { class: "check" }, esc, h("span", null, "If it fails or gets stuck, try once on the worker's own model"))));
       wrap.append(h("div", { class: "btns" },
         h("button", { class: "btn", type: "button", onclick: function () { m.profiles.push({ id: "p" + (m.profiles.length + 1), preset: "claude", provider: "anthropic", base_url: "https://api.anthropic.com", api_key: "", model: "claude-haiku-5-5" }); draw(); } }, "+ Add another model"),
         h("button", { class: "btn primary", type: "button", onclick: function () {

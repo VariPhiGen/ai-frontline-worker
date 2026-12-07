@@ -80,14 +80,13 @@ export function defaults() {
     viot: { enabled: true, url: env.viotUrl ?? "", auth: "login", username: env.viotUser ?? "", password: env.viotPassword ?? "", token: "", alarms_to_jobs: true },
     // SUMI (VariPhi voice and messaging agent, Convophi PartnerAPI).
     sumi: { enabled: true, base_url: "https://api.platform.convophi.com/api/external/v1", api_key: env.sumiApiKey ?? "", workspace_id: "", agent_id: "", agent_name: "", omni_agent_id: "", country_code: "91", webhook_id: "", webhook_url: "", secret: "" },
-    // Voice: speech to text on the platform's own voice service (free) or Sarvam (cloud, Indian languages).
+    // Voice: speech to text and spoken replies on the platform's own voice service (free, local).
     voice: {
       enabled: true,
-      stt: { engine: "whisper", language: "auto", model: "", sarvam_model: "saaras:v3", fallback: "whisper" },
-      tts: { engine: "local", voice: "", sarvam_model: "bulbul:v4-flash", speaker: "", transliterate: true },
-      sarvam: { api_key: env.sarvamKey ?? "" },
-      readback: true, voice_replies: false, daily_inr_limit: 100,
-      pa: { engine: "sarvam", language: "hi", sarvam_model: "bulbul:v3", speaker: "", url: "", token: "" }
+      stt: { engine: "whisper", language: "auto", model: "" },
+      tts: { voice: "" },
+      readback: true, voice_replies: false, commands_in_text: false,
+      pa: { language: "hi", voice: "", url: "", token: "" }
     },
     // Knowledge (SOPs, manuals): searched only when a worker needs a procedure.
     knowledge: { enabled: true, max_results: 4 },
@@ -170,7 +169,8 @@ export class Settings {
     const bg = s.model.background ?? {};
     let tier = "chat";
     if (background && bg.enabled !== false) {
-      const pick = String(bg.model ?? "").trim();
+      // A worker's own background model (Settings → Model → Background work → Per worker), else the platform's.
+      const pick = String(bg.workers?.[worker?.id] || bg.model || "").trim();
       if (pick && pick !== "auto") { w = pick; tier = "background"; }
       else {
         // Automatic: Claude Haiku on the same Claude profile as the worker; other providers keep the worker's model.

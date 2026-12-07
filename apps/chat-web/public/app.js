@@ -318,8 +318,10 @@
 
   function send(text, opts) {
     text = String(text || "").trim();
-    if ((!text && !attached) || busy || !current) return;
+    if ((!text && !attached) || busy || !current) return Promise.resolve("");
     var spoken = !!(opts && opts.voice);
+    // Resolves with the worker's final reply (voice mode speaks it).
+    var finish, finished = new Promise(function (r) { finish = r; });
     var forWorker = current.id;
     var userMsg = h("div", { class: "msg user" }, (attached ? "📷 " : "") + (spoken ? "🎙️ " : "") + text);
     $("msgs").append(userMsg);
@@ -354,7 +356,9 @@
         return pump();
       })
       .catch(function (e) { bubble.className = "msg err"; bubble.textContent = "Could not reach the worker: " + e.message; })
-      .finally(function () { typing.remove(); busy = false; $("form").querySelector(".send").disabled = false; if (!trail.childNodes.length) trail.remove(); scroll(); });
+      .finally(function () { typing.remove(); busy = false; $("form").querySelector(".send").disabled = false; if (!trail.childNodes.length) trail.remove(); scroll(); finish(bubble.className === "msg err" ? bubble.textContent : acc); });
+
+    return finished;
 
     function onEvent(ev) {
       if (ev.type === "text") {
@@ -379,8 +383,8 @@
       } else if (ev.type === "done") {
         if (ev.thread_id) store("afw-thread-" + forWorker, ev.thread_id);
         if (ev.text) bubble.innerHTML = md(ev.text); // the final, filtered reply
+        finish(ev.text || acc);
         if (!bubble.textContent.trim()) bubble.remove();
-        else if (window.AFWVoice) window.AFWVoice.replied(ev.text || acc);
         api("POST", "/api/cards", { text: ev.text || acc }).then(function (cards) { cards.forEach(function (c) { $("msgs").append(card(c)); }); scroll(); }).catch(function () {});
       }
     }

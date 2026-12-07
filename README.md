@@ -30,12 +30,12 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - **Colleagues and authority.** Workers ask colleagues for facts and hand cases over. Each worker's authority is set in plain words (does alone, does then tells, asks first, never) and checked in code. Approvals always come from a person, on WhatsApp, by call or in the app.
 - **Shift handovers, daily stand-ups and weekly reports** on WhatsApp; **lessons** proposed by workers and approved by an admin.
 
-**Voice: talk to the workers**
-- **Speech to text on your own server, free:** Whisper (large-v3-turbo) in a built-in voice service; AI4Bharat IndicConformer for all 22 Indian languages; or Sarvam in the cloud, one setting away. If a cloud engine fails or the day's rupee limit is reached, the local engine answers, so voice keeps working offline.
-- **🎙️ in the chat, and voice notes on WhatsApp and Telegram.** A shift in-charge can answer a worker's question with a voice note ("clear hai").
+**Voice: talk to the workers, hands-free**
+- **One button.** Press **Voice** in the chat: the worker listens, notices when you stop speaking, answers aloud and listens again, until you press it again.
+- **Free, on your own server:** Whisper speech to text and a local voice in a built-in voice service; AI4Bharat IndicConformer for all 22 Indian languages. Works offline once the models are downloaded.
 - **Commands with no AI:** "status of conveyor 2", "acknowledge EV-0012", "who is on shift", "read my alerts", in English, Hinglish and Hindi, answered by rules in under a second.
 - **Read-back before any action:** the platform repeats what it understood and waits for "yes" / "haan". Voice can never start equipment.
-- **Spoken replies and PA announcements** in the site's language: a free local voice, or Sarvam Bulbul (romanised Hindi is turned into Devanagari first). Cloud speech is metered in rupees with a daily limit.
+- **WhatsApp and Telegram voice notes**, and **PA announcements** in the site's language.
 
 **AI only where it is needed (accurate and cheap)**
 - **Rules first:** workflows, the Desk check, stand-ups and reports never call the AI. **10 ready-made playbooks** (permit expiring, guard missing, PPE repeat offenders, sensor or camera offline, fire, overspeeding, high temperature, conveyor stopped, intrusion) ask, wait, escalate and record by rules; only two call the AI, and only when nobody answers.
@@ -139,15 +139,15 @@ A new install has no systems connected, one example workflow (*Safety alert*) an
 | Control | Where |
 |---|---|
 | Model per worker, background model, spending limits | Settings → Model; Settings → Agent → Model use (cost, cached share, rule closes) |
-| Voice engines (Whisper, IndicConformer, Sarvam), language, spoken replies, read-back, rupee limit, PA system | Settings → Voice |
+| Voice engine (Whisper or IndicConformer), speech model, language, read-back, voice-note replies, PA system | Settings → Voice |
 | Playbooks and camera second opinions (Foundry model per alert type) | Settings → Playbooks |
 | SOPs and manuals | Settings → Enterprise knowledge |
 | Quality test (30 tasks, score and cost per run) | Settings → Quality test |
 | Guardrails (messages per person, blocked words, model names hidden) | Settings → Agent → Guardrails |
 | Who works when, authority, ladders, managers | Settings → Desk |
-| Mic and read-aloud | 🎙️ and 🔈 next to the chat box |
+| Hands-free voice on and off | **Voice** button next to the chat box (Esc stops) |
 
-Voice settings in `.env`: `WHISPER_MODEL` (`large-v3-turbo`, or `small` for a CPU-only laptop), `VOICE_WITH_INDIC=1` with `HF_TOKEN` for IndicConformer, `SARVAM_API_KEY` (or paste the key in Settings → Voice). The first voice command downloads the speech model (about 1.6 GB for large-v3-turbo). The mic works on `localhost` or over https.
+Voice settings in `.env`: `WHISPER_MODEL` (`small` by default; `large-v3-turbo` for best accuracy, ideally with a GPU), `VOICE_WITH_INDIC=1` with `HF_TOKEN` for IndicConformer. The first start downloads the speech model (about 500 MB for small). The mic works on `localhost` or over https.
 
 To update later: `git pull && docker compose up -d --build`.
 
@@ -218,7 +218,7 @@ Backups: `./scripts/backup.sh` (the AWS setup schedules it nightly).
 |---|---|---|
 | `apps/chat-web` | The app: sign-in, chat with workers, workflows panel, Control panel, Desk, Team live, Live view, Reviews, People, Settings | 3000 |
 | `services/brain` | **Worker engine.** Agent loop (local model, Claude or any OpenAI-compatible model), tools, safety guard, approvals, memory, routines, follow-ups, the desk (cases, saved waits, ladders, work loop, handovers, stand-ups), workflow runner and workflow kit, Vision VMS, Foundry, SUMI and VIOT, WhatsApp/Telegram, OpenAI-compatible API, MCP | 8070 |
-| `services/voice` | **Voice service** (Python): Whisper speech to text, optional IndicConformer, local Piper voice, audio conversion for voice notes. Sarvam is called from the engine | 8110 (internal) |
+| `services/voice` | **Voice service** (Python): Whisper speech to text, optional IndicConformer, local Piper voice, audio conversion for voice notes.  | 8110 (internal) |
 | `services/brain/playbooks/` | 10 rule-driven playbooks, installed from Settings → Playbooks | |
 | `services/brain/eval/` | The 30-task quality test set | |
 | `services/sandbox` | **Code sandbox** (Python): workflow code and custom nodes, the workers' Python, report files. No internet, runs each job as an unprivileged user with limits | 8100 (internal) |

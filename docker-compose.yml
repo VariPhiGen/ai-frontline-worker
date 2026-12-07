@@ -117,7 +117,6 @@ services:
       SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
       VOICE_URL: ${VOICE_URL:-http://voice:8110}
       VOICE_TOKEN: ${VOICE_TOKEN:-}
-      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
     networks: [default, sandbox]
     volumes:
       - ./config:/config:ro
@@ -161,8 +160,8 @@ services:
     cpus: ${SANDBOX_CPUS:-2}
 
   # Voice: speech to text (Whisper; IndicConformer with WITH_INDIC=1) and local spoken replies (Piper).
-  # Free and on the platform's own server. Models download on first use (about 1.6 GB for large-v3-turbo).
-  # Smaller/faster on CPU: WHISPER_MODEL=small. GPU: see docker-compose.appliance.yml.
+  # Free and on the platform's own server. The speech model downloads on first start (small: about 500 MB).
+  # Better Hindi and Indian English: WHISPER_MODEL=large-v3-turbo (1.6 GB; best with a GPU, see docker-compose.appliance.yml).
   voice:
     build:
       context: ./services/voice
@@ -171,7 +170,7 @@ services:
     restart: unless-stopped
     environment:
       VOICE_TOKEN: ${VOICE_TOKEN:-}
-      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo}
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
       VOICE_DEVICE: ${VOICE_DEVICE:-auto}
       HF_TOKEN: ${HF_TOKEN:-}
       PIPER_VOICES: ${PIPER_VOICES:-}

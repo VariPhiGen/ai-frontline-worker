@@ -35,7 +35,6 @@ export const env = {
   connectorsFile: e.CONNECTORS_FILE ?? "/config/connectors.json",
   openapiDir: e.OPENAPI_DIR ?? "/tools/openapi",
   // The platform code sandbox (services/sandbox): workflow code, worker Python, report files.
-  sarvamKey: e.SARVAM_API_KEY ?? "",
   sandboxUrl: (e.SANDBOX_URL ?? "http://localhost:8100").replace(/\/$/, ""),
   sandboxToken: e.SANDBOX_TOKEN ?? "",
 
