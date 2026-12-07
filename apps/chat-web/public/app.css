@@ -372,3 +372,6 @@ ol.steps{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px;line-hei
 .dtl li.k-answered::before{background:var(--green)}.dtl li.k-blocked::before,.dtl li.k-timeout::before{background:var(--amber)}.dtl li.k-failed::before{background:var(--red)}
 .dnote pre{white-space:pre-wrap;font:inherit;font-size:14px;margin:8px 0 0;color:var(--text)}
 @media (max-width:1000px){.dcols{grid-template-columns:1fr}}
+/* Worker chat: the name and its buttons stay at the top while the messages scroll */
+.chat .head{position:sticky;top:-28px;z-index:5;background:var(--page);margin:-28px 0 0;padding:24px 0 12px;border-bottom:1px solid var(--border)}
+.chat #wabout{margin-top:12px}
