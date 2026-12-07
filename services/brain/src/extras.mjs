@@ -175,20 +175,22 @@ export function shield(source, content) {
 
 export class Usage {
   constructor(ctx) { this.ctx = ctx; }
-  async add(workerId, usage = {}) {
+  async add(workerId, usage = {}, usd = 0) {
     const cr = Number(usage.cache_read_input_tokens ?? 0), cw = Number(usage.cache_creation_input_tokens ?? 0);
     const i = Number(usage.input_tokens ?? 0) + cw + cr, o = Number(usage.output_tokens ?? 0);
     if (!i && !o) return;
     // input_tokens counts everything sent; cached_tokens is the part billed at the cached (much lower) rate.
-    await this.ctx.db.query(`INSERT INTO brain_usage (day, worker_id, input_tokens, output_tokens, calls, cached_tokens) VALUES (current_date, $1, $2, $3, 1, $4)
+    await this.ctx.db.query(`INSERT INTO brain_usage (day, worker_id, input_tokens, output_tokens, calls, cached_tokens, usd) VALUES (current_date, $1, $2, $3, 1, $4, $5)
       ON CONFLICT (day, worker_id) DO UPDATE SET input_tokens = brain_usage.input_tokens + $2, output_tokens = brain_usage.output_tokens + $3, calls = brain_usage.calls + 1,
-        cached_tokens = brain_usage.cached_tokens + $4`, [workerId, i, o, cr]);
+        cached_tokens = brain_usage.cached_tokens + $4, usd = brain_usage.usd + $5`, [workerId, i, o, cr, usd]);
   }
   async today(workerId) {
     const r = await this.ctx.db.query(`SELECT input_tokens + output_tokens AS n FROM brain_usage WHERE day = current_date AND worker_id = $1`, [workerId]);
     return Number(r.rows[0]?.n ?? 0);
   }
+  /** Approximate US$ spent today by the whole platform. */
+  async spentToday() { return Number((await this.ctx.db.query(`SELECT coalesce(sum(usd),0) AS s FROM brain_usage WHERE day = current_date`)).rows[0].s); }
   async summary(days = 7) {
-    return (await this.ctx.db.query(`SELECT day, worker_id, input_tokens, output_tokens, calls, cached_tokens FROM brain_usage WHERE day > current_date - $1::int ORDER BY day DESC, worker_id`, [days])).rows;
+    return (await this.ctx.db.query(`SELECT day, worker_id, input_tokens, output_tokens, calls, cached_tokens, usd FROM brain_usage WHERE day > current_date - $1::int ORDER BY day DESC, worker_id`, [days])).rows;
   }
 }

@@ -13,6 +13,17 @@ import { isDmr, configure as configureDmr } from "./dmr.mjs";
 
 /** Splits a worker's instructions into the part that stays the same (cached by the model provider, about
  *  10× cheaper to resend) and the part that changes every call (time, memories). */
+/** Approximate list prices, US$ per million tokens: [input, output]. Cache reads cost a tenth of input,
+ *  cache writes 1.25×. Used for the spending limits; the provider's bill is what counts. */
+const PRICES = [[/opus/i, 5, 25], [/haiku/i, 1, 5], [/sonnet|vgi-slm|claude/i, 3, 15], [/gpt-4o-mini|mini|flash|nano/i, 0.3, 1.2], [/gpt|gemini|mistral|deepseek|grok/i, 2.5, 10]];
+export function costUsd(model, u = {}, provider = "") {
+  if (provider === "offline" || (provider === "openai" && /localhost|127\.0\.0\.1|host\.docker|model-runner|:11434|llm:/i.test(String(u._base ?? "")))) return 0;
+  const p = PRICES.find(([re]) => re.test(String(model ?? ""))) ?? [null, 3, 15];
+  const inp = Number(u.input_tokens ?? 0), cr = Number(u.cache_read_input_tokens ?? 0), cw = Number(u.cache_creation_input_tokens ?? 0), out = Number(u.output_tokens ?? 0);
+  const search = Number(u.server_tool_use?.web_search_requests ?? 0) * 0.01;
+  return (inp * p[1] + cr * p[1] * 0.1 + cw * p[1] * 1.25 + out * p[2]) / 1e6 + search;
+}
+
 export const VOLATILE = "\n\u0000--changes-every-call--\u0000\n";
 const stableOf = (system) => String(system ?? "").split(VOLATILE)[0];
 const volatileOf = (system) => String(system ?? "").split(VOLATILE)[1] ?? "";
@@ -178,8 +189,8 @@ export function serverToolsFor(caps, opts = {}) {
   };
   if (caps.has("web")) {
     // Basic versions: no code runs on Claude's side (all code runs in the platform sandbox).
-    tools.push(domains({ type: "web_search_20250305", name: "web_search", max_uses: opts.max_searches ?? 5 }));
-    tools.push(domains({ type: "web_fetch_20250910", name: "web_fetch", max_uses: opts.max_fetches ?? 5, max_content_tokens: 40000 }));
+    tools.push(domains({ type: "web_search_20250305", name: "web_search", max_uses: opts.max_searches ?? 3 }));
+    tools.push(domains({ type: "web_fetch_20250910", name: "web_fetch", max_uses: opts.max_fetches ?? 2, max_content_tokens: 8000 })); // a page is resent on every later step, so keep it short
   }
   return { tools, skills };
 }
@@ -260,7 +271,8 @@ export async function readAnthropicStream(stream, onText) {
         stop_reason = ev.delta?.stop_reason ?? stop_reason;
         if (ev.delta?.container) container = ev.delta.container;
         if (ev.container) container = ev.container;
-        usage = { ...usage, ...ev.usage };
+        // Later counts never wipe earlier ones (a field sent as null keeps its value).
+        for (const [k, v] of Object.entries(ev.usage ?? {})) if (v !== null && v !== undefined) usage[k] = v;
         break;
       case "error": throw new Error(`Claude API stream error: ${ev.error?.message ?? "unknown"}`);
     }

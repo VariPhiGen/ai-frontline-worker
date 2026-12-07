@@ -137,6 +137,15 @@ curl https://<domain>/v1/chat/completions -H "Authorization: Bearer <key>" \
 ```
 
 
+## AI spending limits
+
+Settings → Agent → Guardrails:
+- **AI spending limit per day, whole platform** (default about US$5): when today's estimated AI cost reaches it, workers stop calling the AI until the next day. Workflows, alerts, follow-up chases and people's answers keep running; Desk cases wait without being marked stuck.
+- **AI spending limit per message** (default about US$0.50): one task stops and says so when it reaches it.
+- **Model use** shows the estimated cost per worker today and over 14 days.
+
+The cost is estimated from tokens at list prices; your AI provider's bill is what counts, so also set a monthly limit there (for Claude: console.anthropic.com → Limits). To keep costs down, the unchanging part of each worker's instructions and the conversation so far are sent at the cached rate, web pages read by a worker are kept short (about 8,000 tokens each, 2 per message) and searches are limited to 3 per message.
+
 ## Workers never name the model behind them
 
 On by default (Settings → Agent → Guardrails → **Workers never name the AI model behind them**). Every worker goes by its own name. Its instructions tell it never to name, describe or guess the model or the company behind it; if asked, it says it is that worker, an AI worker for your company, that it can't share details of the technology behind it, and offers to help. It never claims to be human. As a backstop, any sentence that names an AI model or its maker is taken out of chat replies (also while they stream), WhatsApp, Telegram and SUMI messages and error messages, and each removal is logged in the activity log. Admins still see and choose models in Settings → Model.

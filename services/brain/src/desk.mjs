@@ -482,6 +482,10 @@ export class Desk {
     try {
       const d = await this.cfg();
       if (d.enabled === false) return 0;
+      // Over today's AI spending limit: cases wait (they are not marked stuck) until tomorrow or a higher limit.
+      const g = (await this.ctx.settings.get()).guardrails ?? {};
+      const lim = Number(g.daily_usd_limit ?? 5);
+      if (lim > 0 && this.ctx.usage && (await this.ctx.usage.spentToday()) >= lim) return 0;
       await this.db.query(`UPDATE desk_cases SET status='ready', next_at=NULL WHERE status='snoozed' AND next_at <= now()`);
       const ready = (await this.db.query(`SELECT * FROM desk_cases WHERE status IN ('new','ready') AND NOT playbook AND (next_at IS NULL OR next_at <= now()) ORDER BY priority, COALESCE(due_at, created_at) LIMIT 100`)).rows;
       const max = Number(d.max_in_progress ?? 5);

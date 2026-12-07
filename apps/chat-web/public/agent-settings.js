@@ -29,14 +29,18 @@
     var shield = sw(g.shield_untrusted !== false), mask = sw(g.mask_ids !== false), hide = sw(g.hide_model_names !== false);
     var rate = inp(g.max_messages_per_person_hour == null ? 10 : g.max_messages_per_person_hour, "10", "number");
     var budget = inp(g.daily_token_budget || "", "0 = no limit", "number");
+    var dayUsd = inp(g.daily_usd_limit == null ? 5 : g.daily_usd_limit, "5", "number"), msgUsd = inp(g.max_usd_per_message == null ? 0.5 : g.max_usd_per_message, "0.5", "number");
+    dayUsd.step = "0.5"; msgUsd.step = "0.05";
     var terms = ta((g.blocked_terms || []).join("\n"), "One per line: words or phrases workers must never say or send", 3);
     var hosts = inp((g.http_allowed_hosts || []).join(", "), "e.g. erp.mycompany.local, api.example.com");
     var usage = h("div", { class: "rows" }, h("small", { class: "muted" }, "Loading…"));
     api("GET", "/api/usage").then(function (rows) {
       usage.textContent = "";
       if (!rows.length) { usage.append(h("small", { class: "muted" }, "No model use recorded yet.")); return; }
-      var byW = {}; rows.forEach(function (r) { var k = r.worker_id; byW[k] = byW[k] || { today: 0, week: 0, calls: 0 }; var n = Number(r.input_tokens) + Number(r.output_tokens); byW[k].week += n; byW[k].calls += r.calls; if (String(r.day).slice(0, 10) === new Date().toISOString().slice(0, 10)) byW[k].today += n; });
-      Object.keys(byW).forEach(function (k) { var w = (U().cfg().workers || []).filter(function (x) { return x.id === k; })[0]; usage.append(h("div", { class: "mrow" }, h("span", null, w ? w.name : k), h("b", null, byW[k].today.toLocaleString("en-IN") + " today · " + byW[k].week.toLocaleString("en-IN") + " in 14 days · " + byW[k].calls + " calls"))); });
+      var byW = {}; rows.forEach(function (r) { var k = r.worker_id; byW[k] = byW[k] || { today: 0, week: 0, calls: 0, usdT: 0, usdW: 0 }; var n = Number(r.input_tokens) + Number(r.output_tokens); byW[k].week += n; byW[k].calls += r.calls; byW[k].usdW += Number(r.usd || 0); if (String(r.day).slice(0, 10) === new Date().toISOString().slice(0, 10)) { byW[k].today += n; byW[k].usdT += Number(r.usd || 0); } });
+      var tot = Object.keys(byW).reduce(function (a, k) { return a + byW[k].usdT; }, 0);
+      usage.append(h("div", { class: "mrow" }, h("span", null, h("b", null, "Whole platform today")), h("b", null, "about US$" + tot.toFixed(2) + " of US$" + (Number(dayUsd.value) || "no limit"))));
+      Object.keys(byW).forEach(function (k) { var w = (U().cfg().workers || []).filter(function (x) { return x.id === k; })[0]; usage.append(h("div", { class: "mrow" }, h("span", null, w ? w.name : k), h("b", null, "US$" + byW[k].usdT.toFixed(2) + " today · US$" + byW[k].usdW.toFixed(2) + " in 14 days · " + byW[k].today.toLocaleString("en-IN") + " tokens today · " + byW[k].calls + " calls"))); });
     }).catch(function () { usage.textContent = ""; });
     var sbox = h("div", { class: "mrow" }, h("span", null, "Code sandbox (Python, files, reports)"), h("b", null, "checking…"));
     api("GET", "/api/sandbox").then(function (r) { sbox.lastChild.textContent = r && r.ok ? "Running · Python " + (r.python || "") + " · no internet" : "Not reachable — start the sandbox service"; })
@@ -57,6 +61,8 @@
         h("div", { class: "rowi" }, mask, h("div", { class: "grow" }, h("b", null, "Hide ID and card numbers"), h("br"), h("small", { class: "muted" }, "12-digit ID numbers and card numbers are shown as XXXX XXXX 1234 in replies and messages."))),
         h("div", { class: "rowi" }, hide, h("div", { class: "grow" }, h("b", null, "Workers never name the AI model behind them"), h("br"), h("small", { class: "muted" }, "Each worker goes by its own name. If asked which model it is, it says it can't share that. Any sentence naming a model or its maker is taken out of replies and messages."))),
         h("div", { class: "fgrid" },
+          field("AI spending limit per day, whole platform (US$)", dayUsd, "Workers stop calling the AI for the rest of the day when it is reached; workflows and alerts keep running. 0 = no limit. Also set a monthly limit at your AI provider."),
+          field("AI spending limit per message (US$)", msgUsd, "A single task stops and says so when it reaches this. 0 = no limit."),
           field("Most messages to one person per hour", rate, "Stops a worker from flooding someone. 0 = no limit."),
           field("Daily model budget per worker (tokens)", budget, "The worker pauses for the day when it reaches this. 0 = no limit."),
           field("Words workers must never use", terms, "Removed from replies and messages, and logged."),
@@ -66,7 +72,7 @@
         Promise.resolve()
           .then(function () { return api("PUT", "/api/settings/capabilities", { cloud: cloud.classList.contains("on"), allowed_domains: split(allow.value), blocked_domains: split(block.value), max_searches: Number(maxS.value) || 5, max_fetches: Number(maxF.value) || 5 }); })
           .then(function () { return api("PUT", "/api/settings/instructions", { text: rules.value }); })
-          .then(function () { return save("guardrails", { shield_untrusted: shield.classList.contains("on"), mask_ids: mask.classList.contains("on"), hide_model_names: hide.classList.contains("on"), max_messages_per_person_hour: Number(rate.value) || 0, daily_token_budget: Number(budget.value) || 0, blocked_terms: split(terms.value), http_allowed_hosts: split(hosts.value) }); });
+          .then(function () { return save("guardrails", { shield_untrusted: shield.classList.contains("on"), mask_ids: mask.classList.contains("on"), hide_model_names: hide.classList.contains("on"), max_messages_per_person_hour: Number(rate.value) || 0, daily_token_budget: Number(budget.value) || 0, daily_usd_limit: Number(dayUsd.value) || 0, max_usd_per_message: Number(msgUsd.value) || 0, blocked_terms: split(terms.value), http_allowed_hosts: split(hosts.value) }); });
       } }, "Save")));
   }
 

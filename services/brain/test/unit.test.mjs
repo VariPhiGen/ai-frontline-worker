@@ -570,3 +570,13 @@ test("workers never name the AI model behind them", async () => {
   assert.ok(!hideModels("Ravi will call the shift in-charge.").hit);
   assert.ok(hideModels("This runs on VGI SLM 8B.").hit && hideModels("Powered by Llama 3.").hit && hideModels("Gemini 2.5 Pro answered").hit);
 });
+
+test("AI cost estimate per call", async () => {
+  const { costUsd } = await import("../src/llm.mjs");
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+  near(costUsd("claude-sonnet-5-5", { input_tokens: 1e6, output_tokens: 0 }), 3);
+  near(costUsd("claude-opus-5-5", { input_tokens: 0, output_tokens: 1e6 }), 25);
+  near(costUsd("claude-sonnet-5-5", { input_tokens: 0, cache_read_input_tokens: 1e6 }), 0.3);
+  near(costUsd("vgi-slm-8b", { input_tokens: 1e6 }), 3);
+  near(costUsd("claude-sonnet-5-5", { server_tool_use: { web_search_requests: 3 } }), 0.03);
+});

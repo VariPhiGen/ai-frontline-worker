@@ -1,6 +1,6 @@
 // The agent loop: a worker reads the conversation, calls tools, and answers.
 import { maskIds, scrubTerms, shield, hideModels } from "./extras.mjs";
-import { makeProvider, serverToolsFor, validBlock, localHelp, localId, modelName, VOLATILE } from "./llm.mjs";
+import { makeProvider, serverToolsFor, validBlock, localHelp, localId, modelName, VOLATILE, costUsd } from "./llm.mjs";
 import { isDmr, download as dmrDownload } from "./dmr.mjs";
 import { isLocalUrl } from "./settings.mjs";
 import { el } from "./clients.mjs";
@@ -165,10 +165,25 @@ export class Agent {
     let finalText = "";
     const maxSteps = model.maxSteps ?? ctx.limits.maxSteps;
 
+    // Spending limits (Settings → Agent → Guardrails): for the whole platform per day, and per message.
+    const gl = settingsNow.guardrails ?? {};
+    const dayLimit = Number(gl.daily_usd_limit ?? 5), msgLimit = Number(gl.max_usd_per_message ?? 0.5);
+    const paid = !(model.provider === "offline" || (model.provider === "openai" && isLocalUrl(model.baseUrl)));
+    let turnUsd = 0;
+    const stopFor = async (msg) => {
+      emit({ type: "error", message: msg });
+      await this.save(threadId, "assistant", [{ type: "text", text: msg }], worker.id);
+      await activity(ctx.db, worker.id, "guardrail", msg.slice(0, 200), { thread_id: threadId }).catch(() => {});
+      return { thread_id: threadId, text: finalText ? `${finalText}\n\n${msg}` : msg, cards, approvals, error: true };
+    };
     for (let step = 0; step < maxSteps; step++) {
       const messages = await this.history(threadId);
       let res;
       try {
+        if (paid && dayLimit > 0 && ctx.usage && (await ctx.usage.spentToday()) >= dayLimit)
+          return await stopFor(`Today's AI spending limit for the whole platform is reached (about US$${dayLimit}, Settings → Agent → Guardrails). Workflows and alerts keep running; workers answer again tomorrow, or an admin can raise the limit.`);
+        if (paid && msgLimit > 0 && turnUsd >= msgLimit)
+          return await stopFor(`I stopped here: this task reached the spending limit for one message (about US$${msgLimit}). Ask me to continue if it is worth more.`);
         const budget = Number(settingsNow.guardrails?.daily_token_budget ?? 0);
         if (budget > 0 && ctx.usage && (await ctx.usage.today(worker.id)) >= budget) {
           const msg = `${worker.name} has used today's model budget (${budget.toLocaleString("en-IN")} tokens, Settings → Agent → Guardrails). It starts again tomorrow, or an admin can raise it.`;
@@ -199,7 +214,9 @@ export class Agent {
         return { thread_id: threadId, text: msg, cards, approvals, error: true };
       }
       if (!res.content.length) res.content = [{ type: "text", text: "(no answer)" }];
-      ctx.usage?.add(worker.id, res.usage).catch(() => {});
+      const usd = paid ? costUsd(model.model, res.usage ?? {}) : 0;
+      turnUsd += usd;
+      ctx.usage?.add(worker.id, res.usage, usd).catch(() => {});
       // Guardrails on what the worker says: blocked words and ID numbers.
       const g = settingsNow.guardrails ?? {};
       for (const b of res.content) {
