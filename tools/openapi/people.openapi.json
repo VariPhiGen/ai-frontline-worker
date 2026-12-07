@@ -7,8 +7,8 @@
   },
   "servers": [
     {
-      "url": "http://mocks:8090/people",
-      "description": "Mock module (change to the real module URL)"
+      "url": "http://people.local",
+      "description": "Set the module's address in .env"
     }
   ],
   "security": [

@@ -5,7 +5,7 @@ spec = {
   "format": "xlsx" | "docx" | "pdf" | "pptx",
   "filename": "weekly-safety-report",            # optional
   "title": "Weekly safety report", "subtitle": "Conveyor 2 · 30 Nov – 6 Dec",
-  "company": "Demo Enterprise",                     # optional, shown in the header
+  "company": "Your company",                        # optional, shown in the header
   "sections": [
     {"heading": "Summary", "text": "…", "bullets": ["…"],
      "table": {"columns": ["Day", "Jobs"], "rows": [["Mon", 24], …], "totals": true},

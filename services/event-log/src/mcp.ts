@@ -26,7 +26,7 @@ export function buildMcp(svc: Service, workers?: import("./workers.js").WorkerSt
 
   s.registerTool("run_start", {
     description: "Start a job for an alert. Returns event_id and the first steps to run, each with an instruction.",
-    inputSchema: { trigger: z.record(z.string(), z.any()).describe("Alert fields, e.g. {module:'vms', alert:'person_in_zone', zone:'conveyor-2', camera:'14'}"), workflow_id: z.string().optional(), actor: z.string().optional() }
+    inputSchema: { trigger: z.record(z.string(), z.any()).describe("Alert fields, e.g. {module:'vms', alert:'person_in_zone', zone:'zone-1', camera:'1'}"), workflow_id: z.string().optional(), actor: z.string().optional() }
   }, wrap(async (a: any) => svc.startRun(a)));
   s.registerTool("step_report", {
     description: "Record what happened to a step. status running/waiting while it is in progress; done or failed when finished. Returns next steps, blocked steps (a person must do them) and skipped branches.",
@@ -73,7 +73,7 @@ export function buildMcp(svc: Service, workers?: import("./workers.js").WorkerSt
     const wshape = {
       name: z.string().optional(), about: z.string().optional(), kind: z.enum(["manager", "brain", "watch", "follow_up", "inspector", "other"]).optional(),
       zones: z.array(z.string()).optional(), languages: z.array(z.string()).optional(),
-      may_control: z.array(z.string()).optional().describe("Devices it may switch, e.g. siren.conveyor_2. Conveyor, crane and power isolation are always refused."),
+      may_control: z.array(z.string()).optional().describe("Devices it may switch, e.g. siren.zone_1. Conveyor, crane and power isolation are always refused."),
       may_not_control: z.array(z.string()).optional(), reports_to: z.string().optional(), learns_from: z.string().optional(),
       bot: z.string().optional().describe("Bot name"), status: z.enum(["active", "paused"]).optional(),
       model: z.string().optional(), instructions: z.string().optional(), tools: z.array(z.string()).optional(), channels: z.array(z.string()).optional(),

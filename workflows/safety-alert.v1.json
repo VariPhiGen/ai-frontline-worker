@@ -1,0 +1,109 @@
+{
+  "workflow_id": "safety-alert",
+  "version": 1,
+  "name": "Safety alert",
+  "trigger": {
+    "module": "vms",
+    "alert": "person_in_zone"
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "Alert"
+    },
+    {
+      "id": "verify",
+      "type": "ai_check",
+      "module": "vms",
+      "name": "AI check",
+      "min_confidence": 0.85
+    },
+    {
+      "id": "siren",
+      "type": "act",
+      "module": "home_assistant",
+      "name": "Siren",
+      "device": "siren.alarm",
+      "duration_s": 60
+    },
+    {
+      "id": "message",
+      "type": "talk",
+      "module": "sumi",
+      "name": "Tell the shift in-charge",
+      "to": "shift_in_charge",
+      "channel": "whatsapp",
+      "language": "hi",
+      "text": "Person in a danger zone. The siren is on. Please check."
+    },
+    {
+      "id": "announce",
+      "type": "act",
+      "module": "vms",
+      "name": "PA announce",
+      "device": "pa.announce",
+      "text": "Please step out of the danger zone",
+      "language": "hi"
+    },
+    {
+      "id": "ack",
+      "type": "wait_human",
+      "module": "people",
+      "name": "Wait for ack",
+      "timeout_s": 60
+    },
+    {
+      "id": "escalate",
+      "type": "follow_up",
+      "module": "sumi",
+      "name": "Follow-up",
+      "to": "supervisor",
+      "channel": "call",
+      "channels": [
+        "whatsapp",
+        "call",
+        "email"
+      ],
+      "max_tries": 3,
+      "cadence_s": 600,
+      "until": "work_order_closed",
+      "tell_after_max": "ops_head"
+    },
+    {
+      "id": "assign",
+      "type": "assign",
+      "module": "people",
+      "name": "Assign job",
+      "to": "supervisor"
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Work order",
+      "action": "work_order"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "snapshot"
+    }
+  ],
+  "edges": [
+    { "from": "alert", "to": "verify", "on": "done" },
+    { "from": "verify", "to": "siren", "on": "pass" },
+    { "from": "verify", "to": "close", "on": "low_confidence" },
+    { "from": "siren", "to": "message", "on": "done" },
+    { "from": "message", "to": "announce", "on": "done" },
+    { "from": "announce", "to": "ack", "on": "done" },
+    { "from": "ack", "to": "record", "on": "acknowledged" },
+    { "from": "ack", "to": "escalate", "on": "timeout" },
+    { "from": "escalate", "to": "assign", "on": "done" },
+    { "from": "assign", "to": "record", "on": "done" },
+    { "from": "record", "to": "close", "on": "done" }
+  ]
+}

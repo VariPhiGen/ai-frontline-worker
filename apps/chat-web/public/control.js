@@ -23,17 +23,15 @@
       refresh();
     }).catch(function (e) { toast(e.message, true); });
   }
-  function telemetry(preset, label) { api("POST", "/api/control/telemetry", { preset: preset }).then(function () { toast(label + " started"); refresh(); }).catch(function (e) { toast(e.message, true); }); }
-  function moduleSwitch(id, on) { api("POST", "/api/control/module", { id: id, on: on }).then(function () { toast((on ? "Switched on: " : "Switched off: ") + id); refresh(); }).catch(function (e) { toast(e.message, true); }); }
 
   function render(st, actv) {
-    var s = st.services, stats = st.stats || {}, down = st.mocks_down || [], admin = isAdmin();
+    var s = st.services, stats = st.stats || {}, admin = isAdmin();
     root.textContent = "";
     var kids = [
-      h("div", null, h("h1", null, "Control panel"), h("p", { class: "lead" }, "What is running, what needs you, and how to drive the enterprise.")),
-      h("div", { class: "grid4" },
+      h("div", null, h("h1", null, "Control panel"), h("p", { class: "lead" }, "What is running, what needs you, and what the workers are doing.")),
+      h("div", { class: "grid3" },
         svc("Worker engine", s.engine.ok, s.engine.detail), svc("Model", s.model.ok, s.model.detail),
-        svc("Event log", s.event_log.ok, s.event_log.detail), svc("Sample modules", s.mocks.ok, s.mocks.detail)),
+        svc("Event log", s.event_log.ok, s.event_log.detail)),
       h("div", { class: "grid4" },
         stat("Jobs today", stats.jobs_today != null ? stats.jobs_today : "—"), stat("Median alert → warning", fmt(stats.median_warn_s)),
         stat("Closed with proof", stats.closed_with_proof_pct != null ? stats.closed_with_proof_pct + " %" : "—"), stat("Being chased", st.followups.length)),
@@ -59,14 +57,10 @@
             }) : null))),
       h("div", { class: "grid2" },
         h("div", { class: "panel" },
-          h("h2", null, "Simulate an alert"), h("div", { class: "sub" }, "Sends a real alert. The Brain runs the workflow through the modules — sirens, PA, WhatsApp, follow-ups."),
-          admin ? [h("div", { class: "btns" },
-            act("Person in conveyor zone", function () { alertNow("conveyor", null, "Conveyor alert"); }, "primary"),
-            act("Conveyor 1 · AI check + human review", function () { alertNow("conveyor-1", null, "Conveyor 1 alert"); }),
-            act("Low-confidence alert", function () { alertNow("conveyor", 0.6, "Low-confidence alert"); }),
-            act("Lone worker not moving", function () { alertNow("lone-worker", null, "Lone worker alert"); }),
-            act("Restricted zone", function () { alertNow("permit", null, "Restricted zone alert"); })),
-          h("div", { class: "btns" }, act("Conveyor stops", function () { telemetry("stop", "Belt stop"); }), act("Motor overheats (2 min)", function () { telemetry("overheat", "Motor heating"); }))]
+          h("h2", null, "Send a test alert"), h("div", { class: "sub" }, "Sends an alert as a camera would. The Brain runs the matching workflow and the workers act on it, through whatever is connected."),
+          admin ? h("div", { class: "btns" },
+            act("Person in a danger zone", function () { alertNow("test", null, "Test alert"); }, "primary"),
+            act("Low-confidence alert", function () { alertNow("test", 0.6, "Low-confidence alert"); }))
             : h("div", { class: "notice" }, "Only an admin can fire test alerts.")),
         h("div", { class: "panel" },
           h("h2", null, "Being chased"), h("div", { class: "sub" }, "The Follow-up Agent keeps trying until the job is done."),
@@ -93,15 +87,7 @@
               h("button", { class: "copy", onclick: function () { api("POST", "/api/routines/" + r.id + "/run", {}).then(function () { toast(r.name + " ran · see the worker's chat"); refresh(); }).catch(function (e) { toast(e.message, true); }); } }, "Run now"),
               h("button", { class: "switch" + (r.enabled ? " on" : ""), "aria-label": (r.enabled ? "Turn off " : "Turn on ") + r.name, onclick: function () { api("PATCH", "/api/routines/" + r.id, { enabled: !r.enabled }).then(refresh).catch(function (e) { toast(e.message, true); }); } }),
               h("button", { class: "copy danger-t", onclick: function () { if (confirm("Delete routine " + r.name + "?")) api("DELETE", "/api/routines/" + r.id).then(refresh); } }, "Delete"));
-          }) : h("small", { class: "muted" }, "No routines yet."))),
-        h("div", { class: "panel" },
-          h("h2", null, "Modules"), h("div", { class: "sub" }, s.mocks.ok ? "Switch a sample module off to see what the workers do." : "Health as last checked."),
-          h("div", { class: "rows" }, (st.modules || []).map(function (m) {
-            var off = down.indexOf(m.id) >= 0;
-            return h("div", { class: "rowi" }, dot(m.ok),
-              h("div", { class: "grow" }, h("b", null, m.name), h("br"), h("small", null, m.configured === false ? "Not connected · add it in Settings → Integrations" : m.ok === false ? "Down · " + ((m.last_error && m.last_error.error) || "") : m.ok ? "Connected" + (m.ms != null ? " · " + m.ms + " ms" : "") : "Not checked yet")),
-              s.mocks.ok && admin ? h("button", { class: "switch" + (off ? "" : " on"), "aria-label": (off ? "Switch on " : "Switch off ") + m.name, onclick: function () { moduleSwitch(m.id, off); } }) : null);
-          })))),
+          }) : h("small", { class: "muted" }, "No routines yet.")))),
       h("div", { class: "grid2" },
         h("div", { class: "panel" },
           h("h2", null, "Workflows"), h("div", { class: "sub" }, "Change them by chatting with the Manager or the Brain. Changes wait for approval."),

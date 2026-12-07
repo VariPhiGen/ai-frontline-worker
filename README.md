@@ -14,7 +14,7 @@
 
 ![Building a workflow by chat: the Manager drafts it, checks it, and asks for approval](docs/screenshots/workflow-by-chat.png)
 
-AI Frontline Worker is a self-hosted platform for **persistent AI workers**. Each worker has its own job, model, tools, memory, schedule and channels. Workers act **through the enterprise's existing systems**: cameras and VMS, Home Assistant devices, ERP (SAP, Oracle, Dynamics 365), CRM (Zoho, Salesforce, HubSpot), fleet and shipping, the people roster, and Sumi calls and WhatsApp. People talk to them in the app, on WhatsApp or on Telegram. Other software talks to them over an OpenAI-compatible API or MCP.
+AI Frontline Worker is a self-hosted platform for **persistent AI workers**. Each worker has its own job, model, tools, memory, schedule and channels. Workers act **through the enterprise's existing systems**: cameras and VMS, Home Assistant devices, ERP (SAP, Oracle, Dynamics 365), CRM (Zoho, Salesforce, HubSpot), fleet and shipping, the people roster, and SUMI calls and WhatsApp. People talk to them in the app, on WhatsApp or on Telegram. Other software talks to them over an OpenAI-compatible API or MCP.
 
 Run it on a laptop with Docker, **on your own servers with local models and no internet**, or on AWS. Use VariPhi SLM (our small local model, run with Ollama or vLLM), Claude, or any OpenAI-compatible model. The model only reads and writes text: **all code, files and reports run on the platform itself.**
 
@@ -88,22 +88,21 @@ git clone https://github.com/VariPhiGen/ai-frontline-worker.git
 cd ai-frontline-worker
 ./scripts/setup.sh                 # creates .env with random keys and an admin password (safe to re-run)
 docker compose up -d --build
-./scripts/demo.sh on               # optional: a sample enterprise (cameras, sirens, ERP, people) to try it out
 ```
 
 Open http://localhost:3000 and sign in as `admin` with the password that `setup.sh` printed (`grep ADMIN_PASSWORD .env` shows it again). Then:
 
 1. **Settings → Model**. With a local model and Docker Desktop (Mac or Windows): choose **Local model** (Runs on: **Docker Desktop on this computer**), press **Download model** (VariPhi SLM 8B, about 5 GB, once), **Test**, **Save**. It runs in Docker Desktop's model runner on the computer's GPU, so nothing else needs installing. Or install the Ollama app from ollama.com, run `ollama pull qwen3:8b` for **VariPhi SLM 8B** (or `ollama pull qwen3:4b` for VariPhi SLM 4B on an 8 GB laptop), then choose **Local model** (Runs on: **Ollama app on this computer**), pick the model, **Test**, **Save**. On a Linux server you can instead run `./scripts/pull-model.sh` (Ollama in Docker) and pick **Runs on: Ollama container on this server**. With Claude: paste an API key from console.anthropic.com, pick a model (**Load models** lists them), **Test**, **Save**. OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, vLLM or LM Studio work too. Each worker can use its own model (Edit worker → Model).
-2. With the sample enterprise on: **Control panel → Simulate an alert → Person in conveyor zone**. The Brain runs the workflow; open **Live view** to watch it.
-3. Chat with a worker: "enterprise status", "who is on shift?", "look at camera 14", *"Make a PDF report of today's jobs with a chart by status"*, or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
+2. **Control panel → Send a test alert → Person in a danger zone**. The Brain runs the *Safety alert* workflow through whatever is connected; open **Live view** to watch it.
+3. Chat with the **AI Worker**: "enterprise status", "who is on shift?", "look at camera 1", *"Make a PDF report of today's jobs with a chart by status"*, or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
 
-A new install has no systems connected and three workers: the Manager, the Brain and one example worker (Conveyor Worker); ask the Manager in chat for more. `./scripts/demo.sh on` adds a sample enterprise (VMS, Home Assistant, telemetry, ERP, People, Sumi, model training) for demos; `./scripts/demo.sh off` removes it. Modules you connect yourself are always used instead. Without a model the app runs in **offline mode**: workflows still run and simple questions are answered, but workers can't reason or design workflows.
+A new install has no systems connected, one example workflow (*Safety alert*) and three workers: the Manager, the Brain and the **AI Worker**, an example worker with every capability on. Ask the Manager in chat for more workers. Without a model the app runs in **offline mode**: workflows still run and simple questions are answered, but workers can't reason or design workflows.
 
 To update later: `git pull && docker compose up -d --build`.
 
 ## Connect your systems
 
-- **Enterprise modules:** nothing is connected until you set it. Put `VMS_URL`, `HOME_ASSISTANT_URL` (+ `HOME_ASSISTANT_TOKEN`), `TELEMETRY_URL`, `ERP_URL`, `PEOPLE_URL`, `SUMI_URL` or `TRAINING_URL` in `.env`, or the address in Settings → Integrations. A module that is not connected shows as *Not connected* on the Modules page, and workers get none of its tools. The module APIs are described in `tools/openapi/`.
+- **Enterprise modules:** nothing is connected until you set it. Put `VMS_URL`, `HOME_ASSISTANT_URL` (+ `HOME_ASSISTANT_TOKEN`), `TELEMETRY_URL`, `ERP_URL`, `PEOPLE_URL` or `TRAINING_URL` in `.env`. A module that is not connected gives the workers none of its tools. The module APIs are described in `tools/openapi/`.
 - **Settings → Integrations** has a catalog of ready-made connections, each with a form and a **Test** button:
   - Home Assistant (its built-in MCP server)
   - SAP S/4HANA (OData/OpenAPI, or an MCP gateway: SAP Integration Suite, AWS for SAP)
@@ -165,10 +164,9 @@ Backups: `./scripts/backup.sh` (the AWS setup schedules it nightly).
 | `services/brain` | **Worker engine.** Agent loop (local model, Claude or any OpenAI-compatible model), tools, safety guard, approvals, memory, routines, follow-ups, workflow runner and workflow kit, WhatsApp/Telegram, OpenAI-compatible API, MCP | 8070 |
 | `services/sandbox` | **Code sandbox** (Python): workflow code and custom nodes, the workers' Python, report files. No internet, runs each job as an unprivileged user with limits | 8100 (internal) |
 | `services/event-log` | Jobs and workflows (insert-only event log), dashboards, telemetry rules, REST + MCP + OpenAPI | 8080 |
-| `services/mock-modules` | Sample enterprise for demos | 8090 |
 | `prompts/` | Each worker type's instructions | |
 | `skills/` | Built-in skills (SKILL.md each); more can be added in Settings → Skills | |
-| `workflows/` | Starting workflows (later versions are made in the app, with approval) | |
+| `workflows/` | The starting workflow, *Safety alert* (more are made in the app, with approval) | |
 | `tools/openapi/` | One OpenAPI file per enterprise module; each operation becomes a tool | |
 | `config/site.json` | Enterprise name, branding, modules, blocked devices, telemetry rules, starting workers | |
 | `docs/` | [User guide](docs/GUIDE.md) and screenshots | |

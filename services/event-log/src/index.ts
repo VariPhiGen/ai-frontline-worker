@@ -193,7 +193,7 @@ function docsPage() {
 <ul id="l"></ul>
 <h2>Try it</h2><pre>curl -H "Authorization: Bearer $KEY" -X POST localhost:8080/api/runs \\
   -H 'content-type: application/json' \\
-  -d '{"trigger":{"module":"vms","alert":"person_in_zone","zone":"conveyor-2","camera":"14"}}'</pre>
+  -d '{"trigger":{"module":"vms","alert":"person_in_zone","zone":"zone-1","camera":"1"}}'</pre>
 <script>fetch('/openapi.json').then(r=>r.json()).then(s=>{const l=document.getElementById('l');for(const [p,ops] of Object.entries(s.paths))for(const [m,o] of Object.entries(ops)){const li=document.createElement('li');li.innerHTML='<span class=m>'+m.toUpperCase()+'</span><code>'+p+'</code> — '+(o.summary||o.operationId);l.append(li)}})</script>
 </body></html>`;
 }

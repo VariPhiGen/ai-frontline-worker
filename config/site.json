@@ -12,8 +12,8 @@
     }
   },
   "site": {
-    "id": "site_demo_01",
-    "name": "Demo Enterprise",
+    "id": "site_01",
+    "name": "Main site",
     "timezone": "Asia/Kolkata"
   },
   "theme": {
@@ -32,7 +32,7 @@
     },
     {
       "id": "sumi",
-      "name": "Sumi"
+      "name": "SUMI"
     },
     {
       "id": "people",
@@ -106,7 +106,7 @@
     },
     {
       "id": "sumi",
-      "name": "Sumi",
+      "name": "SUMI",
       "connection": "REST + callback",
       "base_url_env": "SUMI_URL",
       "health_path": "/health",
@@ -125,39 +125,7 @@
     ],
     "allow_stop_note": "Workflows and the Brain may STOP these (never start). The VMS / Home Assistant usually stops the belt first; this is the same stop, sent again after the alert."
   },
-  "telemetry_rules": [
-    {
-      "id": "conv2-temp-high",
-      "asset": "conveyor_2",
-      "metric": "motor_temp_c",
-      "kind": "threshold",
-      "op": ">",
-      "value": 80,
-      "for_s": 120,
-      "cooldown_s": 600,
-      "severity": "high",
-      "workflow_id": "motor-overheat"
-    },
-    {
-      "id": "conv2-stopped",
-      "asset": "conveyor_2",
-      "metric": "state",
-      "kind": "state_change",
-      "from": "running",
-      "to": "stopped",
-      "cooldown_s": 300,
-      "severity": "medium"
-    },
-    {
-      "id": "conv2-temp-rise",
-      "asset": "conveyor_2",
-      "metric": "motor_temp_c",
-      "kind": "rate",
-      "per_min": 5,
-      "cooldown_s": 600,
-      "severity": "medium"
-    }
-  ],
+  "telemetry_rules": [],
   "workers": [
     {
       "id": "manager",
@@ -198,32 +166,57 @@
       "learns_from": "Event log, model training"
     },
     {
-      "id": "conveyor",
-      "name": "Conveyor Worker",
+      "id": "ai-worker",
+      "name": "AI Worker",
       "code": "AFW-002",
-      "initials": "CW",
-      "bot": "conveyor-worker",
-      "about": "Conveyor zones · Hindi",
+      "initials": "AI",
+      "bot": "ai-worker",
+      "about": "Example worker with every capability on: watches alerts, talks to people, follows up, reports",
       "kind": "watch",
       "zones": [
-        "conveyor-2",
-        "Cam 14"
+        "All zones"
       ],
       "languages": [
+        "English",
         "Hindi"
       ],
       "may_control": [
-        "siren.conveyor_2",
-        "pa.zone_2"
+        "siren.*",
+        "beacon.*",
+        "pa.*",
+        "snapshot"
       ],
-      "learns_from": "Person-in-zone model"
+      "learns_from": "Approved changes",
+      "tools": [
+        "code",
+        "reports",
+        "web",
+        "steps",
+        "http",
+        "enterprise",
+        "memory",
+        "team",
+        "workflows",
+        "followups",
+        "routines",
+        "channels",
+        "vision",
+        "vms",
+        "home_assistant",
+        "people",
+        "sumi",
+        "erp",
+        "training",
+        "telemetry",
+        "connectors"
+      ],
+      "instructions": "You are the AI Worker, an example frontline worker. Watch alerts, check them, tell the right people in their language (SUMI calls, WhatsApp, Telegram), follow up until the job is closed, and write short reports. Ask before anything that changes a system or contacts someone new."
     }
   ],
   "pages": {
     "control_room": "",
     "history": "",
     "insights": "",
-    "modules": "",
     "followups": ""
   }
 }

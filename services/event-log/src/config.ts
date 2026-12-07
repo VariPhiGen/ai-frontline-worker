@@ -22,7 +22,7 @@ export interface SiteConfig {
   modules: ModuleDef[];
   safety: { blocked_devices: string[]; blocked_reason: string };
   telemetry_rules: TelemetryRule[];
-  workers: { id: string; name: string; code: string; initials: string; bot: string; about: string; kind?: string; zones?: string[]; languages?: string[]; may_control?: string[]; learns_from?: string }[];
+  workers: { id: string; name: string; code: string; initials: string; bot: string; about: string; kind?: string; zones?: string[]; languages?: string[]; may_control?: string[]; learns_from?: string; tools?: string[]; instructions?: string }[];
   pages: Record<string, string>;
   brand?: { name?: string; tagline?: string; logo?: string; logo_svg?: string; colors?: Record<string, string> };
 }
@@ -30,7 +30,7 @@ export interface SiteConfig {
 const DEFAULT_SITE: SiteConfig = {
   product_name: "AI Frontline Worker",
   company: "VariPhi",
-  site: { id: "site_demo_01", name: "Demo Enterprise", timezone: "Asia/Kolkata" },
+  site: { id: "site_01", name: "Main site", timezone: "Asia/Kolkata" },
   theme: {},
   lanes: [
     { id: "vms", name: "VMS" }, { id: "home_assistant", name: "Home Assistant" },

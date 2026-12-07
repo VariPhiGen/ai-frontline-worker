@@ -269,8 +269,8 @@
   // Presenter tools (not on the TV link).
   if (!kiosk && !token) {
     $("toolbar").hidden = false;
-    $("demo").onclick = function () {
-      fetch("/api/control/alert", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "conveyor" }) })
+    $("testalert").onclick = function () {
+      fetch("/api/control/alert", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) })
         .then(function (r) { if (!r.ok) throw new Error(r.status === 403 ? "Only an admin can fire test alerts" : "Could not fire"); })
         .catch(function (e) { caption(esc(e.message), "bad"); });
     };
@@ -286,5 +286,5 @@
   };
   $("full").onclick = function () { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(function () {}); };
   var loopMin = Number(qs.get("loop") || 0);
-  if (loopMin >= 2 && !token) setInterval(function () { $("demo").click(); }, loopMin * 60000);
+  if (loopMin >= 2 && !token) setInterval(function () { $("testalert").click(); }, loopMin * 60000);
 })();

@@ -379,7 +379,7 @@ function builtins(ctx) {
     },
     {
       name: "people_contact", group: "directory", title: "Contact a person", write: true,
-      description: "Reaches a person from the directory on their preferred channel (or the one you name): Sumi calls or WhatsApp in their language, the WhatsApp/Telegram bot, or email.",
+      description: "Reaches a person from the directory on their preferred channel (or the one you name): SUMI calls or WhatsApp in their language, the WhatsApp/Telegram bot, or email.",
       input_schema: S({ person: str("name or id from the directory"), text: str("message"), channel: { type: "string", enum: ["whatsapp", "call", "telegram", "email"] }, event_id: str("related job") }, ["person", "text"]),
       run: async (i, c) => {
         const p = await ctx.people.get(i.person);

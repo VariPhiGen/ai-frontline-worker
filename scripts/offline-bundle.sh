@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p offline
-export COMPOSE_PROFILES=mocks,https,llm
+export COMPOSE_PROFILES=https,llm
 docker compose build
 docker compose pull db https llm
 docker pull alpine:3

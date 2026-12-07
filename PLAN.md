@@ -1,10 +1,10 @@
 # AI Frontline Worker: plan, end to end
 
-VariPhi · status on 6 Dec 2026 · ProTecht 2.0 stall demo 14–15 Dec (build week 6–11 Dec)
+VariPhi · product status, December 2026
 
 ## The idea
 
-The idea is AI teammates for enterprises, built like Grok Bot. Each worker is a persistent bot with a job, a model, tools, memory and a schedule. Workers work **through the systems the enterprise already has**: cameras, sirens and PA, Home Assistant, ERP, the people roster, and Sumi for calls and WhatsApp. They also work through any other system that has an OpenAPI file or an MCP server. People talk to workers in our app, on WhatsApp or on Telegram. Other software talks to them through an OpenAI-compatible API or MCP.
+The idea is AI teammates for enterprises, Each worker is a persistent bot with a job, a model, tools, memory and a schedule. Workers work **through the systems the enterprise already has**: cameras, sirens and PA, Home Assistant, ERP, the people roster, and SUMI for calls and WhatsApp. They also work through any other system that has an OpenAPI file or an MCP server. People talk to workers in our app, on WhatsApp or on Telegram. Other software talks to them through an OpenAI-compatible API or MCP.
 
 ## Status
 
@@ -43,22 +43,13 @@ The idea is AI teammates for enterprises, built like Grok Bot. Each worker is a 
 | 25 | **Visual workflow builder** | Built |
 | 26 | **Unlimited workers, each with custom settings and its own approval rules** | Built |
 
-## Next (after the stall)
+## Next
 
 1. **Voice:** turn a WhatsApp voice note into text, and spoken replies on the PA. This needs a speech service (cloud, or local Whisper).
 2. **PLC/SCADA tags:** connect an OPC UA MCP server from the Integrations catalog (read-only) at a pilot site and tune which tags the workers see.
 3. **Trend warnings:** predict that a limit will be crossed before it is (today: threshold, rate and state rules).
 4. **Shift handover pack:** a PDF in the morning briefing.
 5. **Multi-site:** one server, several sites, each with its own workers and keys.
-
-## Build week checklist (6–11 Dec)
-
-- [ ] Add the Claude key in Settings, then test each worker by chat
-- [ ] Put the Live view on the stall TV (Control panel → Copy TV link)
-- [ ] Rehearse the stall script: conveyor alert → siren → WhatsApp → nobody acknowledges → follow-up call → escalation → after-action review
-- [ ] Decide AWS or laptop for the stall; if AWS, launch m7g.large in Mumbai and point a domain at it
-- [ ] Optional: connect a demo WhatsApp number (Meta test number) so visitors can message a worker
-- [ ] Back-up plan without internet: switch the model to offline in Settings. Workflows still run.
 
 ## Where things are
 

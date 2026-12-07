@@ -50,7 +50,7 @@ function moduleHeaders(moduleId) {
   return token ? { authorization: `Bearer ${token}` } : {};
 }
 
-export function mod(site, moduleId, path, method = "GET", body) {
+export async function mod(site, moduleId, path, method = "GET", body) {
   return call(moduleBase(site, moduleId) + path, method, body, moduleHeaders(moduleId));
 }
 

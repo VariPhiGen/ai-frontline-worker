@@ -30,7 +30,7 @@ export function openApi(serverUrl: string) {
       },
       "/api/runs": {
         get: { tags: ["runs"], operationId: "listRuns", summary: "List jobs, newest first (History rows)", parameters: [p("date", "query", { type: "string", format: "date" }), p("zone", "query"), p("workflow_id", "query"), p("limit", "query", { type: "integer" })], responses: ok({ type: "array", items: obj }) },
-        post: { tags: ["runs"], operationId: "startRun", summary: "Start a job for an alert. Returns the event ID and the first steps to run.", requestBody: json({ type: "object", required: ["trigger"], properties: { workflow_id: { type: "string", description: "Leave out to match the trigger against workflow triggers" }, trigger: { type: "object", additionalProperties: true, description: "e.g. {module:'vms', alert:'person_in_zone', zone:'conveyor-2', camera:'14'}" }, actor: { type: "string" } } }), responses: ok(ref("NextSteps")) }
+        post: { tags: ["runs"], operationId: "startRun", summary: "Start a job for an alert. Returns the event ID and the first steps to run.", requestBody: json({ type: "object", required: ["trigger"], properties: { workflow_id: { type: "string", description: "Leave out to match the trigger against workflow triggers" }, trigger: { type: "object", additionalProperties: true, description: "e.g. {module:'vms', alert:'person_in_zone', zone:'zone-1', camera:'1'}" }, actor: { type: "string" } } }), responses: ok(ref("NextSteps")) }
       },
       "/api/runs/{event_id}": {
         get: { tags: ["runs"], operationId: "getRun", summary: "A job with its spec, event rows and step states", parameters: [p("event_id", "path")], responses: ok(obj) }

@@ -271,7 +271,7 @@
                   "trigger": {
                     "type": "object",
                     "additionalProperties": true,
-                    "description": "e.g. {module:'vms', alert:'person_in_zone', zone:'conveyor-2', camera:'14'}"
+                    "description": "e.g. {module:'vms', alert:'person_in_zone', zone:'zone-1', camera:'1'}"
                   },
                   "actor": {
                     "type": "string"

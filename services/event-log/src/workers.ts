@@ -37,6 +37,7 @@ export class WorkerStore {
       await this.insert({
         id: w.id, code: w.code, name: w.name, initials: w.initials, bot: w.bot, about: w.about, kind,
         zones: w.zones, languages: w.languages, may_control: w.may_control, learns_from: w.learns_from,
+        ...(w.tools ? { tools: w.tools } : {}), ...(w.instructions ? { instructions: w.instructions } : {}),
         reports_to: kind === "manager" ? null : kind === "brain" ? "manager" : "brain"
       }, kind === "manager" || kind === "brain");
       added++;

@@ -1,0 +1,229 @@
+{
+  "product_name": "AI Frontline Worker",
+  "company": "VariPhi",
+  "brand": {
+    "name": "VariPhi",
+    "tagline": "AI Frontline Worker",
+    "logo": "brand/variphi-mark.svg",
+    "colors": {
+      "magenta": "#BE0FCD",
+      "ink": "#18181B",
+      "white": "#FFFFFF"
+    }
+  },
+  "site": {
+    "id": "site_demo_01",
+    "name": "Demo Enterprise",
+    "timezone": "Asia/Kolkata"
+  },
+  "theme": {
+    "_note": "Colours follow light/dark mode (each person picks in the top bar). Only the font can be changed here.",
+    "font": "Archivo, 'Archivo Variable', system-ui, -apple-system, 'Segoe UI', sans-serif",
+    "mono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+  },
+  "lanes": [
+    {
+      "id": "vms",
+      "name": "VMS"
+    },
+    {
+      "id": "home_assistant",
+      "name": "Home Assistant"
+    },
+    {
+      "id": "sumi",
+      "name": "Sumi"
+    },
+    {
+      "id": "people",
+      "name": "People"
+    },
+    {
+      "id": "erp",
+      "name": "ERP"
+    },
+    {
+      "id": "training",
+      "name": "Model training"
+    },
+    {
+      "id": "telemetry",
+      "name": "Readings"
+    },
+    {
+      "id": "code",
+      "name": "Code"
+    }
+  ],
+  "modules": [
+    {
+      "id": "vms",
+      "name": "VMS",
+      "connection": "Webhook out · REST in",
+      "base_url_env": "VMS_URL",
+      "health_path": "/health",
+      "role": "Alerts, snapshots · siren, PA, gate"
+    },
+    {
+      "id": "home_assistant",
+      "name": "Home Assistant",
+      "connection": "REST · long-lived token",
+      "base_url_env": "HOME_ASSISTANT_URL",
+      "health_path": "/api/",
+      "role": "Hooters, beacons, lights, relays"
+    },
+    {
+      "id": "telemetry",
+      "name": "Asset telemetry",
+      "connection": "REST · via event-log rules",
+      "base_url_env": "TELEMETRY_URL",
+      "health_path": "/health",
+      "role": "Machine state, speed, temperature"
+    },
+    {
+      "id": "erp",
+      "name": "ERP",
+      "connection": "REST",
+      "base_url_env": "ERP_URL",
+      "health_path": "/health",
+      "role": "Permits, work orders, roster"
+    },
+    {
+      "id": "training",
+      "name": "Model training",
+      "connection": "REST",
+      "base_url_env": "TRAINING_URL",
+      "health_path": "/health",
+      "role": "Model scores · clips for review"
+    },
+    {
+      "id": "people",
+      "name": "People",
+      "connection": "REST",
+      "base_url_env": "PEOPLE_URL",
+      "health_path": "/health",
+      "role": "Who is on shift · assign jobs"
+    },
+    {
+      "id": "sumi",
+      "name": "Sumi",
+      "connection": "REST + callback",
+      "base_url_env": "SUMI_URL",
+      "health_path": "/health",
+      "role": "Calls and WhatsApp in local language"
+    }
+  ],
+  "safety": {
+    "blocked_devices": [
+      "conveyor.*",
+      "crane.*",
+      "power.isolation.*"
+    ],
+    "blocked_reason": "A person must do this",
+    "allow_stop": [
+      "conveyor.*"
+    ],
+    "allow_stop_note": "Workflows and the Brain may STOP these (never start). The VMS / Home Assistant usually stops the belt first; this is the same stop, sent again after the alert."
+  },
+  "telemetry_rules": [
+    {
+      "id": "conv2-temp-high",
+      "asset": "conveyor_2",
+      "metric": "motor_temp_c",
+      "kind": "threshold",
+      "op": ">",
+      "value": 80,
+      "for_s": 120,
+      "cooldown_s": 600,
+      "severity": "high",
+      "workflow_id": "motor-overheat"
+    },
+    {
+      "id": "conv2-stopped",
+      "asset": "conveyor_2",
+      "metric": "state",
+      "kind": "state_change",
+      "from": "running",
+      "to": "stopped",
+      "cooldown_s": 300,
+      "severity": "medium"
+    },
+    {
+      "id": "conv2-temp-rise",
+      "asset": "conveyor_2",
+      "metric": "motor_temp_c",
+      "kind": "rate",
+      "per_min": 5,
+      "cooldown_s": 600,
+      "severity": "medium"
+    }
+  ],
+  "workers": [
+    {
+      "id": "manager",
+      "name": "Manager",
+      "code": "AFW-000",
+      "initials": "M",
+      "bot": "manager",
+      "about": "Creates and changes workers by chat",
+      "kind": "manager",
+      "languages": [
+        "English",
+        "Hindi"
+      ],
+      "may_control": [],
+      "learns_from": "Approved changes"
+    },
+    {
+      "id": "brain",
+      "name": "Brain",
+      "code": "AFW-001",
+      "initials": "B",
+      "bot": "brain",
+      "about": "Runs the workflow for each alert",
+      "kind": "brain",
+      "zones": [
+        "All zones"
+      ],
+      "languages": [
+        "English",
+        "Hindi"
+      ],
+      "may_control": [
+        "siren.*",
+        "beacon.*",
+        "pa.*",
+        "snapshot"
+      ],
+      "learns_from": "Event log, model training"
+    },
+    {
+      "id": "conveyor",
+      "name": "Conveyor Worker",
+      "code": "AFW-002",
+      "initials": "CW",
+      "bot": "conveyor-worker",
+      "about": "Conveyor zones · Hindi",
+      "kind": "watch",
+      "zones": [
+        "conveyor-2",
+        "Cam 14"
+      ],
+      "languages": [
+        "Hindi"
+      ],
+      "may_control": [
+        "siren.conveyor_2",
+        "pa.zone_2"
+      ],
+      "learns_from": "Person-in-zone model"
+    }
+  ],
+  "pages": {
+    "control_room": "",
+    "history": "",
+    "insights": "",
+    "modules": "",
+    "followups": ""
+  }
+}

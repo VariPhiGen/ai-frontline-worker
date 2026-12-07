@@ -539,7 +539,7 @@
     var map = {};
     var mapRows = MAP_KEYS.map(function (k) { map[k[0]] = inp((x.mapping || {})[k[0]], k[2]); return field(k[1], map[k[0]]); });
     var defAlert = inp((x.defaults || {}).alert, "If the event has no type, e.g. person_in_zone");
-    var defZone = inp((x.defaults || {}).zone, "If the event has no zone, e.g. conveyor-2");
+    var defZone = inp((x.defaults || {}).zone, "If the event has no zone, e.g. zone-1");
     var values = h("textarea", { rows: "3", placeholder: "Their value = our value, one per line\nPerson in zone = person_in_zone\nConveyor 2 = conveyor-2" }, toLines(Object.assign({}, x.alert_values || {}, x.zone_values || {})));
     var res = h("div", { class: "cs" });
     function collect() {

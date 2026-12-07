@@ -17,7 +17,6 @@ const SITE_CONFIG = process.env.SITE_CONFIG ?? join(here, "../../config/site.jso
 const EVENT_LOG_URL = (process.env.EVENT_LOG_URL ?? "http://localhost:8080").replace(/\/$/, "");
 const BRAIN_URL = (process.env.BRAIN_URL ?? "http://localhost:8070").replace(/\/$/, "");
 const TOKEN = process.env.EVENT_LOG_TOKEN ?? "";
-const MOCKS_URL = (process.env.MOCKS_URL ?? "http://localhost:8090").replace(/\/$/, "");
 const LOGIN = !/^(off|false|0|no)$/i.test(process.env.APP_LOGIN ?? "on");
 const SECURE_COOKIE = /^https:/.test(process.env.CHAT_PUBLIC_URL ?? "");
 const SESSION_KEY = createHmac("sha256", process.env.SESSION_SECRET || TOKEN || "afw-dev-session").update("session").digest();
@@ -403,7 +402,7 @@ app.get("/api/workers/:id/instructions", async (req, reply) => {
   catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); }
 });
 
-registerControl(app, { site, el, brain, mocks: (p, o) => call(MOCKS_URL, p, o), admin, EVENT_LOG_PUBLIC_URL: process.env.EVENT_LOG_PUBLIC_URL ?? "http://localhost:8080", BRAIN_PUBLIC_URL: process.env.BRAIN_PUBLIC_URL ?? "http://localhost:8070", CHAT_PUBLIC_URL: process.env.CHAT_PUBLIC_URL ?? "http://localhost:3000" });
+registerControl(app, { site, el, brain, admin, EVENT_LOG_PUBLIC_URL: process.env.EVENT_LOG_PUBLIC_URL ?? "http://localhost:8080", BRAIN_PUBLIC_URL: process.env.BRAIN_PUBLIC_URL ?? "http://localhost:8070", CHAT_PUBLIC_URL: process.env.CHAT_PUBLIC_URL ?? "http://localhost:3000" });
 
 // ── Get details: dashboards rendered by the event log ─────
 app.get("/details/:page", async (req, reply) => {

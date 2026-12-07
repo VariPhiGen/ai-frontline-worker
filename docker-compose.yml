@@ -2,10 +2,9 @@
 # Configure with .env (see .env.example) and config/site.json.
 #   docker compose up -d --build
 # Services: db · event-log (jobs, workflows, dashboards) · brain (worker engine) · sandbox (Python, reports) · chat-web (the app)
-# Optional profiles: mocks (sample enterprise, see scripts/demo.sh) · https (Caddy) · llm (local model server)
+# Optional profiles: https (Caddy) · llm (local model server)
 
-# Enterprise modules: nothing is connected until you set its address here, in .env, or in
-# Settings → Integrations. For the sample enterprise, run ./scripts/demo.sh on.
+# Enterprise systems: nothing is connected until you set its address in .env.
 x-module-env: &module-env
   VMS_URL: ${VMS_URL:-}
   HOME_ASSISTANT_URL: ${HOME_ASSISTANT_URL:-}
@@ -168,7 +167,6 @@ services:
       EVENT_LOG_URL: http://event-log:8080
       BRAIN_URL: http://brain:8070
       EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
-      MOCKS_URL: http://mocks:8090
       APP_LOGIN: ${APP_LOGIN:-on}
       SESSION_SECRET: ${SESSION_SECRET:-}
       EVENT_LOG_PUBLIC_URL: ${EVENT_LOG_PUBLIC_URL:-http://localhost:8080}
@@ -178,24 +176,6 @@ services:
       - ./config:/config:ro
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${CHAT_WEB_PORT:-3000}:3000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
-  mocks:
-    build: ./services/mock-modules
-    profiles: ["mocks"]
-    restart: unless-stopped
-    environment:
-      PORT: 8090
-      ALERT_TARGET_URL: http://brain:8070/hooks/alert
-      ALERT_SECRET: ${WEBHOOK_SECRET:-}
-      WEBHOOK_SIGNATURE_HEADER: ${WEBHOOK_SIGNATURE_HEADER:-X-Signature-256}
-      WEBHOOK_SIGNATURE_PREFIX: ${WEBHOOK_SIGNATURE_PREFIX:-sha256=}
-      SUMI_CALLBACK_URL: http://event-log:8080/api/sumi/callback
-      EVENT_LOG_URL: http://event-log:8080
-      EVENT_LOG_TOKEN: ${EVENT_LOG_TOKEN:-}
-    ports:
-      - "${BIND_ADDR:-127.0.0.1}:${MOCKS_PORT:-8090}:8090"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 

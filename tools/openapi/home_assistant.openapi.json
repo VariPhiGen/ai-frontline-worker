@@ -7,8 +7,8 @@
   },
   "servers": [
     {
-      "url": "http://mocks:8090/ha",
-      "description": "Mock module (change to the real module URL)"
+      "url": "http://home_assistant.local",
+      "description": "Set the module's address in .env"
     }
   ],
   "security": [
@@ -111,7 +111,7 @@
                   },
                   "duration_s": {
                     "type": "integer",
-                    "description": "Mock only: turn off again after this many seconds"
+                    "description": "Turn off again after this many seconds"
                   }
                 }
               }

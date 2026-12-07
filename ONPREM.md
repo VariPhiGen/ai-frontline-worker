@@ -41,7 +41,6 @@ This saves every Docker image (ours, Postgres, Caddy, Ollama) to `offline/images
 ```bash
 ./scripts/offline-load.sh
 COMPOSE_PROFILES=llm docker compose up -d --no-build
-# to try it with the sample enterprise first: ./scripts/demo.sh on
 ./scripts/onprem-check.sh --airgap
 ```
 

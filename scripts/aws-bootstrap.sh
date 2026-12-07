@@ -7,7 +7,6 @@
 #
 # DOMAIN  the name that points at this server (an A record to its Elastic IP). Needed for HTTPS.
 # EMAIL   for Let's Encrypt certificate notices.
-# DEMO=1  also start the sample enterprise (mock VMS, Home Assistant, ERP…) for demos.
 set -eo pipefail
 REPO_URL="${REPO_URL:-https://github.com/VariPhiGen/ai-frontline-worker.git}"
 DIR="${DIR:-$HOME/ai-frontline-worker}"
@@ -49,7 +48,7 @@ set_env CHAT_PUBLIC_URL "https://$DOMAIN"
 set_env BRAIN_PUBLIC_URL "https://$DOMAIN"
 set_env EVENT_LOG_PUBLIC_URL "https://$DOMAIN:8443"
 set_env APP_LOGIN on
-if [ "${DEMO:-0}" = "1" ]; then set_env COMPOSE_PROFILES "https,mocks"; set_env COMPOSE_FILE "docker-compose.yml:docker-compose.demo.yml"; else set_env COMPOSE_PROFILES "https"; fi
+set_env COMPOSE_PROFILES "https"
 
 echo "== 5/6 Build and start =="
 $DOCKER compose up -d --build

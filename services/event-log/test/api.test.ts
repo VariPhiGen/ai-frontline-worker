@@ -7,8 +7,8 @@ const DB = process.env.TEST_DATABASE_URL;
 const KEY = "test-write-key-0123456789";
 const READ = "test-read-key-0123456789";
 process.env.API_KEYS = `engine:${KEY}:write,screen:${READ}:read`;
-process.env.SITE_CONFIG = new URL("../../../config/site.json", import.meta.url).pathname;
-process.env.WORKFLOWS_DIR = new URL("../../../workflows/", import.meta.url).pathname;
+process.env.SITE_CONFIG = new URL("./site.json", import.meta.url).pathname; // test example site
+process.env.WORKFLOWS_DIR = new URL("./workflows/", import.meta.url).pathname; // test examples, not shipped
 
 describe.skipIf(!DB)("event-log API (Postgres)", () => {
   let app: any, base = "";
@@ -35,7 +35,7 @@ describe.skipIf(!DB)("event-log API (Postgres)", () => {
     expect((await call("POST", "/api/runs", { trigger: {} }, READ)).status).toBe(403);
   });
 
-  it("seeds the demo workflows, latest version first", async () => {
+  it("seeds the test workflows, latest version first", async () => {
     const r = await call("GET", "/api/workflows");
     const conv = r.body.find((x: any) => x.workflow_id === "conveyor-danger-zone");
     expect(conv.version).toBe(4);

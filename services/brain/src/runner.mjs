@@ -114,6 +114,15 @@ export class Runner {
       } catch (err) {
         if (err.status === 403) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "refused", reason: "A person must do this" });
         if (err.status === 403 || err.status === 409) continue; // blocked by the event log, or already reported
+        if (err.status === 503 && /not connected/.test(err.message)) {
+          // A system this site has not connected: note it and carry on, so the rest of the workflow still runs.
+          const note = `Skipped: ${err.message.replace(/ \(set [A-Z_]+\)$/, "")}`;
+          live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "done", result: note });
+          r = await report({ step_id: s.id, status: "done", result: note, actor: "ai:brain" }).catch(() => null);
+          live?.setWorker(who, "done");
+          if (r) { for (const n of r.next ?? []) if (!queue.some((q) => q.id === n.id)) queue.push(n); if (r.closed) break; }
+          continue;
+        }
         live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "failed", reason: err.message.slice(0, 120) });
         r = await report({ step_id: s.id, status: "failed", outcome: "failed", result: err.message.slice(0, 200), actor: "ai:brain" }).catch(() => null);
         await activity(this.ctx.db, "brain", "error", `${id} · ${s.name ?? s.id} failed: ${err.message}`, { event_id: id, step: s.id });
@@ -144,7 +153,7 @@ export class Runner {
     const ok = [];
     for (const x of list) { const d = await this.ctx.people?.get(x.id ?? x.name).catch(() => null); if (!d || allows(d, worker)) ok.push(x); }
     list = ok;
-    const p = list[0] ?? { id: role, name: String(role ?? "supervisor").replace(/_/g, " "), role, language: "hi" };
+    const p = list[0] ?? { id: role, name: String(role ?? "supervisor").replace(/_/g, " "), role, language: "hi", missing: true };
     memo.people[key] = p;
     return p;
   }
@@ -210,6 +219,8 @@ export class Runner {
       case "talk": {
         const p = await this.person(s.to, zone, memo);
         const channel = s.channel ?? "whatsapp";
+        // Nobody with this role yet: say so plainly and let the workflow carry on.
+        if (p.missing) return { actor: "ai:brain", result: `Nobody is set as ${p.name} in People yet · add them so workers can reach them` };
         const text = `${s.text ?? memo.trigger.text ?? "Safety alert"} (${id})`;
         await this.ctx.channels.send({ channel, to: p.name, text, language: s.language ?? p.language, event_id: id, as: memo.worker });
         return { actor: "ai:brain", result: `${channel === "call" ? "Called" : "Sent to"} ${p.name} · ${String(p.role ?? s.to).replace(/_/g, " ")} · ${channel}` };

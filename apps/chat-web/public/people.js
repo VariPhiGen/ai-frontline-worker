@@ -4,7 +4,7 @@
   var h = function () { return U().h.apply(null, arguments); };
   var api = function (m, p, b) { return U().api(m, p, b); };
   var root = document.getElementById("people");
-  var CH = [["whatsapp", "WhatsApp"], ["call", "Call (Sumi)"], ["telegram", "Telegram"], ["email", "Email"]];
+  var CH = [["whatsapp", "WhatsApp"], ["call", "Call (SUMI)"], ["telegram", "Telegram"], ["email", "Email"]];
   var isAdmin = function () { return U().cfg().user.role === "admin"; };
 
   function open() {
@@ -45,7 +45,7 @@
     q.addEventListener("input", draw); draw();
     root.textContent = "";
     root.append(
-      h("div", null, h("h1", null, "People"), h("p", { class: "lead" }, "Everyone the workers may need to reach, in one place. Workers pick each person's preferred channel: Sumi calls and WhatsApp in their language, the WhatsApp or Telegram bot, or email.")),
+      h("div", null, h("h1", null, "People"), h("p", { class: "lead" }, "Everyone the workers may need to reach, in one place. Workers pick each person's preferred channel: SUMI calls and WhatsApp in their language, the WhatsApp or Telegram bot, or email.")),
       h("div", { class: "panel" },
         h("div", { class: "row-h" }, q, isAdmin() ? h("div", { class: "btns" },
           h("button", { class: "btn", onclick: function () { api("POST", "/api/people/import", {}).then(function (r) { U().toast("Imported " + r.imported + " from the People module"); open(); }).catch(function (e) { U().toast(e.message, true); }); } }, "Import from roster"),
@@ -79,7 +79,7 @@
       h("h2", null, p ? "Edit " + p.name : "Add person"),
       h("div", { class: "fgrid" },
         fld("Name", inp("name", "e.g. Ravi K.")), fld("Role", inp("role", "e.g. supervisor, shift_in_charge"), "Workflows find people by role and zone."),
-        fld("Zone", inp("zone", "e.g. conveyor-2, or all")), fld("Language", inp("language", "hi, en, gu, ta…")),
+        fld("Zone", inp("zone", "e.g. zone-1, or all")), fld("Language", inp("language", "hi, en, gu, ta…")),
         fld("Phone (calls)", inp("phone", "+91…")), fld("WhatsApp", inp("whatsapp", "+91… (if different)")),
         fld("Telegram chat id", inp("telegram", "They get it by messaging the bot")), fld("Email", inp("email", "name@company.com", "email")),
         fld("Shift", inp("shift", "e.g. A 06:00–14:00")), fld("Reach in this order", order, "whatsapp, call, telegram, email"),

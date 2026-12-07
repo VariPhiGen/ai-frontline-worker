@@ -7,14 +7,18 @@ const layoutSrc = readFileSync(new URL("../templates/layout.js", import.meta.url
 const sandbox: any = {};
 new Function("window", "module", layoutSrc)(sandbox, undefined);
 const layout = sandbox.AFWLayout;
-const WF = new URL("../../../workflows/", import.meta.url);
+const WF = new URL("./workflows/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, WF), "utf8")) as Spec;
-const lanes = JSON.parse(readFileSync(new URL("../../../config/site.json", import.meta.url), "utf8")).lanes;
+const lanes = JSON.parse(readFileSync(new URL("./site.json", import.meta.url), "utf8")).lanes;
 
 describe("workflow specs", () => {
   for (const f of readdirSync(WF).filter((x) => x.endsWith(".json"))) {
     it(`${f} is valid`, () => expect(validateSpec(load(f))).toEqual({ ok: true, errors: [] }));
   }
+  it("the shipped Safety alert workflow is valid", () => {
+    const shipped = JSON.parse(readFileSync(new URL("../../../workflows/safety-alert.v1.json", import.meta.url), "utf8")) as Spec;
+    expect(validateSpec(shipped)).toEqual({ ok: true, errors: [] });
+  });
   it("rejects unknown outcomes and unreachable steps", () => {
     const s = load("conveyor-danger-zone.v3.json");
     s.edges.push({ from: "ack", to: "close", on: "maybe" });

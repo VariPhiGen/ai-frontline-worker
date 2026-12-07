@@ -4,7 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var SUGGEST = {
     manager: ["Show all workers", "Make a Gate Worker for the main gate that speaks Hindi", "Which workflows do we have?"],
-    brain: ["Enterprise status", "Who is on shift?", "Every weekday at 9:00, send me a shift briefing", "Look at camera 14"],
+    brain: ["Enterprise status", "Who is on shift?", "Every weekday at 9:00, send me a shift briefing", "Look at camera 1"],
     followup: ["Show all follow-ups", "Chase Imran to close work order WO-1 by 5 pm", "Who has not answered today?"]
   };
   var TITLES = { control_room: "Control room", followups: "Follow-ups", history: "History", insights: "Insights", modules: "Modules" };
