@@ -530,3 +530,17 @@ test("VIOT: signs in, finds a device by name, reads live values; alarms map to t
   assert.deepEqual([t.module, t.alert, t.asset, t.severity, t.viot_alarm_id], ["telemetry", "high_temperature", "Boiler-1", "major", "a1"]);
   assert.equal(t.text, "High Temperature on Boiler-1 (major)");
 });
+
+test("People: required details, clean numbers and languages, the questions to ask", async () => {
+  const { check, phoneE164, langCode, languageName } = await import("../src/people.mjs");
+  assert.equal(phoneE164("98765 43210"), "+919876543210");
+  assert.equal(phoneE164("098765 43210"), "+919876543210");
+  assert.equal(phoneE164("0044 20 7946 0958"), "+442079460958");
+  assert.equal(phoneE164("12345"), null);
+  assert.equal(langCode("Gujarati"), "gu"); assert.equal(langCode("en-IN"), "en"); assert.equal(langCode("Klingon"), null);
+  assert.equal(languageName("hi"), "Hindi");
+  assert.deepEqual(check({ name: "Ravi" }).map((x) => x.field), ["role", "phone", "language"]);
+  assert.match(check({ name: "Ravi" })[1].ask, /country code/);
+  assert.deepEqual(check({ name: "Ravi", role: "supervisor", phone: "+91 98765 43210", language: "Hindi" }), []);
+  assert.deepEqual(check({ name: "Ravi", role: "supervisor", phone: "+91 98765 43210", language: "Hindi", email: "ravi@" }).map((x) => x.field), ["email"]);
+});

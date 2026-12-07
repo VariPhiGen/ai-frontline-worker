@@ -309,7 +309,7 @@ pass("POST", "/connectors/reload", { adminOnly: true });
 pass("POST", "/runs/:id/ack");
 pass("GET", "/live/link", { adminOnly: true });
 pass("GET", "/reviews"); pass("POST", "/reviews/:id"); pass("GET", "/models");
-pass("GET", "/people"); pass("PUT", "/people/:id", { adminOnly: true }); pass("DELETE", "/people/:id", { adminOnly: true });
+pass("GET", "/people"); pass("GET", "/people/meta"); pass("PUT", "/people/:id", { adminOnly: true }); pass("DELETE", "/people/:id", { adminOnly: true });
 pass("POST", "/people/import", { adminOnly: true }); pass("POST", "/people/:id/contact");
 
 pass("GET", "/integrations", { adminOnly: true }); pass("POST", "/integrations/test", { adminOnly: true });

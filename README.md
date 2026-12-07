@@ -59,7 +59,8 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - When the model is unsure, a person reviews the alert. Every answer goes back to model training, the threshold moves, and more alerts run automatically over time.
 
 **People**
-- One directory with phone, WhatsApp, Telegram, email, shift, language and preferred channels, and **which workers may reach each person**.
+- Built in: one directory with phone, WhatsApp, Telegram, email, shift, language and preferred channels, and **which workers may reach each person**. Questions, assignments and handovers go to whoever is on duty for the role.
+- **Add people by chat:** "Add Ravi Kumar as supervisor for zone 2". The worker asks for anything required (mobile number, language), confirms the details, then adds them. Name, role, mobile number and language are required everywhere; numbers are checked and duplicates refused.
 
 **Approvals and safety**
 - Each action set to Automatic, Ask a person, or Never, enterprise-wide and per worker. Requests from WhatsApp or Telegram that change something always wait for a person.

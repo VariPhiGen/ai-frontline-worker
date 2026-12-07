@@ -25,9 +25,9 @@ import { Runner } from "./runner.mjs";
 import { Settings, Users } from "./settings.mjs";
 import { Live } from "./live.mjs";
 import { Models } from "./models.mjs";
-import { People } from "./people.mjs";
+import { People, REQUIRED } from "./people.mjs";
 import { CATALOG, mapEvent } from "./catalog.mjs";
-import { httpCall, moduleBase, mod, fetchBytes, moduleHeaders } from "./clients.mjs";
+import { httpCall, moduleBase, mod, fetchBytes, moduleHeaders, moduleConnected } from "./clients.mjs";
 import { randomBytes } from "node:crypto";
 
 export async function buildApp(opts = {}) {
@@ -281,6 +281,12 @@ export async function buildApp(opts = {}) {
 
   // ── People directory ───────────────────────────────────
   app.get("/api/people", R, async (req) => ctx.people.list({ ...req.query, all: true }));
+  app.get("/api/people/meta", R, async () => {
+    const d = (await ctx.settings.get()).desk ?? {};
+    const roles = new Set(["shift_in_charge", "supervisor", "ops_head", ...Object.keys(d.role_above ?? {}), ...Object.values(d.role_above ?? {})]);
+    for (const p of await ctx.people.list({ all: true })) if (p.role) roles.add(p.role);
+    return { roster: moduleConnected(site, "people"), required: REQUIRED.map((r) => r.key), roles: [...roles].sort() };
+  });
   app.put("/api/people/:id", A, async (req) => ctx.people.save({ ...(req.body ?? {}), id: req.params.id === "new" ? undefined : req.params.id }, who(req).user));
   app.delete("/api/people/:id", A, async (req) => ctx.people.remove(req.params.id));
   app.post("/api/people/import", A, async () => ctx.people.importFromModule());

@@ -1,10 +1,61 @@
 // The People directory: everyone the workers may need to reach, and how. One place for numbers,
 // WhatsApp, Telegram, email, shift and preferred channels, and which workers may reach them.
 // Sumi does the calls and WhatsApp in local languages; the WhatsApp / Telegram bots are used when a person has them.
-import { mod } from "./clients.mjs";
+import { mod, moduleConnected } from "./clients.mjs";
 import { activity } from "./db.mjs";
 
 const CH = ["whatsapp", "call", "telegram", "email"];
+
+// What must be known before a person is added, and how to ask for it.
+export const REQUIRED = [
+  { key: "name", ask: "What is the person's full name?" },
+  { key: "role", ask: "What is their role? (for example shift_in_charge, supervisor, ops_head, technician, contractor)" },
+  { key: "phone", ask: "What is their mobile number, with the country code? (for example +91 98765 43210)" },
+  { key: "language", ask: "Which language should workers use with them? (for example Hindi, English, Gujarati, Tamil)" }
+];
+export const OPTIONAL = [
+  { key: "zone", ask: "Which zone or area do they cover? (or 'all')" },
+  { key: "shift", ask: "Which shift do they work? (a shift name like A, or hours like 06:00-14:00)" },
+  { key: "whatsapp", ask: "Is their WhatsApp on the same number? If not, which?" },
+  { key: "email", ask: "Their email, if workers should email them" },
+  { key: "telegram", ask: "Their Telegram chat ID, if they use the Telegram bot" },
+  { key: "channels", ask: "How should workers reach them first: WhatsApp, a call, Telegram or email?" },
+  { key: "workers", ask: "Should every worker be able to reach them, or only some?" }
+];
+const LANG = { hindi: "hi", english: "en", gujarati: "gu", tamil: "ta", telugu: "te", marathi: "mr", bengali: "bn", bangla: "bn", kannada: "kn", malayalam: "ml", punjabi: "pa", odia: "or", oriya: "or", urdu: "ur", assamese: "as" };
+const CODES = new Set([...Object.values(LANG), "en"]);
+export const languageName = (c) => ({ hi: "Hindi", en: "English", gu: "Gujarati", ta: "Tamil", te: "Telugu", mr: "Marathi", bn: "Bengali", kn: "Kannada", ml: "Malayalam", pa: "Punjabi", or: "Odia", ur: "Urdu", as: "Assamese" })[c] ?? c;
+/** "Hindi" / "hi" / "hi-IN" → "hi"; null when not a language we know. */
+export function langCode(x) {
+  const v = String(x ?? "").trim().toLowerCase();
+  if (!v) return null;
+  if (LANG[v]) return LANG[v];
+  const c = v.split(/[-_]/)[0];
+  return CODES.has(c) ? c : null;
+}
+/** A mobile number in +<country><number> form (10-digit numbers get the site's country code). Null when it is not a number. */
+export function phoneE164(x, cc = "91") {
+  let d = String(x ?? "").replace(/[^\d+]/g, "");
+  if (!d) return null;
+  if (d.startsWith("00")) d = "+" + d.slice(2);
+  if (!d.startsWith("+")) d = d.replace(/^0+/, "").length === 10 ? `+${cc}${d.replace(/^0+/, "")}` : `+${d}`;
+  return /^\+[1-9]\d{7,14}$/.test(d) ? d : null;
+}
+/** What is still missing or wrong, each with the question to ask. */
+export function check(p, cc = "91") {
+  const problems = [];
+  for (const r of REQUIRED) {
+    const v = p[r.key];
+    if (v == null || String(v).trim() === "") problems.push({ field: r.key, ask: r.ask });
+  }
+  if (p.phone && !phoneE164(p.phone, cc)) problems.push({ field: "phone", ask: `"${p.phone}" is not a mobile number. ${REQUIRED[2].ask}` });
+  if (p.whatsapp && !phoneE164(p.whatsapp, cc)) problems.push({ field: "whatsapp", ask: `"${p.whatsapp}" is not a WhatsApp number. Which number do they use on WhatsApp?` });
+  if (p.language && !langCode(p.language)) problems.push({ field: "language", ask: `"${p.language}" is not a language I know. ${REQUIRED[3].ask}` });
+  if (p.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(p.email))) problems.push({ field: "email", ask: `"${p.email}" is not an email address. What is their email?` });
+  if (p.shift && !/^\s*\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\s*$/.test(String(p.shift)) && !/^[\w ]{1,20}$/.test(String(p.shift))) problems.push({ field: "shift", ask: OPTIONAL[1].ask });
+  return problems;
+}
+const roleOf = (r) => String(r ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
 const slug = (s) => String(s ?? "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 
 /** True when this worker may reach this person (no list = every worker). */
@@ -26,9 +77,28 @@ export class People {
     const r = await this.ctx.db.query(`SELECT * FROM brain_people WHERE id=$1 OR lower(name)=lower($1) LIMIT 1`, [String(idOrName ?? "")]);
     return r.rows[0] ?? null;
   }
+  async cc() { return String((await this.ctx.settings.get().catch(() => ({})))?.sumi?.country_code || "91"); }
+
+  /** Checks a new or changed person and puts it in its stored form. Throws 422 listing what is missing. */
+  async prepare(p, { existing } = {}) {
+    const merged = { ...(existing ?? {}), ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) };
+    const cc = await this.cc();
+    const problems = check(merged, cc);
+    if (problems.length) throw Object.assign(new Error(`Missing or not valid: ${[...new Set(problems.map((x) => x.field))].join(", ")}. ${problems.map((x) => x.ask).join(" ")}`), { status: 422, problems });
+    const phone = phoneE164(merged.phone, cc);
+    const whatsapp = merged.whatsapp ? phoneE164(merged.whatsapp, cc) : phone;
+    // The same number for two different people is almost always a typo.
+    const dup = (await this.ctx.db.query(`SELECT id, name FROM brain_people WHERE (phone=$1 OR whatsapp=$1) AND id <> $2 LIMIT 1`, [phone, merged.id ?? ""])).rows[0];
+    if (dup) throw Object.assign(new Error(`${phone} already belongs to ${dup.name} in People. Is this the same person? Then change ${dup.name} instead.`), { status: 409, duplicate: dup });
+    return { ...merged, name: String(merged.name).trim(), role: roleOf(merged.role), phone, whatsapp, language: langCode(merged.language), zone: merged.zone ? String(merged.zone).trim() : null };
+  }
+
   async save(p, by) {
-    if (!p.name?.trim()) throw Object.assign(new Error("name is required"), { status: 422 });
+    if (!p.name?.trim() && !p.id) throw Object.assign(new Error("name is required"), { status: 422 });
+    const existing = p.id ? await this.get(p.id) : null;
+    p = await this.prepare(p, { existing });
     const id = p.id || slug(p.name);
+    if (!p.id && (await this.get(id))) throw Object.assign(new Error(`${p.name} is already in People. Change that entry, or give a fuller name.`), { status: 409 });
     const workers = (Array.isArray(p.workers) ? p.workers : String(p.workers ?? "").split(",")).map((w) => String(w).trim()).filter(Boolean);
     const channels = (Array.isArray(p.channels) ? p.channels : String(p.channels ?? "").split(",")).map((c) => String(c).trim()).filter((c) => CH.includes(c));
     await this.ctx.db.query(
@@ -43,14 +113,15 @@ export class People {
   async remove(id) { await this.ctx.db.query(`DELETE FROM brain_people WHERE id=$1`, [id]); return { deleted: id }; }
   async count() { return (await this.ctx.db.query(`SELECT count(*)::int n FROM brain_people`)).rows[0].n; }
 
-  /** Copies everyone from the People module (roster) into the directory. */
+  /** Copies everyone from an outside roster system (PEOPLE_URL), if one is connected, into the directory. */
   async importFromModule() {
+    if (!moduleConnected(this.ctx.site, "people")) return { imported: 0, note: "No roster system is connected (PEOPLE_URL). Add people here or by chat." };
     const list = await mod(this.ctx.site, "people", "/shift");
     let n = 0;
     for (const x of list) {
       if (await this.get(x.id ?? x.name)) continue;
-      await this.save({ id: x.id, name: x.name, role: x.role, zone: x.zone, language: x.language, phone: x.phone, whatsapp: x.phone, email: x.email, channels: ["whatsapp", "call", "email"] });
-      n++;
+      // A roster entry without a number or language is skipped; it can be completed here later.
+      try { await this.save({ id: x.id, name: x.name, role: x.role, zone: x.zone, language: x.language ?? "hi", phone: x.phone, whatsapp: x.phone, email: x.email, channels: ["whatsapp", "call", "email"] }); n++; } catch { /* incomplete */ }
     }
     return { imported: n };
   }

@@ -97,14 +97,6 @@
       "role": "Model scores · clips for review"
     },
     {
-      "id": "people",
-      "name": "People",
-      "connection": "REST",
-      "base_url_env": "PEOPLE_URL",
-      "health_path": "/health",
-      "role": "Who is on shift · assign jobs"
-    },
-    {
       "id": "sumi",
       "name": "SUMI",
       "connection": "REST + callback",

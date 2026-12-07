@@ -1,6 +1,7 @@
 // Every tool a worker can use: built-ins, enterprise modules (from their OpenAPI files),
 // and outside connectors (any OpenAPI service or MCP server listed in config/connectors.json).
-import { allows } from "./people.mjs";
+import { allows, check as checkPerson, OPTIONAL as OPTIONAL_PEOPLE, languageName } from "./people.mjs";
+import { activity } from "./db.mjs";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { env, loadConnectors, fillEnv } from "./config.mjs";
@@ -384,6 +385,49 @@ function builtins(ctx) {
       description: "Looks up people in the enterprise directory: name, role, zone, language, shift, and how to reach them (phone, WhatsApp, Telegram, email, preferred channels).",
       input_schema: S({ q: str("name or words"), role: str("e.g. supervisor, shift_in_charge"), zone: str("zone id") }),
       run: async (i, c) => (await ctx.people.list({ ...i, worker: c.worker.id })).map((p) => ({ id: p.id, name: p.name, role: p.role, zone: p.zone, language: p.language, shift: p.shift, channels: p.channels, has: { phone: !!p.phone, whatsapp: !!p.whatsapp, telegram: !!p.telegram, email: !!p.email } }))
+    },
+    {
+      name: "people_add", group: "directory", title: "Add a person", write: true,
+      description: "Adds a person to People so workers can reach them. Mandatory: name, role, mobile number with country code, language. Before calling, ask the user for anything mandatory you do not know: never guess a number or a role. Also offer the useful extras (zone, shift, WhatsApp if different, email, first channel, which workers may reach them). Call once with confirmed false: you get back what is missing (with the questions to ask) or a summary. Show the summary, ask the user to confirm, then call again with confirmed true.",
+      input_schema: S({ name: str("full name"), role: str("e.g. shift_in_charge, supervisor, ops_head, technician"), phone: str("mobile with country code, e.g. +91 98765 43210"), language: str("e.g. Hindi, English, Gujarati"),
+        zone: str("zone or area, or all"), shift: str("shift name (A) or hours (06:00-14:00)"), whatsapp: str("if different from the phone"), email: str("email"), telegram: str("Telegram chat id"),
+        channels: { type: "array", items: { type: "string", enum: ["whatsapp", "call", "telegram", "email"] }, description: "order to try" }, workers: { type: "array", items: { type: "string" }, description: "worker ids that may reach them; empty = all" },
+        notes: str("anything else"), confirmed: { type: "boolean", description: "true only after the user confirmed the summary" } }),
+      run: async (i, c) => {
+        const { confirmed, ...p } = i;
+        const cc = await ctx.people.cc();
+        const missing = checkPerson(p, cc);
+        if (missing.length) return { saved: false, missing: [...new Set(missing.map((x) => x.field))], ask_the_user: missing.map((x) => x.ask), note: "Ask the user these questions, then call people_add again with the answers." };
+        let ready;
+        try { ready = await ctx.people.prepare(p); } catch (e) { return { saved: false, problem: e.message, note: "Tell the user and ask how to go on." }; }
+        if (await ctx.people.get(ready.name)) return { saved: false, problem: `${ready.name} is already in People. Use people_update to change them, or ask for a fuller name.` };
+        const summary = { name: ready.name, role: ready.role, phone: ready.phone, whatsapp: ready.whatsapp, language: languageName(ready.language), zone: ready.zone ?? "(not set)", shift: ready.shift ?? "(not set)",
+          email: ready.email ?? "(not set)", channels: ready.channels?.length ? ready.channels : ["whatsapp", "call", "email"], reachable_by: ready.workers?.length ? ready.workers : "every worker" };
+        const optional = OPTIONAL_PEOPLE.filter((o) => ready[o.key] == null || (Array.isArray(ready[o.key]) && !ready[o.key].length)).map((o) => o.ask);
+        if (!confirmed) return { saved: false, summary, could_also_ask: optional.slice(0, 4), note: "Show this summary to the user and ask them to confirm (and whether to add any of the extras). Then call again with confirmed true." };
+        const saved = await ctx.people.save(p, c.author ?? c.worker?.id);
+        await activity(db, c.worker?.id ?? null, "people", `${c.worker?.name ?? "A worker"} added ${saved.name} (${String(saved.role).replace(/_/g, " ")}) to People${c.author ? ` for ${c.author}` : ""}`);
+        return { saved: true, id: saved.id, name: saved.name, role: saved.role, phone: saved.phone, language: saved.language };
+      }
+    },
+    {
+      name: "people_update", group: "directory", title: "Change a person", write: true,
+      description: "Changes a person in People (new number, role, shift, language, zone, channels…). Ask the user for the exact new values; call once with confirmed false to see the change, confirm it with the user, then call with confirmed true. Mandatory details cannot be emptied.",
+      input_schema: S({ person: str("name or id"), changes: { type: "object", additionalProperties: true, description: "fields to change, e.g. { \"phone\": \"+91…\", \"shift\": \"B\" }" }, confirmed: { type: "boolean" } }, ["person", "changes"]),
+      run: async (i, c) => {
+        const cur = await ctx.people.get(i.person);
+        if (!cur) return { saved: false, problem: `${i.person} is not in People. Use people_add to add them.` };
+        const allowed = ["name", "role", "phone", "language", "zone", "shift", "whatsapp", "email", "telegram", "channels", "workers", "notes", "active"];
+        const changes = Object.fromEntries(Object.entries(i.changes ?? {}).filter(([k]) => allowed.includes(k)));
+        if (!Object.keys(changes).length) return { saved: false, problem: `Nothing to change. Fields: ${allowed.join(", ")}.` };
+        let ready;
+        try { ready = await ctx.people.prepare({ ...changes, id: cur.id }, { existing: cur }); } catch (e) { return { saved: false, problem: e.message, ask_the_user: e.problems?.map((x) => x.ask) }; }
+        const diff = Object.fromEntries(Object.keys(changes).map((k) => [k, { from: cur[k] ?? null, to: ready[k] ?? null }]));
+        if (!i.confirmed) return { saved: false, person: cur.name, change: diff, note: "Show this change to the user and ask them to confirm. Then call again with confirmed true." };
+        const saved = await ctx.people.save({ ...cur, ...changes, id: cur.id }, c.author ?? c.worker?.id);
+        await activity(db, c.worker?.id ?? null, "people", `${c.worker?.name ?? "A worker"} changed ${saved.name}: ${Object.keys(changes).join(", ")}`);
+        return { saved: true, id: saved.id, name: saved.name, changed: Object.keys(changes) };
+      }
     },
     {
       name: "people_contact", group: "directory", title: "Contact a person", write: true,

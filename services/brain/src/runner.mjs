@@ -3,7 +3,7 @@
 // answer "decide" questions and to write the after-action review.
 import { runCode } from "./sandbox.mjs";
 import { allows } from "./people.mjs";
-import { el, mod } from "./clients.mjs";
+import { el, mod, moduleConnected } from "./clients.mjs";
 import { activity } from "./db.mjs";
 import { anyMatch, isStop } from "./guard.mjs";
 
@@ -219,7 +219,8 @@ export class Runner {
     const worker = memo.worker ?? "brain";
     const key = `${role}|${zone}|${worker}`;
     if (memo.people[key]) return memo.people[key];
-    const mine = await this.ctx.people?.find(role, zone, worker).catch(() => null);
+    // The person on duty now for the role (People is built in), else anyone with the role.
+    const mine = (await this.ctx.desk?.person(role, { zone, worker }).catch(() => null)) ?? (await this.ctx.people?.find(role, zone, worker).catch(() => null));
     if (mine) { memo.people[key] = mine; return mine; }
     const q = new URLSearchParams({ ...(role ? { role } : {}), ...(zone ? { zone } : {}) });
     let list = await mod(this.ctx.site, "people", `/shift?${q}`).catch(() => []);
@@ -302,6 +303,18 @@ export class Runner {
       }
       case "assign": {
         const p = await this.person(s.to ?? "supervisor", zone, memo);
+        if (!moduleConnected(site, "people")) {
+          // People is built in: the job is given to the person on duty for the role and they are told on their channel.
+          if (p.missing) return { actor: "ai:brain", result: `Nobody is set as ${p.name} in People yet · add them so jobs can be assigned` };
+          const task = `${s.task ?? s.name ?? "Please handle this job"}: ${t.text ?? words(t.alert ?? "")}${zone ? ` in ${zone}` : ""} (${id})`;
+          let via = null;
+          for (const ch of (p.channels ?? ["whatsapp", "call"]).filter((c) => c !== "call")) {
+            try { await this.ctx.channels.send({ channel: ch, to: p.name, text: `Job for you: ${task}`, event_id: id, as: memo.worker }); via = ch; break; } catch { /* next channel */ }
+          }
+          if (st.case_id) await this.ctx.desk.log(st.case_id, "ai:brain", "assigned", `${p.name} (${words(p.role)}): ${task}${via ? ` · told on ${via}` : " · could not message them"}`).catch(() => {});
+          memo.job = `${id}:${p.id}`;
+          return { actor: `person:${p.id}`, result: `${p.name} · ${words(p.role)}${via ? ` · told on ${via}` : ""}` };
+        }
         const job = await mod(site, "people", "/assign", "POST", { event_id: id, to: p.name, task: s.task ?? s.name, zone });
         memo.job = job.id;
         return { actor: `person:${p.id}`, result: `${p.name} · ${String(p.role).replace(/_/g, " ")} · ${job.id}` };

@@ -375,3 +375,4 @@ ol.steps{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px;line-hei
 /* Worker chat: the name and its buttons stay at the top while the messages scroll */
 .chat .head{position:sticky;top:-28px;z-index:5;background:var(--page);margin:-28px 0 0;padding:24px 0 12px;border-bottom:1px solid var(--border)}
 .chat #wabout{margin-top:12px}
+.fldw{display:block}.fldw input{width:100%;box-sizing:border-box}
