@@ -30,6 +30,23 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - **Colleagues and authority.** Workers ask colleagues for facts and hand cases over. Each worker's authority is set in plain words (does alone, does then tells, asks first, never) and checked in code. Approvals always come from a person, on WhatsApp, by call or in the app.
 - **Shift handovers, daily stand-ups and weekly reports** on WhatsApp; **lessons** proposed by workers and approved by an admin.
 
+**Voice: talk to the workers**
+- **Speech to text on your own server, free:** Whisper (large-v3-turbo) in a built-in voice service; AI4Bharat IndicConformer for all 22 Indian languages; or Sarvam in the cloud, one setting away. If a cloud engine fails or the day's rupee limit is reached, the local engine answers, so voice keeps working offline.
+- **🎙️ in the chat, and voice notes on WhatsApp and Telegram.** A shift in-charge can answer a worker's question with a voice note ("clear hai").
+- **Commands with no AI:** "status of conveyor 2", "acknowledge EV-0012", "who is on shift", "read my alerts", in English, Hinglish and Hindi, answered by rules in under a second.
+- **Read-back before any action:** the platform repeats what it understood and waits for "yes" / "haan". Voice can never start equipment.
+- **Spoken replies and PA announcements** in the site's language: a free local voice, or Sarvam Bulbul (romanised Hindi is turned into Devanagari first). Cloud speech is metered in rupees with a daily limit.
+
+**AI only where it is needed (accurate and cheap)**
+- **Rules first:** workflows, the Desk check, stand-ups and reports never call the AI. **10 ready-made playbooks** (permit expiring, guard missing, PPE repeat offenders, sensor or camera offline, fire, overspeeding, high temperature, conveyor stopped, intrusion) ask, wait, escalate and record by rules; only two call the AI, and only when nobody answers.
+- **A cheap background model** (Claude Haiku when workers run on Claude) for routine work nobody waits on, with automatic escalation to the worker's own model.
+- **Prompt caching, history compaction, Tool Search, fresh Desk sessions and a 6-call cap** per task; answers marked final close a case with no further AI.
+- **Second opinions from your own site models** (Foundry) instead of a general vision model.
+- **SOPs and manuals** (PDF, Word, text) searched by keywords on the server, used only when a worker needs a procedure.
+- **Spending limits** per day and per message, and **counters** for cost, cached share, background share and cases closed by rule.
+- **Quality test:** 30 real tasks run as a test with nothing sent or changed, scored right-first-time with cost per task, so cheaper never quietly becomes worse.
+- **Workers never name the model behind them;** they speak only as themselves.
+
 **Built in from VariPhi**
 - **VariPhi Vision VMS:** cameras, live stills the worker can look at, AI events, alerts (acknowledge, resolve, keep evidence), smart search of recorded video (people, vehicles, number plates, or a sentence), PTZ presets, sirens and lights, evidence exports. New VMS alerts start jobs.
 - **VariPhi Foundry:** your own AI models. Workers check a camera with a site model, read number plates, follow trainings (finished and failed ones land on the Desk), see why a model misses, export models, and start a training when a person approves. Workflow AI checks can score alerts with a Foundry model.
@@ -78,6 +95,7 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 
 **Deploy anywhere**
 - Docker Compose on a Mac or Linux server, AWS in one script, or fully on-premise with a local model and no internet (`./scripts/pull-model.sh`, then `AIRGAP=1`). Encrypted secrets, sign-in with admin and operator roles, audit trail of every step.
+- **Site appliance:** one GPU server runs the local model, Whisper and IndicConformer (`docker-compose.appliance.yml`) for air-gapped plants with no per-message cost.
 
 ## Screens
 
@@ -115,6 +133,21 @@ Open http://localhost:3000 and sign in as `admin` with the password that `setup.
 4. Chat with the **AI Worker**: "enterprise status", "who is on shift?", "look at camera 1", *"Make a PDF report of today's jobs with a chart by status"*, or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
 
 A new install has no systems connected, one example workflow (*Safety alert*) and three workers: the Manager, the Brain and the **AI Worker**, an example worker with every capability on. Ask the Manager in chat for more workers. Without a model the app runs in **offline mode**: workflows still run and simple questions are answered, but workers can't reason or design workflows.
+
+### Where the controls are
+
+| Control | Where |
+|---|---|
+| Model per worker, background model, spending limits | Settings → Model; Settings → Agent → Model use (cost, cached share, rule closes) |
+| Voice engines (Whisper, IndicConformer, Sarvam), language, spoken replies, read-back, rupee limit, PA system | Settings → Voice |
+| Playbooks and camera second opinions (Foundry model per alert type) | Settings → Playbooks |
+| SOPs and manuals | Settings → Enterprise knowledge |
+| Quality test (30 tasks, score and cost per run) | Settings → Quality test |
+| Guardrails (messages per person, blocked words, model names hidden) | Settings → Agent → Guardrails |
+| Who works when, authority, ladders, managers | Settings → Desk |
+| Mic and read-aloud | 🎙️ and 🔈 next to the chat box |
+
+Voice settings in `.env`: `WHISPER_MODEL` (`large-v3-turbo`, or `small` for a CPU-only laptop), `VOICE_WITH_INDIC=1` with `HF_TOKEN` for IndicConformer, `SARVAM_API_KEY` (or paste the key in Settings → Voice). The first voice command downloads the speech model (about 1.6 GB for large-v3-turbo). The mic works on `localhost` or over https.
 
 To update later: `git pull && docker compose up -d --build`.
 
@@ -185,6 +218,9 @@ Backups: `./scripts/backup.sh` (the AWS setup schedules it nightly).
 |---|---|---|
 | `apps/chat-web` | The app: sign-in, chat with workers, workflows panel, Control panel, Desk, Team live, Live view, Reviews, People, Settings | 3000 |
 | `services/brain` | **Worker engine.** Agent loop (local model, Claude or any OpenAI-compatible model), tools, safety guard, approvals, memory, routines, follow-ups, the desk (cases, saved waits, ladders, work loop, handovers, stand-ups), workflow runner and workflow kit, Vision VMS, Foundry, SUMI and VIOT, WhatsApp/Telegram, OpenAI-compatible API, MCP | 8070 |
+| `services/voice` | **Voice service** (Python): Whisper speech to text, optional IndicConformer, local Piper voice, audio conversion for voice notes. Sarvam is called from the engine | 8110 (internal) |
+| `services/brain/playbooks/` | 10 rule-driven playbooks, installed from Settings → Playbooks | |
+| `services/brain/eval/` | The 30-task quality test set | |
 | `services/sandbox` | **Code sandbox** (Python): workflow code and custom nodes, the workers' Python, report files. No internet, runs each job as an unprivileged user with limits | 8100 (internal) |
 | `services/event-log` | Jobs and workflows (insert-only event log), dashboards, telemetry rules, REST + MCP + OpenAPI | 8080 |
 | `prompts/` | Each worker type's instructions | |
