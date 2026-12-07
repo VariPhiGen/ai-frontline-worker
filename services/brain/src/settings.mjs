@@ -4,7 +4,7 @@ import { env, loadSite } from "./config.mjs";
 import { PRESETS } from "./llm.mjs";
 import { setModuleOverrides } from "./clients.mjs";
 
-const SECRET_FIELDS = new Set(["api_key", "token", "app_secret", "secret", "verify_token", "client_secret", "access_token", "refresh_token", "id_token"]);
+const SECRET_FIELDS = new Set(["api_key", "token", "password", "app_secret", "secret", "verify_token", "client_secret", "access_token", "refresh_token", "id_token"]);
 const KEY = createHash("sha256").update(process.env.SETTINGS_KEY || process.env.EVENT_LOG_TOKEN || "afw-dev-only-key").digest();
 
 export function encrypt(text) {
@@ -60,6 +60,8 @@ export function defaults() {
     modules: {},
     connectors: [],
     oauth: {},
+    // VariPhi Vision VMS (cameras, AI events, alerts, smart search, PTZ, devices).
+    vision_vms: { enabled: true, url: env.visionVmsUrl ?? "", auth: "login", username: "", password: "", token: env.visionVmsToken ?? "", alerts_to_jobs: true },
     // SUMI (VariPhi voice and messaging agent, Convophi PartnerAPI).
     sumi: { enabled: true, base_url: "https://api.platform.convophi.com/api/external/v1", api_key: env.sumiApiKey ?? "", workspace_id: "", agent_id: "", agent_name: "", omni_agent_id: "", country_code: "91", webhook_id: "", webhook_url: "", secret: "" },
     inboxes: [],
@@ -107,7 +109,7 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
     if (section === "model") for (const pr of next.profiles ?? []) for (const k of Object.keys(pr)) if (k.startsWith("_")) delete pr[k]; // screen-only fields

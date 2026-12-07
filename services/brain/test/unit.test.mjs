@@ -449,3 +449,48 @@ test("VariPhi SLM 8B keeps working whichever local server runs it", async () => 
   assert.equal(localId(ollama, "qwen3:4b"), "qwen3:4b");
   assert.match(localHelp({ baseUrl: ollama, model: "qwen3:8b" }, new Error("model server 404: model 'qwen3:8b' not found"), []), /^VariPhi SLM 8B is not downloaded/);
 });
+
+test("VariPhi Vision VMS: signs in like a VMS user, sees cameras, turns new alerts into jobs once", async () => {
+  const http = await import("node:http");
+  const { VisionVms, alertToTrigger } = await import("../src/vision.mjs");
+  let tokens = 0;
+  const alerts = [{ id: "a1", activity_type: "Person in zone", camera_slug: "gate-2", zone: "zone-1", confidence: 87, status: "open", rule_name: "Gate 2 danger zone" }];
+  const srv = http.createServer((req, res) => {
+    const json = (c, b) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(b)); };
+    if (req.url === "/health") return json(200, { ok: true });
+    if (req.url === "/api/auth/config") return json(200, { url: `http://127.0.0.1:${srv.address().port}`, realm: "vms", client_id: "vms-web" });
+    if (req.url === "/realms/vms/protocol/openid-connect/token") { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { const f = new URLSearchParams(b); tokens++; f.get("password") === "pw" && f.get("client_id") === "vms-web" ? json(200, { access_token: "T1", refresh_token: "R1", expires_in: 300 }) : json(401, { error: "invalid_grant" }); }); return; }
+    if (req.headers.authorization !== "Bearer T1") return json(401, { detail: "no" });
+    if (req.url === "/api/me") return json(200, { preferred_username: "ai-worker", role: "operator" });
+    if (req.url === "/api/version") return json(200, { version: "3.2" });
+    if (req.url.startsWith("/api/cameras?")) return json(200, [{ slug: "gate-2", status: "online" }, { slug: "yard", status: "offline" }]);
+    if (req.url === "/api/cameras/gate-2/snapshot") { res.writeHead(200, { "content-type": "image/jpeg" }); return res.end(Buffer.from([0xff, 0xd8, 0xff])); }
+    if (req.url.startsWith("/api/alerts?")) return json(200, alerts);
+    json(404, { detail: "Not Found" });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  const seen = new Set(), jobs = [];
+  const db = { query: async (sql, p) => {
+    if (/SELECT 1 FROM vms_alerts_seen/.test(sql)) return { rowCount: seen.size };
+    if (/INSERT INTO vms_alerts_seen/.test(sql)) { if (seen.has(p[0])) return { rowCount: 0 }; seen.add(p[0]); return { rowCount: 1 }; }
+    return { rows: [{}], rowCount: 0 };
+  } };
+  const cfg = { url, auth: "login", username: "ai-worker", password: "pw", alerts_to_jobs: true };
+  const v = new VisionVms({ db, settings: { get: async () => ({ vision_vms: cfg }) }, runner: { handleAlert: async (a) => jobs.push(a) } });
+  try {
+    const t = await v.test(cfg);
+    assert.equal(t.ok, true); assert.equal(t.user, "ai-worker"); assert.equal(t.cameras, 2); assert.equal(t.online, 1); assert.equal(t.version, "3.2");
+    assert.equal(tokens, 1, "the sign-in is reused");
+    const bad = await v.test({ ...cfg, password: "nope", username: "x" });
+    assert.equal(bad.ok, false); assert.match(bad.error, /sign-in failed/);
+    assert.equal((await v.snapshot("gate-2")).type, "image/jpeg");
+    assert.equal(await v.tick(), 0, "alerts already there when connecting are only noted");
+    alerts.unshift({ id: "a2", activity_type: "person_in_zone", camera_slug: "gate-2", zone: "zone-1", confidence: 0.91, status: "open" });
+    assert.equal(await v.tick(), 1);
+    assert.equal(await v.tick(), 0, "an alert starts one job only");
+    assert.equal(jobs[0].alert, "person_in_zone"); assert.equal(jobs[0].module, "vms"); assert.equal(jobs[0].camera, "gate-2"); assert.equal(jobs[0].confidence, 0.91);
+  } finally { srv.close(); }
+  const t = alertToTrigger(alerts[1]);
+  assert.equal(t.alert, "person_in_zone"); assert.equal(t.confidence, 0.87); assert.equal(t.text, "Gate 2 danger zone");
+});

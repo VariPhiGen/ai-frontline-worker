@@ -31,6 +31,7 @@ export class Runner {
     }
     const trigger = payload.trigger ?? { module: payload.module ?? "vms", alert: payload.alert, zone: payload.zone, camera: payload.camera, confidence: payload.confidence, snapshot_id: payload.snapshot_id };
     if (payload.text) trigger.text = payload.text;
+    if (payload.vms_alert_id) trigger.vms_alert_id = payload.vms_alert_id;
     this.ctx.live?.push({ kind: "alert", from: payload.source ? `in:${payload.source}` : (trigger.module === "chat" ? "people" : trigger.module ?? "vms"), worker: "brain", text: payload.text ?? payload.alert ?? payload.rule ?? "Alert", zone: trigger.zone ?? payload.asset ?? null });
     const s = await this.ctx.settings.get();
     if (!s.runner.auto_run) {

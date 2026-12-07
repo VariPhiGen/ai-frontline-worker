@@ -185,6 +185,13 @@ CREATE TABLE IF NOT EXISTS brain_users (
 UPDATE brain_threads t SET owner = u.username FROM brain_users u
  WHERE t.owner IS NULL AND t.channel = 'app' AND (t.created_by = u.username OR t.created_by = u.name);
 
+-- VariPhi Vision VMS alerts already turned into jobs (or noted), so none starts twice.
+CREATE TABLE IF NOT EXISTS vms_alerts_seen (
+  id text PRIMARY KEY,
+  fired boolean NOT NULL DEFAULT true,
+  seen_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Calls and messages placed through SUMI, so a result can find the follow-up that asked for it.
 CREATE TABLE IF NOT EXISTS sumi_conversations (
   id text PRIMARY KEY,

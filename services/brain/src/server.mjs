@@ -4,6 +4,7 @@ import { Skills, CustomSteps, Usage } from "./extras.mjs";
 import { runCode, fileResponse, health as sandboxHealth, sessionOf } from "./sandbox.mjs";
 import { isLocalUrl } from "./settings.mjs";
 import { Sumi } from "./sumi.mjs";
+import { VisionVms } from "./vision.mjs";
 import { isDmr, download as dmrDownload, status as dmrStatus } from "./dmr.mjs";
 import { localId } from "./llm.mjs";
 import { startSignIn, finishSignIn, takeState, signOut, status as signInStatus, redirectUrl as oauthRedirect, clientMetadataUrl } from "./oauth.mjs";
@@ -61,6 +62,7 @@ export async function buildApp(opts = {}) {
   ctx.usage = new Usage(ctx);
   ctx.channels = new Channels(ctx);
   ctx.sumi = new Sumi(ctx);
+  ctx.vms = new VisionVms(ctx);
   ctx.runner = new Runner(ctx);
   ctx.live = new Live(ctx);
   ctx.models = new Models(ctx);
@@ -544,6 +546,25 @@ export async function buildApp(opts = {}) {
   });
   app.delete("/api/contacts/:channel/:id", A, async (req) => { await db.query(`DELETE FROM brain_contacts WHERE channel=$1 AND external_id=$2`, [req.params.channel, req.params.id]); return { deleted: true }; });
   app.post("/api/channels/telegram/setup", A, async (req) => ctx.channels.setupTelegram(req.body?.public_url || env.publicUrl));
+  // VariPhi Vision VMS setup (Settings → Integrations → VariPhi Vision VMS).
+  const vmsBody = async (b) => {
+    const cur = (await ctx.settings.get()).vision_vms ?? {};
+    const keep = (v, old) => (!v || String(v).startsWith("••••") ? old : String(v));
+    return { ...cur, ...b, url: String(b.url ?? cur.url ?? "").trim().replace(/\/+$/, ""), password: keep(b.password, cur.password), token: keep(b.token, cur.token) };
+  };
+  app.get("/api/integrations/vision-vms", A, async () => ctx.vms.status());
+  app.post("/api/integrations/vision-vms/test", A, async (req) => ctx.vms.test(await vmsBody(req.body ?? {})));
+  app.put("/api/integrations/vision-vms", A, async (req) => {
+    const allowed = ["enabled", "url", "auth", "username", "password", "token", "alerts_to_jobs"];
+    const next = await vmsBody(Object.fromEntries(Object.entries(req.body ?? {}).filter(([k]) => allowed.includes(k))));
+    if (next.url && !/^https?:\/\//.test(next.url)) throw Object.assign(new Error("VMS address must start with http:// or https://"), { status: 422 });
+    await ctx.settings.save("vision_vms", next, who(req).user);
+    ctx.vms.session = null;
+    await ctx.tools.load();
+    await activity(db, null, "settings", `${who(req).user} saved VariPhi Vision VMS`);
+    return ctx.vms.status();
+  });
+
   // SUMI setup (Settings → Integrations → SUMI).
   const sumiBody = async (b) => {
     const cur = (await ctx.settings.get()).sumi ?? {};
@@ -701,7 +722,8 @@ export async function buildApp(opts = {}) {
     const t1 = setInterval(() => ctx.runner.followupTick().catch((e) => app.log.warn(`follow-ups: ${e.message}`)), env.followupEveryS * 1000);
     const t2 = setInterval(() => ctx.routines.tick().catch((e) => app.log.warn(`routines: ${e.message}`)), env.schedulerEveryS * 1000);
     const t3 = setInterval(() => ctx.sumi.tick().catch((e) => app.log.warn(`sumi: ${e.message}`)), 20000);
-    app.addHook("onClose", async () => { clearInterval(t1); clearInterval(t2); clearInterval(t3); });
+    const t4 = setInterval(() => ctx.vms.tick().catch((e) => app.log.warn(`vision vms: ${e.message}`)), 15000);
+    app.addHook("onClose", async () => { clearInterval(t1); clearInterval(t2); clearInterval(t3); clearInterval(t4); });
   }
   app.addHook("onClose", async () => { if (!opts.db) await db.end(); });
   return app;

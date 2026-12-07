@@ -210,14 +210,56 @@
     return h("span", { class: "clogo" }, h("img", { src: c.logo, alt: "", loading: "lazy" }));
   }
   var SU = null; // SUMI status for the Integrations screen
+  var VS = null; // VariPhi Vision VMS status
   var VARIPHI = [
-    { id: "sumi", name: "SUMI", logo: "/static/logo-sumi.png", summary: "Talks to people for your workers: phone calls in Hindi, Gujarati, Tamil, English and more, WhatsApp and email. Reports back what they said." },
-    { id: "vms", name: "VariPhi Vision VMS", logo: "/brand/logo.svg", summary: "Camera AI alerts, clips and stills from VariPhi's video management system." },
-    { id: "traffic", name: "VariPhi Traffic Monitoring", logo: "/brand/logo.svg", summary: "Number plates, speed and traffic violations from VariPhi's traffic system." },
-    { id: "plantops", name: "SUMI PlantOps", logo: "/brand/logo.svg", summary: "Shift handovers, checklists and plant floor updates by voice." },
-    { id: "supplier", name: "SUMI Supplier", logo: "/brand/logo.svg", summary: "Calls suppliers for delivery dates, confirmations and follow-ups." },
-    { id: "customer", name: "SUMI Customer Service", logo: "/brand/logo.svg", summary: "Answers and calls customers about orders, complaints and service." }
+    { id: "vms", name: "VariPhi Vision VMS", logo: "/brand/logo.svg", summary: "Cameras, AI events and alerts, live stills, smart search of recorded video, PTZ presets, sirens and lights, evidence. New VMS alerts start jobs." },
+    { id: "sumi", name: "SUMI", logo: "/static/logo-sumi.png", summary: "Talks to people for your workers: phone calls in Hindi, Gujarati, Tamil, English and more, WhatsApp and email. Reports back what they said." }
   ];
+
+  // VariPhi Vision VMS setup: address → sign in with a VMS user (or a token) → Check → Save.
+  function vmsForm(onDone) {
+    api("GET", "/api/settings").then(function (all) {
+      var c = Object.assign({ auth: "login", alerts_to_jobs: true }, all.vision_vms || {});
+      var url = inp(c.url, "https://vms.yoursite.local");
+      var mode = h("select", null, [["login", "VMS user name and password"], ["token", "Access token"], ["none", "No sign-in (VMS in dev mode)"]].map(function (o) {
+        return h("option", { value: o[0], selected: c.auth === o[0] ? "selected" : null }, o[1]); }));
+      var user = inp(c.username, "e.g. ai-worker"); user.setAttribute("autocomplete", "off");
+      var pass = inp(c.password, "VMS password", "password"); pass.setAttribute("autocomplete", "new-password");
+      var tok = inp(c.token, "Bearer token from the VMS", "password"); tok.setAttribute("autocomplete", "new-password");
+      var jobs = h("label", { class: "rowi" }, h("input", { type: "checkbox", checked: c.alerts_to_jobs !== false ? "checked" : null }), " New VMS alerts start jobs for the workers");
+      var loginBox = h("div", { class: "fgrid" }, field("User name", user, "A VMS user with the operator role"), field("Password", pass, c.password ? "Saved. Leave as is to keep it." : null));
+      var tokBox = h("div", { class: "fgrid" }, field("Access token", tok, c.token ? "Saved. Leave as is to keep it." : "Tokens from the VMS sign-in expire; a user name and password keeps working"));
+      function shown() { loginBox.style.display = mode.value === "login" ? "" : "none"; tokBox.style.display = mode.value === "token" ? "" : "none"; }
+      mode.onchange = shown; shown();
+      var res = h("div", { class: "cs" });
+      function body() { return { url: url.value.trim(), auth: mode.value, username: user.value.trim(), password: pass.value, token: tok.value.trim(), alerts_to_jobs: jobs.querySelector("input").checked }; }
+      function check() {
+        if (!url.value.trim()) return toast("Enter the VMS address", true);
+        res.className = "cs"; res.textContent = "Checking…";
+        return api("POST", "/api/integrations/vision-vms/test", body()).then(function (r) {
+          if (!r.ok) { res.className = "cs errt"; res.textContent = "✗ " + r.error; return; }
+          res.className = "cs okt";
+          res.textContent = "✓ Connected" + (r.user ? " as " + r.user : "") + (r.role ? " (" + r.role + ")" : "") + " · " + r.cameras + " cameras" + (r.version ? " · VMS " + r.version : "");
+        }).catch(function (e) { res.className = "cs errt"; res.textContent = "✗ " + e.message; });
+      }
+      var steps = h("ol", { class: "steps" },
+        h("li", null, "In the VMS, an admin adds a user for the workers (Users → Add, role operator). Operators can see cameras, acknowledge alerts and use devices."),
+        h("li", null, "Enter the VMS address and that user below, press Check, then Save."),
+        h("li", null, "Workers can then look at cameras, search video, handle alerts and sound sirens on their device list. New alerts start the matching workflow."));
+      var ov = overlay("VariPhi Vision VMS", "Your cameras and their AI, for the workers: live stills, AI events, alerts, smart search, PTZ and devices. Conveyors, cranes and power stay with people.", h("div", { class: "stack" },
+        steps,
+        h("div", { class: "fgrid" }, field("VMS address", url), field("Sign in with", mode)),
+        loginBox, tokBox, jobs,
+        h("div", { class: "rowi" }, h("button", { class: "btn", type: "button", onclick: check }, "Check")), res,
+        h("div", { class: "factions" },
+          h("button", { class: "btn primary", type: "button", onclick: function () {
+            if (!url.value.trim()) return toast("Enter the VMS address", true);
+            api("PUT", "/api/integrations/vision-vms", body()).then(function (st) { VS = st; toast("VariPhi Vision VMS is on · workers can use the cameras now"); ov.remove(); onDone && onDone(); }).catch(function (e) { toast(e.message, true); });
+          } }, "Save"),
+          h("button", { class: "btn", type: "button", onclick: function () { ov.remove(); } }, "Cancel"))));
+      if (c.url) check();
+    });
+  }
 
   // SUMI setup: API key → pick the call agent (and the omni agent for WhatsApp/email) → Save → try a call.
   function sumiForm(onDone) {
@@ -286,23 +328,24 @@
     var box = h("div", { class: "stack" }, "Loading…");
     var cat = "All";
     function load() {
-      return Promise.all([api("GET", "/api/integrations"), api("GET", "/api/integrations/sumi").catch(function () { return null; })])
-        .then(function (r) { SU = r[1]; draw(r[0]); }).catch(function (e) { box.textContent = e.message; });
+      return Promise.all([api("GET", "/api/integrations"), api("GET", "/api/integrations/sumi").catch(function () { return null; }), api("GET", "/api/integrations/vision-vms").catch(function () { return null; })])
+        .then(function (r) { SU = r[1]; VS = r[2]; draw(r[0]); }).catch(function (e) { box.textContent = e.message; });
     }
     load();
     function draw(I) {
       box.textContent = "";
-      // VariPhi's own products first: SUMI is built in; the others are on the way.
+      // VariPhi's own products first, built in.
       var vp = h("div", { class: "catalog vp" }, VARIPHI.map(function (v) {
-        var live = v.id === "sumi";
-        var st = live ? (SU && SU.ready ? "✓ Connected" + (SU.agent_name ? " · " + SU.agent_name : "") + (SU.last_24h ? " · " + SU.last_24h + " today" : "") : SU && SU.configured ? "Pick a call agent to finish" : "Set up") : "Coming soon";
-        return h("button", { class: "ccard" + (live ? "" : " soon"), type: "button", disabled: live ? null : "disabled", onclick: live ? function () { sumiForm(function () { load(); }); } : null },
-          h("div", { class: "ctop" }, h("span", { class: "clogo" }, h("img", { src: v.logo, alt: "" })), h("span", { class: "vendor" }, "VariPhi"), h("span", { class: "badge " + (live ? (SU && SU.ready ? "official" : "generic") : "soon") }, live ? (SU && SU.ready ? "on" : "built in") : "soon")),
+        var on, st;
+        if (v.id === "sumi") { on = SU && SU.ready; st = on ? "✓ Connected" + (SU.agent_name ? " · " + SU.agent_name : "") + (SU.last_24h ? " · " + SU.last_24h + " today" : "") : SU && SU.configured ? "Pick a call agent to finish" : "Set up"; }
+        else { on = VS && VS.ready; st = on ? "✓ Connected" + (VS.user ? " · " + VS.user : "") + (VS.alerts_24h ? " · " + VS.alerts_24h + (VS.alerts_24h === 1 ? " alert" : " alerts") + " today" : "") : VS && VS.configured ? "Finish sign-in" : "Set up"; }
+        return h("button", { class: "ccard", type: "button", onclick: function () { (v.id === "sumi" ? sumiForm : vmsForm)(function () { load(); }); } },
+          h("div", { class: "ctop" }, h("span", { class: "clogo" }, h("img", { src: v.logo, alt: "" })), h("span", { class: "vendor" }, "VariPhi"), h("span", { class: "badge " + (on ? "official" : "generic") }, on ? "on" : "built in")),
           h("b", null, v.name), h("span", { class: "csum" }, v.summary),
-          h("span", { class: "ctype" + (live && SU && SU.ready ? " okt" : "") }, st));
+          h("span", { class: "ctype" + (on ? " okt" : "") }, st));
       }));
       box.append(h("div", { class: "panel" }, h("h2", null, "VariPhi"),
-        h("div", { class: "sub" }, "VariPhi's own products, built into the platform. SUMI lets workers talk to people by phone, WhatsApp and email in their own language."), vp));
+        h("div", { class: "sub" }, "VariPhi's own products, built into the platform. Vision VMS gives workers your cameras and their AI; SUMI lets them talk to people by phone, WhatsApp and email."), vp));
       var cats = ["All"].concat(I.catalog.map(function (c) { return c.category; }).filter(function (c, i, a) { return a.indexOf(c) === i; }));
       var grid = h("div", { class: "catalog" });
       function drawGrid() {

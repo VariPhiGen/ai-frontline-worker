@@ -347,6 +347,7 @@ main{max-width:440px;padding:32px;text-align:center}h1{font-size:22px;margin:0 0
   }
 });
 pass("PUT", "/integrations/modules/:id", { adminOnly: true });
+pass("GET", "/integrations/vision-vms", { adminOnly: true }); pass("PUT", "/integrations/vision-vms", { adminOnly: true }); pass("POST", "/integrations/vision-vms/test", { adminOnly: true });
 pass("GET", "/integrations/sumi", { adminOnly: true }); pass("PUT", "/integrations/sumi", { adminOnly: true }); pass("POST", "/integrations/sumi/test", { adminOnly: true }); pass("POST", "/integrations/sumi/webhook", { adminOnly: true }); pass("POST", "/integrations/sumi/call", { adminOnly: true });
 pass("PUT", "/integrations/inboxes/:id", { adminOnly: true }); pass("DELETE", "/integrations/inboxes/:id", { adminOnly: true }); pass("POST", "/integrations/inboxes/test", { adminOnly: true }); pass("POST", "/live/link", { adminOnly: true });
 

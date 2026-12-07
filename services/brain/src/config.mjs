@@ -21,6 +21,8 @@ export const env = {
   eventLogToken: e.EVENT_LOG_TOKEN ?? "",
   publicUrl: (e.BRAIN_PUBLIC_URL ?? "").replace(/\/$/, ""),
   sumiApiKey: e.SUMI_API_KEY ?? "",
+  visionVmsUrl: e.VARIPHI_VMS_URL ?? "",
+  visionVmsToken: e.VARIPHI_VMS_TOKEN ?? "",
   chatPublicUrl: (e.CHAT_PUBLIC_URL ?? "").replace(/\/$/, ""),
   siteConfig: e.SITE_CONFIG ?? "/config/site.json",
   skillsDir: e.SKILLS_DIR ?? (existsSync("/skills") ? "/skills" : new URL("../../../skills", import.meta.url).pathname),

@@ -184,7 +184,10 @@
         "siren.*",
         "beacon.*",
         "pa.*",
-        "snapshot"
+        "snapshot",
+        "siren*",
+        "beacon*",
+        "strobe*"
       ],
       "learns_from": "Approved changes",
       "tools": [

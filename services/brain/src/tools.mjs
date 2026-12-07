@@ -349,6 +349,8 @@ function builtins(ctx) {
       run: async (i, c) => ctx.channels.send({ ...i, from: c.worker })
     },
 
+    // VariPhi Vision VMS (built in; only when it is set up in Settings → Integrations)
+    ...visionTools(ctx),
     // SUMI (built in; only when it is set up in Settings → Integrations)
     {
       name: "sumi_call", group: "sumi", title: "SUMI call", write: true, sumi: true,
@@ -400,6 +402,12 @@ function builtins(ctx) {
       input_schema: S({ camera: str("camera id, e.g. 14"), question: str("what to check") }, ["camera"]),
       safe_for_outside: true,
       run: async (i) => {
+        if (await ctx.vms?.ready()) {
+          const img = await ctx.vms.snapshot(i.camera);
+          return { __content: [
+            { type: "image", source: { type: "base64", media_type: img.type, data: img.bytes.toString("base64") } },
+            { type: "text", text: `Live still from camera ${i.camera} (VariPhi Vision VMS) at ${new Date().toISOString()}. ${i.question ?? ""}` }] };
+        }
         const snap = await mod(ctx.site, "vms", "/snapshot", "POST", { camera: i.camera });
         const base = moduleBase(ctx.site, "vms");
         const url = new URL(snap.url, base + "/").toString();
@@ -416,6 +424,51 @@ function builtins(ctx) {
         };
       }
     }
+  ];
+}
+
+// ── VariPhi Vision VMS tools ──
+function visionTools(ctx) {
+  const v = () => ctx.vms;
+  const qs = (o) => { const q = new URLSearchParams(); for (const [k, x] of Object.entries(o ?? {})) if (x != null && x !== "") q.set(k, String(x)); const t = q.toString(); return t ? `?${t}` : ""; };
+  const enc = encodeURIComponent;
+  const T = (name, title, description, input_schema, run, extra = {}) => ({ name, group: "vms", title, description, input_schema, run, vvms: true, ...extra });
+  return [
+    T("vms_cameras", "VMS cameras", "Cameras on the VariPhi Vision VMS: id/slug, name, status, location.", S({ enabled: { type: "boolean" }, limit: { type: "number" } }),
+      async (i) => v().api(`/api/cameras${qs({ enabled: i.enabled, limit: i.limit ?? 200 })}`), { safe_for_outside: true }),
+    T("vms_camera_health", "Camera health", "Health and uptime of one camera.", S({ camera: str("camera id or slug") }, ["camera"]),
+      async (i) => ({ health: await v().api(`/api/cameras/${enc(i.camera)}/health`), uptime: await v().api(`/api/cameras/${enc(i.camera)}/uptime`).catch(() => null) }), { safe_for_outside: true }),
+    T("vms_alerts", "VMS alerts", "Alerts raised by the VMS rules (newest first): which camera, rule, when, status.", S({ status: str("e.g. open"), camera: str("camera slug"), limit: { type: "number" } }),
+      async (i) => v().api(`/api/alerts${qs({ status: i.status, camera: i.camera, limit: i.limit ?? 50 })}`), { safe_for_outside: true }),
+    T("vms_alert_ack", "Acknowledge VMS alert", "Acknowledges an alert on the VMS (who and when are recorded there).", S({ alert_id: str("alert id"), note: str("optional note") }, ["alert_id"]),
+      async (i) => v().api(`/api/alerts/${enc(i.alert_id)}/ack`, { method: "POST", body: i.note ? { note: i.note } : {} }), { write: true }),
+    T("vms_alert_resolve", "Resolve VMS alert", "Marks an alert resolved on the VMS.", S({ alert_id: str("alert id"), note: str("what was done") }, ["alert_id"]),
+      async (i) => v().api(`/api/alerts/${enc(i.alert_id)}/resolve`, { method: "POST", body: i.note ? { note: i.note } : {} }), { write: true }),
+    T("vms_alert_hold", "Keep alert evidence", "Locks an alert's evidence so it is not deleted by retention.", S({ alert_id: str("alert id"), hold: { type: "boolean" } }, ["alert_id"]),
+      async (i) => v().api(`/api/alerts/${enc(i.alert_id)}/hold`, { method: "POST", body: { hold: i.hold !== false } }), { write: true }),
+    T("vms_events", "AI events", "AI events from the cameras (people, vehicles, zone entries, PPE…), newest first. from/to are ISO times with a timezone (e.g. 2026-12-07T09:00:00+05:30).", S({ camera: str("camera slug"), from: str("ISO time"), to: str("ISO time"), limit: { type: "number" } }),
+      async (i) => v().api(`/api/analytics/events${qs({ camera: i.camera, from: i.from, to: i.to, limit: i.limit ?? 50 })}`), { safe_for_outside: true }),
+    T("vms_events_summary", "AI events summary", "Counts across all matching AI events (by type and camera), for reports.", S({ camera: str("camera slug"), from: str("ISO time"), to: str("ISO time") }),
+      async (i) => v().api(`/api/analytics/events/summary${qs({ camera: i.camera, from: i.from, to: i.to })}`), { safe_for_outside: true }),
+    T("vms_people_count", "People in camera views", "Live occupancy per camera (people distribution).", S({}),
+      async () => v().api(`/api/analytics/people-distribution`), { safe_for_outside: true }),
+    T("vms_search", "Smart search", "Searches recorded video: kind person | vehicle | plate. filters is passed to the VMS as is (e.g. {plate:'MH12AB1234'}, {color:'red', type:'truck'}, {upper_color:'yellow'}), plus cameras and a time range.", S({ kind: str("person | vehicle | plate"), filters: { type: "object", additionalProperties: true }, cameras: { type: "array", items: { type: "string" } }, from: str("ISO time"), to: str("ISO time"), limit: { type: "number" } }, ["kind"]),
+      async (i) => v().api(`/api/search/${{ person: "people", people: "people", vehicle: "vehicles", vehicles: "vehicles", plate: "plates", plates: "plates" }[String(i.kind).toLowerCase()] ?? "people"}`, { method: "POST", body: { ...(i.filters ?? {}), ...(i.cameras ? { cameras: i.cameras } : {}), ...(i.from ? { from: i.from } : {}), ...(i.to ? { to: i.to } : {}), limit: i.limit ?? 20 } }), { safe_for_outside: true }),
+    T("vms_search_text", "Search video in words", "Searches recorded video with a sentence, e.g. 'person without helmet near gate 2 after 6 pm'.", S({ query: str("what to find") }, ["query"]),
+      async (i) => v().api(`/api/search/natural`, { method: "POST", body: { query: i.query } }), { safe_for_outside: true }),
+    T("vms_ptz_presets", "PTZ presets", "A PTZ camera's saved presets (name, token).", S({ camera: str("camera id or slug") }, ["camera"]),
+      async (i) => v().api(`/api/cameras/${enc(i.camera)}/ptz/presets`), { safe_for_outside: true }),
+    T("vms_ptz_goto", "Point PTZ camera", "Turns a PTZ camera to a saved preset (to look at something).", S({ camera: str("camera id or slug"), preset: str("preset token") }, ["camera", "preset"]),
+      async (i) => v().api(`/api/cameras/${enc(i.camera)}/ptz/presets/${enc(i.preset)}/goto`, { method: "POST", body: {} }), { write: true }),
+    T("vms_devices", "VMS devices", "Devices the VMS can operate (sirens, lights, relays via Home Assistant) and whether the bridge is up.", S({}),
+      async () => ({ devices: await v().api(`/api/peripherals`), bridge: await v().api(`/api/peripherals/bridge/health`).catch(() => null) }), { safe_for_outside: true }),
+    T("vms_device_command", "Operate VMS device", "Operates a VMS device by its slug (e.g. a siren or beacon), like an operator pressing its button; the VMS audits it. Only devices this worker may switch; conveyors, cranes and power isolation are always refused.", S({ device: str("device slug"), command: str("e.g. turn_on, turn_off"), args: { type: "object", additionalProperties: true } }, ["device", "command"]),
+      async (i) => {
+        if (/conveyor|crane|hoist|isolat|breaker|mcc|power|feeder|motor/i.test(`${i.device} ${i.command}`)) return { refused: true, note: `${i.device} looks like a conveyor, crane or power device. Workers never switch those; a person must.` };
+        return v().api(`/api/peripherals/${enc(i.device)}/command`, { method: "POST", body: { command: i.command, ...(i.args ?? {}) } });
+      }, { write: true }),
+    T("vms_evidence", "Evidence package", "Creates an evidence export on the VMS for an incident (cameras and a time range). Building and download happen on the VMS.", S({ title: str("what happened"), cameras: { type: "array", items: { type: "string" } }, from: str("ISO time"), to: str("ISO time") }, ["title", "cameras", "from", "to"]),
+      async (i) => v().api(`/api/evidence`, { method: "POST", body: { title: i.title, cameras: i.cameras, start: i.from, end: i.to } }), { write: true })
   ];
 }
 
@@ -609,8 +662,10 @@ export class Tools {
     await this.connectors.load();
     // SUMI built in replaces the SUMI module's tools; without it, its tools are left out.
     this.sumiReady = !!(await this.ctx.sumi?.ready().catch(() => false));
+    this.vmsReady = !!(await this.ctx.vms?.ready().catch(() => false));
     this.all = [...builtins(this.ctx), ...moduleTools(this.ctx), ...this.connectors.tools]
-      .filter((t) => (t.sumi ? this.sumiReady : !(this.sumiReady && t.group === "sumi")));
+      .filter((t) => (t.sumi ? this.sumiReady : !(this.sumiReady && t.group === "sumi")))
+      .filter((t) => (t.vvms ? this.vmsReady : !(this.vmsReady && t.group === "vms")));
     return this.all.length;
   }
   get(name) { return this.all.find((t) => t.name === name); }
@@ -625,6 +680,7 @@ export class Tools {
     const off = new Set((this.ctx.site.modules ?? []).filter((m) => !moduleConnected(this.ctx.site, m.id)).map((m) => m.id));
     if (off.has("vms")) off.add("vision");
     if (this.sumiReady) off.delete("sumi");
+    if (this.vmsReady) { off.delete("vms"); off.delete("vision"); }
     return this.all.filter((t) => (want.has(t.group) || want.has(t.name)) && !off.has(t.group));
   }
 
