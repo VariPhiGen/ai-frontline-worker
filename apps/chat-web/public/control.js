@@ -35,8 +35,17 @@
       h("div", { class: "grid4" },
         stat("Jobs today", stats.jobs_today != null ? stats.jobs_today : "—"), stat("Median alert → warning", fmt(stats.median_warn_s)),
         stat("Closed with proof", stats.closed_with_proof_pct != null ? stats.closed_with_proof_pct + " %" : "—"), stat("Being chased", st.followups.length)),
-      (st.approvals || []).length || (st.proposals || []).length ? h("div", { class: "panel attn" },
+      st.desk ? h("div", { class: "panel" },
+        h("div", { class: "row-h" }, h("div", null, h("h2", null, "Desk"),
+          h("div", { class: "sub" }, st.desk.summary.open + " open · " + st.desk.summary.waiting + " waiting on people · " + st.desk.summary.blocked + " need a person · " + st.desk.summary.closed + " closed today")),
+          h("div", { class: "btns" }, act("Open Desk", function () { U().show("desk"); })))) : null,
+      (st.approvals || []).length || (st.proposals || []).length || (st.desk && (st.desk.blocked.length || st.desk.unpicked.length)) ? h("div", { class: "panel attn" },
         h("h2", null, "Needs you"),
+        st.desk ? st.desk.blocked.concat(st.desk.unpicked).map(function (c) {
+          return h("div", { class: "card" }, h("div", { class: "ch" }, h("span", null, c.status === "blocked" ? "Case needs a person" : "Case not picked up yet" + (s.model.ok ? "" : " (no model: a person must handle it)")), h("span", { class: "mono" }, c.id)),
+            h("div", { class: "cb" }, h("div", { class: "ct sm" }, c.title)),
+            h("div", { class: "cf" }, act("Open case", function () { U().show("desk"); if (window.AFWDesk) window.AFWDesk.openCase(c.id); }, "primary")));
+        }) : null,
         (st.approvals || []).map(function (a) { return U().approvalCard(Object.assign({ worker: a.worker_id }, a)); }),
         (st.proposals || []).map(function (p) {
           return h("div", { class: "card" }, h("div", { class: "ch" }, h("span", null, "Proposed change · " + (p.workflow_id || "")), h("span", { class: "mono" }, p.id)),

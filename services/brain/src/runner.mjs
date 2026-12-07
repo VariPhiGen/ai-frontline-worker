@@ -313,7 +313,7 @@ export class Runner {
           }
           if (st.case_id) await this.ctx.desk.log(st.case_id, "ai:brain", "assigned", `${p.name} (${words(p.role)}): ${task}${via ? ` · told on ${via}` : " · could not message them"}`).catch(() => {});
           memo.job = `${id}:${p.id}`;
-          return { actor: `person:${p.id}`, result: `${p.name} · ${words(p.role)}${via ? ` · told on ${via}` : ""}` };
+          return { actor: `person:${p.name}`, result: `${p.name} · ${words(p.role)}${via ? ` · told on ${via}` : ""}` };
         }
         const job = await mod(site, "people", "/assign", "POST", { event_id: id, to: p.name, task: s.task ?? s.name, zone });
         memo.job = job.id;

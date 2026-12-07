@@ -22,7 +22,7 @@
     root.textContent = "";
     var pending = reviews.filter(function (r) { return r.status === "pending"; });
     var done = reviews.filter(function (r) { return r.status !== "pending"; }).slice(0, 12);
-    root.append(
+    root.append.apply(root, [
       h("div", null, h("h1", null, "Reviews"), h("p", { class: "lead" }, "When the model is not sure, a person decides. Every answer goes back to model training, and the threshold moves, so more alerts are handled automatically over time.")),
       models.length ? h("div", { class: "grid4" }, models.map(function (m) {
         return h("div", { class: "panel" }, h("b", null, m.model),
@@ -36,7 +36,7 @@
       done.length ? h("div", { class: "panel" }, h("h2", null, "Answered"), h("div", { class: "rows" }, done.map(function (r) {
         return h("div", { class: "rowi" }, h("span", { class: "chip" }, r.verdict === "confirmed" ? "Real" : r.verdict === "false_alarm" ? "False alarm" : r.status),
           h("div", { class: "grow" }, h("b", null, r.id + " "), h("small", { class: "mono" }, r.event_id + " · score " + r.score), h("br"), h("small", null, (r.decided_by ? "by " + r.decided_by : "") + (r.note ? " · " + r.note : ""))));
-      }))) : null);
+      }))) : null].filter(Boolean));
   }
 
   function card(r) {

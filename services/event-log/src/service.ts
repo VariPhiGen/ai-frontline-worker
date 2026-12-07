@@ -243,17 +243,24 @@ export class Service {
     const byRun = new Map<string, any[]>();
     for (const row of all) { if (!byRun.has(row.event_id)) byRun.set(row.event_id, []); byRun.get(row.event_id)!.push(row); }
     const specs = new Map<string, Spec>();
+    const names = await this.workerNames();
     const out = [];
     for (const h of r.rows) {
       const key = `${h.workflow_id}@${h.version}`;
       if (!specs.has(key)) specs.set(key, await this.getSpec(h.workflow_id, h.version));
-      out.push(await this.summarise(h, byRun.get(h.event_id) ?? [], specs.get(key)));
+      out.push(await this.summarise(h, byRun.get(h.event_id) ?? [], specs.get(key), names));
     }
     return out;
   }
 
   /** One History row: times to warn and close, owner, result. */
-  async summarise(h: any, preRows?: any[], preSpec?: Spec) {
+  /** Worker id → name, to show "Brain" rather than an id. */
+  async workerNames(): Promise<Map<string, string>> {
+    const r = await this.db.query(`SELECT id, name FROM workers`).catch(() => ({ rows: [] as any[] }));
+    return new Map(r.rows.map((w: any) => [w.id, w.name]));
+  }
+
+  async summarise(h: any, preRows?: any[], preSpec?: Spec, names?: Map<string, string>) {
     const spec = preSpec ?? await this.getSpec(h.workflow_id, h.version);
     const rows = preRows ?? await this.rows(h.event_id);
     const state = stateFromRows(rows);
@@ -267,7 +274,12 @@ export class Service {
     return {
       event_id: h.event_id, workflow_id: h.workflow_id, version: h.version, name: spec.name,
       zone: h.zone, opened_at: h.opened_at, trigger: h.trigger,
-      worker: rows.find((x: any) => x.actor?.startsWith("ai:"))?.actor?.slice(3) ?? null,
+      // The worker who ran the job: an "ai:" actor that is a worker, not the system that scored the alert (ai:vms, ai:training).
+      worker: (() => {
+        const sys = new Set(["vms", "training", "telemetry", "eventlog", ...((this.site as any).modules ?? []).map((m: any) => m.id)]);
+        const id = rows.map((x: any) => x.actor).find((a: string) => a?.startsWith("ai:") && !sys.has(a.slice(3)))?.slice(3) ?? null;
+        return id ? (names?.get(id) ?? id) : null;
+      })(),
       owner,
       warn_s: firstWarn ? Math.round((firstWarn - t0) / 1000) : null,
       close_s: closeRow ? Math.round((new Date(closeRow.ended_at ?? closeRow.created_at).getTime() - t0) / 1000) : null,

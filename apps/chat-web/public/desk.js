@@ -60,7 +60,8 @@
     var done = cs.filter(function (c) { return c.status === "done"; });
     var s = b.summary || {};
     var workers = (U().cfg().workers || []).map(function (w) { return w.id; });
-    root.append(
+    // Element.append would print a skipped (null) section as the word "null": leave those out.
+    root.append.apply(root, [
       h("div", { class: "dhead" }, h("div", null, h("h1", null, "Desk"), h("p", { class: "lead" }, "Every case your workers are on: what they are doing, who they are waiting for, what needs you. Answers from WhatsApp, Telegram, SUMI calls or here bring a case back to its worker.")),
         h("button", { class: "btn primary", type: "button", onclick: newCase }, "New case")),
       h("div", { class: "grid4" },
@@ -81,7 +82,7 @@
         admin() ? h("div", { class: "rowi" }, h("button", { class: "btn", type: "button", onclick: function () { report("handover"); } }, "Send handover now"), h("button", { class: "btn", type: "button", onclick: function () { report("standup"); } }, "Send stand-up now")) : null,
         notes.length ? h("div", { class: "rows" }, notes.slice(0, 4).map(function (n) {
           return h("details", { class: "dnote" }, h("summary", null, h("b", null, n.kind === "handover" ? "Handover" : n.kind === "weekly" ? "Weekly report" : "Stand-up"), " · " + ago(n.at) + (n.sent_to ? " · to " + n.sent_to : "")), h("pre", null, n.text));
-        })) : h("small", { class: "muted" }, "None sent yet.")));
+        })) : h("small", { class: "muted" }, "None sent yet."))].filter(Boolean));
   }
   function stat(n, label) { return h("div", { class: "panel" }, h("b", { class: "statn" }, String(n == null ? 0 : n)), h("small", { class: "muted" }, label)); }
   function decide(id, d) { api("POST", "/api/desk/lessons/" + encodeURIComponent(id), { decision: d }).then(function () { U().toast(d === "approve" ? "Lesson approved" : "Lesson rejected"); refresh(true); }).catch(function (e) { U().toast(e.message, true); }); }
