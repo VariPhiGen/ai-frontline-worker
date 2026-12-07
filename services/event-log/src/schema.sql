@@ -143,3 +143,12 @@ ALTER TABLE workers ADD COLUMN IF NOT EXISTS tools jsonb NOT NULL DEFAULT '[]'::
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS channels jsonb NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS policy jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+-- Telemetry rules added at runtime (by an admin or a worker); site.json rules stay fixed.
+CREATE TABLE IF NOT EXISTS telemetry_rules (
+  id         text PRIMARY KEY,
+  rule       jsonb NOT NULL,
+  created_by text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS telemetry_readings_asset_metric_ts ON telemetry_readings (asset, metric, ts DESC);

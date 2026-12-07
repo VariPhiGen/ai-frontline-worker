@@ -6,6 +6,11 @@
 // A new integration = a connector here: a manifest (what it is, its channels, capabilities) and an adapter
 // (endpoints(), send()). Nothing in workers, workflows or the Edit worker screen changes.
 import { activity } from "./db.mjs";
+import nodemailer from "nodemailer";
+
+const digits = (x) => String(x ?? "").replace(/[^\d]/g, "");
+/** The number with the site's country code, digits only (Gupshup and SMS gateways take 91XXXXXXXXXX). */
+const intl = (x, cc = "91") => { const d = digits(x); return d.length === 10 ? cc + d : d; };
 
 /** Built-in connectors. `endpoints()` lists what each can deliver through; `send()` delivers one message or call. */
 export function connectors(ctx) {
@@ -67,6 +72,100 @@ export function connectors(ctx) {
         return ctx.sumiAgents.create("*", { channel, language, persona, gender, by });
       }
     },
+    // ── Connectors added by settings alone: each lists its fields; the app draws the form from them ──
+    slack: {
+      name: "Slack", channels: ["slack"], capabilities: ["send"],
+      fields: [{ key: "token", label: "Bot token (xoxb-…)", secret: true, required: true }, { key: "default_channel", label: "Default channel, e.g. #plant-ops" }],
+      help: "Create a Slack app, add the chat:write and users:read.email scopes, install it, and paste its bot token. People are reached by their email in People, or a channel like #ops.",
+      cfg: async () => (await ctx.settings.get()).channels.slack ?? {},
+      async ready() { return !!(await this.cfg()).token; },
+      async endpoints() { return (await this.ready()) ? [{ id: "slack:bot", vendor_id: "bot", name: "Slack bot", channels: ["slack"], kind: "bot" }] : []; },
+      async api(method, body) {
+        const c = await this.cfg();
+        const r = await fetch(`${process.env.SLACK_API_BASE || "https://slack.com/api"}/${method}`, { method: "POST", headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+        const d = await r.json().catch(() => ({}));
+        if (!d.ok) throw new Error(`Slack ${method}: ${d.error ?? r.status}`);
+        return d;
+      },
+      async send({ person, to, text }) {
+        const c = await this.cfg();
+        let target = person?.slack || (/^[#@CUG]/.test(String(to ?? "")) ? String(to) : null);
+        if (!target && person?.email) target = (await this.api("users.lookupByEmail", { email: person.email }).catch(() => null))?.user?.id;
+        target ||= c.default_channel;
+        if (!target) throw Object.assign(new Error(`${person?.name ?? to} has no Slack account (add their email in People)`), { skip: true });
+        const d = await this.api("chat.postMessage", { channel: target, text: person && target === c.default_channel ? `${person.name}: ${text}` : text });
+        return { sent: true, via: "slack", to: target, message_ids: [d.ts] };
+      }
+    },
+    teams: {
+      name: "Microsoft Teams", channels: ["teams"], capabilities: ["send"],
+      fields: [{ key: "webhooks", label: "Channel webhooks, one per line: name = URL", type: "lines", secret: true, required: true }],
+      help: "In a Teams channel, add a Workflows (or Incoming Webhook) connection that posts to the channel, and paste its URL. Messages for a person are posted in the channel with their name.",
+      cfg: async () => (await ctx.settings.get()).channels.teams ?? {},
+      hooks: async function () { return String((await this.cfg()).webhooks ?? "").split("\n").map((l) => l.split("=")).filter((p) => p.length >= 2 && p[0].trim()).map(([n, ...u]) => ({ name: n.trim(), url: u.join("=").trim() })).filter((h) => /^https:\/\//.test(h.url) || /^http:\/\/(127\.0\.0\.1|localhost)/.test(h.url)); },
+      async ready() { return (await this.hooks()).length > 0; },
+      async endpoints() { return (await this.hooks()).map((h) => ({ id: `teams:${h.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, vendor_id: h.name, name: `Teams · ${h.name}`, channels: ["teams"], kind: "channel" })); },
+      async send({ endpoint, person, to, text }) {
+        const h = (await this.hooks()).find((x) => x.name === endpoint.vendor_id);
+        if (!h) throw new Error(`Teams channel ${endpoint.vendor_id} is not set up`);
+        const body = { type: "message", attachments: [{ contentType: "application/vnd.microsoft.card.adaptive", content: { type: "AdaptiveCard", $schema: "http://adaptivecards.io/schemas/adaptive-card.json", version: "1.4",
+          body: [...(person || to ? [{ type: "TextBlock", text: `For ${person?.name ?? to}`, weight: "Bolder", wrap: true }] : []), { type: "TextBlock", text, wrap: true }] } }] };
+        const r = await fetch(h.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+        if (!r.ok) throw new Error(`Teams ${r.status}: ${(await r.text()).slice(0, 200)}`);
+        return { sent: true, via: "teams", to: h.name };
+      }
+    },
+    smtp: {
+      name: "Email (SMTP)", channels: ["email"], capabilities: ["send"],
+      fields: [{ key: "host", label: "SMTP server", required: true }, { key: "port", label: "Port (587 or 465)" }, { key: "user", label: "User" }, { key: "password", label: "Password", secret: true },
+        { key: "from", label: "From address, e.g. AI Worker <ops@company.com>", required: true }],
+      help: "Any mail server: Microsoft 365 (smtp.office365.com, 587), Google Workspace (smtp.gmail.com, 465, app password), Zoho, or the site's own.",
+      cfg: async () => (await ctx.settings.get()).channels.smtp ?? {},
+      async ready() { const c = await this.cfg(); return !!(c.host && c.from); },
+      async endpoints() { const c = await this.cfg(); return (await this.ready()) ? [{ id: "smtp:main", vendor_id: "main", name: `Email from ${c.from}`, channels: ["email"], kind: "mailbox" }] : []; },
+      async send({ person, to, text, worker, from, event_id }) {
+        const c = await this.cfg();
+        const addr = person?.email ?? (/@/.test(String(to)) ? String(to) : null);
+        if (!addr) throw Object.assign(new Error(`${person?.name ?? to} has no email in People`), { skip: true });
+        const port = Number(c.port || 587);
+        const mail = nodemailer.createTransport({ host: c.host, port, secure: port === 465, auth: c.user ? { user: c.user, pass: c.password } : undefined, connectionTimeout: 15000 });
+        const subject = `${from?.name ?? worker ?? "AI Frontline Worker"}${event_id ? ` · ${event_id}` : ""}: ${text.split(/[.\n]/)[0].slice(0, 70)}`;
+        const r = await mail.sendMail({ from: c.from, to: addr, subject, text });
+        return { sent: true, via: "email", to: addr, message_ids: [r.messageId] };
+      }
+    },
+    gupshup: {
+      name: "Gupshup (WhatsApp and SMS)", channels: ["whatsapp", "sms"], capabilities: ["send"],
+      fields: [{ key: "api_key", label: "WhatsApp: API key", secret: true }, { key: "source", label: "WhatsApp: business number (91…)" }, { key: "app_name", label: "WhatsApp: app name" },
+        { key: "sms_userid", label: "SMS: Enterprise user ID" }, { key: "password", label: "SMS: password", secret: true }, { key: "sms_entity_id", label: "SMS: DLT entity ID (optional)" }],
+      help: "WhatsApp through your Gupshup app (messages outside 24 hours of the person's last reply need an approved template), SMS through Gupshup Enterprise with DLT templates.",
+      cfg: async () => (await ctx.settings.get()).channels.gupshup ?? {},
+      async ready() { const c = await this.cfg(); return !!((c.api_key && c.source) || (c.sms_userid && c.password)); },
+      async endpoints() {
+        const c = await this.cfg(), out = [];
+        if (c.api_key && c.source) out.push({ id: "gupshup:whatsapp", vendor_id: "whatsapp", name: `Gupshup WhatsApp ${c.source}`, channels: ["whatsapp"], kind: "number" });
+        if (c.sms_userid && c.password) out.push({ id: "gupshup:sms", vendor_id: "sms", name: "Gupshup SMS", channels: ["sms"], kind: "sender" });
+        return out;
+      },
+      async send({ endpoint, person, to, text }) {
+        const c = await this.cfg();
+        const cc = (await ctx.sumi?.cfg().catch(() => ({})))?.country_code || "91";
+        const number = intl(endpoint.vendor_id === "whatsapp" ? (person?.whatsapp || person?.phone || to) : (person?.phone || person?.whatsapp || to), cc);
+        if (number.length < 10) throw Object.assign(new Error(`${person?.name ?? to} has no mobile number`), { skip: true });
+        if (endpoint.vendor_id === "whatsapp") {
+          const form = new URLSearchParams({ channel: "whatsapp", source: digits(c.source), destination: number, "src.name": c.app_name ?? "", message: JSON.stringify({ type: "text", text }) });
+          const r = await fetch(`${process.env.GUPSHUP_API_BASE || "https://api.gupshup.io"}/wa/api/v1/msg`, { method: "POST", headers: { apikey: c.api_key, "content-type": "application/x-www-form-urlencoded" }, body: form, signal: AbortSignal.timeout(15000) });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok || d.status === "error") throw new Error(`Gupshup WhatsApp ${r.status}: ${d.message ?? JSON.stringify(d).slice(0, 160)}`);
+          return { sent: true, via: "gupshup:whatsapp", to: number, message_ids: [d.messageId] };
+        }
+        const q = new URLSearchParams({ method: "SendMessage", send_to: number, msg: text.slice(0, 900), msg_type: "TEXT", userid: c.sms_userid, auth_scheme: "plain", password: c.password, v: "1.1", format: "text", ...(c.sms_entity_id ? { principalEntityId: c.sms_entity_id } : {}) });
+        const r = await fetch(`${process.env.GUPSHUP_SMS_BASE || "https://enterprise.smsgupshup.com"}/GatewayAPI/rest?${q}`, { signal: AbortSignal.timeout(15000) });
+        const t = (await r.text()).trim();
+        if (!r.ok || !/^success/i.test(t)) throw new Error(`Gupshup SMS: ${t.slice(0, 160)}`);
+        return { sent: true, via: "gupshup:sms", to: number, message_ids: [t.split("|")[2]?.trim()] };
+      }
+    },
     voice: {
       name: "Platform voice", channels: ["pa"], capabilities: ["send"],
       async ready() { return ((await ctx.settings.get()).voice ?? {}).enabled !== false; },
@@ -79,11 +178,23 @@ export function connectors(ctx) {
   };
 }
 
-export const CHANNEL_LABELS = { call: "Phone call", whatsapp: "WhatsApp", telegram: "Telegram", sms: "SMS", email: "Email", rcs: "RCS", pa: "PA announcement" };
+export const CHANNEL_LABELS = { call: "Phone call", whatsapp: "WhatsApp", telegram: "Telegram", sms: "SMS", email: "Email", rcs: "RCS", slack: "Slack", teams: "Microsoft Teams", pa: "PA announcement" };
 
 export class Router {
   constructor(ctx) { this.ctx = ctx; this.connectors = connectors(ctx); }
   get db() { return this.ctx.db; }
+
+  /** Saves a connector's own settings (the fields it lists), then refreshes endpoints and default routes. */
+  async connect(id, values, by) {
+    const c = this.connectors[id];
+    if (!c?.fields) throw Object.assign(new Error("This integration is set up in Settings → Integrations"), { status: 422 });
+    const keep = Object.fromEntries(c.fields.map((f) => [f.key, values?.[f.key] ?? ""]));
+    const cur = (await this.ctx.settings.get()).channels;
+    await this.ctx.settings.save("channels", { ...cur, [id]: keep }, by);
+    await activity(this.db, null, "channels", `${c.name} ${(await c.ready().catch(() => false)) ? "connected" : "settings saved"}${by ? ` by ${by}` : ""}`);
+    await this.sync();
+    return this.overview();
+  }
 
   // ── Endpoints ──
   /** Refreshes the endpoint list from every connected integration. Endpoints that disappear are marked gone. */
@@ -138,17 +249,27 @@ export class Router {
     const c = await this.ctx.sumi?.cfg().catch(() => ({})) ?? {};
     const live = (pred) => eps.filter((e) => e.status !== "gone" && pred(e)).map((e) => e.id);
     const want = {
-      whatsapp: [...live((e) => e.connector === "whatsapp_cloud"), ...live((e) => e.kind === "omni"), ...live((e) => e.connector === "sumi" && e.kind === "agent" && e.channels.includes("whatsapp"))],
+      whatsapp: [...live((e) => e.connector === "whatsapp_cloud"), ...live((e) => e.connector === "gupshup" && e.channels.includes("whatsapp")), ...live((e) => e.kind === "omni"), ...live((e) => e.connector === "sumi" && e.kind === "agent" && e.channels.includes("whatsapp"))],
+      slack: live((e) => e.connector === "slack"), teams: live((e) => e.connector === "teams").slice(0, 1),
       telegram: live((e) => e.connector === "telegram"),
       call: [...live((e) => e.connector === "sumi" && e.vendor_id === c.agent_id), ...live((e) => e.connector === "sumi" && e.kind === "agent" && e.channels.includes("call") && e.vendor_id !== c.agent_id)].slice(0, 2),
-      email: [...live((e) => e.kind === "omni"), ...live((e) => e.kind === "agent" && e.channels.includes("email"))],
-      sms: [...live((e) => e.kind === "omni"), ...live((e) => e.kind === "agent" && e.channels.includes("sms"))],
+      email: [...live((e) => e.connector === "smtp"), ...live((e) => e.kind === "omni"), ...live((e) => e.kind === "agent" && e.channels.includes("email"))],
+      sms: [...live((e) => e.connector === "gupshup" && e.channels.includes("sms")), ...live((e) => e.kind === "omni"), ...live((e) => e.kind === "agent" && e.channels.includes("sms"))],
       rcs: live((e) => e.kind === "agent" && e.channels.includes("rcs")),
       pa: live((e) => e.connector === "voice")
     };
-    const have = new Set((await this.routes()).filter((r) => !r.language && !r.purpose && !r.zone && !r.worker).map((r) => r.channel));
+    const general = (await this.routes()).filter((r) => !r.language && !r.purpose && !r.zone && !r.worker);
+    const have = new Set(general.map((r) => r.channel));
+    const gone = new Set(eps.filter((e) => e.status === "gone").map((e) => e.id));
     let n = 0;
     for (const [channel, endpoints] of Object.entries(want)) if (endpoints.length && !have.has(channel)) { await this.setRoute({ channel, endpoints: [...new Set(endpoints)], note: "set up automatically" }, "platform"); n++; }
+    // Rules the platform made itself follow what is connected: gone integrations drop out, newly connected ones join at the end.
+    // Rules a person made or changed are left as they are.
+    for (const r of general) {
+      if (r.note !== "set up automatically" || !want[r.channel]) continue;
+      const next = [...new Set([...r.endpoints.filter((id) => !gone.has(id)), ...want[r.channel]])];
+      if (next.length && JSON.stringify(next) !== JSON.stringify(r.endpoints)) { await this.setRoute({ ...r, endpoints: next }, "platform"); n++; }
+    }
     return n;
   }
 
@@ -296,7 +417,9 @@ export class Router {
 
   async overview() {
     const out = [];
-    for (const [id, c] of Object.entries(this.connectors)) out.push({ id, name: c.name, channels: c.channels, capabilities: c.capabilities, ready: await c.ready().catch(() => false) });
+    const pub = (await this.ctx.settings.publicView()).channels ?? {};
+    for (const [id, c] of Object.entries(this.connectors)) out.push({ id, name: c.name, channels: c.channels, capabilities: c.capabilities, ready: await c.ready().catch(() => false),
+      fields: c.fields ?? null, help: c.help ?? null, values: c.fields ? pub[id] ?? {} : undefined });
     const today = (await this.db.query(`SELECT endpoint, status, count(*)::int n FROM channel_deliveries WHERE at > date_trunc('day', now()) GROUP BY endpoint, status`).catch(() => ({ rows: [] }))).rows;
     const status = [];
     for (const channel of Object.keys(CHANNEL_LABELS)) {

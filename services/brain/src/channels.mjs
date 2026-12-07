@@ -166,6 +166,22 @@ export class Channels {
     return text2;
   }
 
+  // ── Photos ──────────────────────────────────────────────
+  /** A WhatsApp or Telegram photo: saved as proof, then the person's worker looks at it (a meter, a defect, a finished job). */
+  async photo({ channel, externalId, name, fetch, mime, caption }) {
+    const c = await this.cfg();
+    const def = channel === "telegram" ? c.telegram.default_worker : c.whatsapp.default_worker;
+    const who = await this.contact(channel, externalId, name, def || "brain");
+    const reply = (t) => this.send({ channel, to: String(externalId), text: t });
+    if (!who.allowed && !c.open) return this.inbound({ channel, externalId, name, text: caption ?? "(photo)", reply });
+    const p = await this.ctx.field.inboundPhoto({ channel, externalId, name, fetch, mime, caption });
+    const workerId = who.worker_id || def || "brain";
+    const out = await this.ctx.agent.run({ workerId, text: p.text, images: p.images, channel, externalId: String(externalId), author: name ?? String(externalId),
+      threadId: `${channel}-${externalId}-${workerId}`.replace(/[^\w-]/g, "_") });
+    await reply(out.text || "Photo saved.");
+    return out.text;
+  }
+
   // ── Voice notes ─────────────────────────────────────────
   /** A WhatsApp or Telegram voice note: transcribe it, show what was heard, then treat it like a typed message. */
   async voiceNote({ channel, externalId, name, fetchAudio, mime }) {
@@ -252,7 +268,8 @@ export class Channels {
         const v = ch.value ?? {};
         const names = Object.fromEntries((v.contacts ?? []).map((c) => [c.wa_id, c.profile?.name]));
         for (const m of v.messages ?? []) {
-          out.push({ from: m.from, name: names[m.from], type: m.type, audio_id: m.audio?.id ?? null, mime: m.audio?.mime_type ?? null, text: m.type === "text" ? m.text?.body : m.type === "button" ? m.button?.text : m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? null, id: m.id,
+          const img = m.type === "image" ? m.image : m.type === "document" && /^image\//.test(m.document?.mime_type ?? "") ? m.document : null;
+          out.push({ from: m.from, name: names[m.from], type: m.type, audio_id: m.audio?.id ?? null, mime: m.audio?.mime_type ?? img?.mime_type ?? null, image_id: img?.id ?? null, caption: img?.caption ?? null, text: m.type === "text" ? m.text?.body : m.type === "button" ? m.button?.text : m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? null, id: m.id,
             payload: m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id ?? m.button?.payload ?? null });
         }
       }

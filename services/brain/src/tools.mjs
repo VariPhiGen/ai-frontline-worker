@@ -17,10 +17,10 @@ const MAX_RESULT = 12000;
 
 /** Tool groups each kind of worker gets when its "tools" list is empty. */
 export const KIND_TOOLS = {
-  brain: ["integrations", "voice", "code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors", "foundry"],
-  manager: ["integrations", "code", "reports", "web", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines", "foundry"],
-  follow_up: ["code", "reports", "enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
-  watch: ["voice", "code", "reports", "enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups", "foundry"],
+  brain: ["integrations", "field", "workforce", "voice", "code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors", "foundry"],
+  manager: ["integrations", "field", "workforce", "telemetry", "code", "reports", "web", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines", "foundry"],
+  follow_up: ["field", "workforce", "code", "reports", "enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
+  watch: ["field", "workforce", "voice", "code", "reports", "enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups", "foundry"],
   inspector: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "training", "foundry"]
 };
 // Older saves used other names. "sandbox" and "documents" were Claude-side; they now mean the platform's own.
@@ -46,7 +46,9 @@ export const GROUPS = {
   channels: "Send WhatsApp, Telegram, calls, email",
   sumi: "SUMI: calls and messages in local languages",
   vision: "Look at camera stills",
-  telemetry: "Machine readings",
+  telemetry: "Machine readings: live plant data (MQTT, Modbus), alert rules",
+  field: "Field work: photos as proof, meter readings, phone checklists, weather and heat stress",
+  workforce: "Attendance (who is in) and shared calendars",
   connectors: "Outside systems (OpenAPI / MCP)",
   directory: "People directory",
   skills: "Skills (load know-how; propose new skills)",
@@ -355,9 +357,109 @@ function builtins(ctx) {
     // Channels
     {
       name: "send_message", group: "channels", title: "Send message", write: true,
-      description: "Sends a message now. channel: whatsapp | telegram | call | email. 'to' is a person's name from the roster, a phone number (+91…), or a Telegram chat id. Calls and local-language voice go through Sumi.",
-      input_schema: S({ channel: { type: "string", enum: ["whatsapp", "telegram", "call", "email"] }, to: str("person, number or chat id"), text: str("message"), language: str("hi, en, gu, ta…"), event_id: str("related job") }, ["channel", "to", "text"]),
+      description: "Sends a message now on a channel: whatsapp, call, sms, email, telegram, slack, teams. 'to' is a person's name from People (best: their numbers and email are used), a phone number (+91…), an email address, or a Slack channel (#ops). The platform picks the integration for the channel (Settings → Channels and routing). A channel nobody has set up says so; channel_ensure sets it up.",
+      input_schema: S({ channel: { type: "string", enum: ["whatsapp", "call", "sms", "email", "telegram", "slack", "teams"] }, to: str("person, number or chat id"), text: str("message"), language: str("hi, en, gu, ta…"), event_id: str("related job") }, ["channel", "to", "text"]),
       run: async (i, c) => ctx.channels.send({ ...i, from: c.worker })
+    },
+
+    // ── Live plant data ──
+    {
+      name: "plant_live", group: "telemetry", title: "Live plant values",
+      description: "Latest value of every machine reading the platform has (MQTT, Modbus, sensors, meter readings, site weather), optionally for one asset (part of its name). Use telemetry_get for the history of one metric.",
+      input_schema: S({ asset: str("asset name or part of it, e.g. dg1") }),
+      run: async (i) => ctx.plant.live(i), safe_for_outside: true
+    },
+    {
+      name: "plant_read", group: "telemetry", title: "Read a Modbus point now",
+      description: "Reads a Modbus point (asset.metric) or all points of an asset right now from the device, instead of waiting for the next poll.",
+      input_schema: S({ point: str("asset.metric, or an asset for all its points") }, ["point"]),
+      run: async (i) => ctx.plant.readNow(i.point)
+    },
+    {
+      name: "telemetry_rules", group: "telemetry", title: "Alert rules on readings",
+      description: "The rules that watch machine readings (threshold, state change, rate) and which are open now. When a rule opens, its workflow runs, or a case opens on the Desk.",
+      input_schema: S({}), run: async () => el("/api/telemetry/rules")
+    },
+    {
+      name: "telemetry_rule_set", group: "telemetry", title: "Add or change an alert rule", write: true,
+      description: "Watches a reading. threshold: op (>, <, >=, <=) and value, optionally for_s (held that long). state_change: from and to. rate: per_min rise. cooldown_s stops repeats (default 600). workflow_id runs that workflow when it opens; without one, the alert becomes a case. Check the asset and metric names with plant_live first.",
+      input_schema: S({ id: str("short id, e.g. dg1_oil_hot"), asset: str("asset"), metric: str("metric"), kind: { type: "string", enum: ["threshold", "state_change", "rate"] }, op: { type: "string", enum: [">", "<", ">=", "<="] }, value: { type: "number" },
+        for_s: { type: "number" }, from: str("state before"), to: str("state after"), per_min: { type: "number" }, cooldown_s: { type: "number" }, severity: { type: "string", enum: ["low", "medium", "high", "critical"] }, workflow_id: str("workflow to run") }, ["id", "asset", "metric"]),
+      run: async (i, c) => el(`/api/telemetry/rules/${encodeURIComponent(i.id)}`, "PUT", { ...i, created_by: c.worker?.id })
+    },
+    {
+      name: "telemetry_rule_delete", group: "telemetry", title: "Remove an alert rule", write: true,
+      description: "Removes a saved alert rule (rules in the site file stay).", input_schema: S({ id: str("rule id") }, ["id"]),
+      run: async (i) => el(`/api/telemetry/rules/${encodeURIComponent(i.id)}`, "DELETE")
+    },
+
+    // ── Field work ──
+    {
+      name: "meter_record", group: "field", title: "Record a reading", write: true,
+      description: "Saves a reading as machine data (it then shows in plant_live and alert rules see it). Use it for a meter, gauge or display read from a photo (pass photo_id from the message) or told by a person. Read the number back to the person if the photo is unclear; never guess digits.",
+      input_schema: S({ asset: str("asset, e.g. dg1, main_meter, boiler_2"), metric: str("e.g. kwh, pressure_bar, level_pct, hours"), value: { type: "number" }, photo_id: str("ph_… from the message"), note: str("what was read") }, ["asset", "metric", "value"]),
+      run: async (i, c) => {
+        const asset = String(i.asset).toLowerCase().replace(/[^a-z0-9_.-]+/g, "_"), metric = String(i.metric).toLowerCase().replace(/[^a-z0-9_.-]+/g, "_");
+        const r = await el("/api/telemetry/ingest", "POST", [{ asset, metric, value: i.value }]);
+        if (i.photo_id) await ctx.field.attach(i.photo_id, { note: `${asset}.${metric} = ${i.value}${i.note ? ` (${i.note})` : ""}` }).catch(() => {});
+        return { saved: `${asset}.${metric} = ${i.value}`, alerts: (r.transitions ?? []).map((t) => t.detail) };
+      }
+    },
+    {
+      name: "photos_recent", group: "field", title: "Recent photos", description: "Photos people sent (WhatsApp, Telegram, checklists), newest first, with links.",
+      input_schema: S({ person: str("name"), case_id: str("case"), limit: { type: "number" } }), run: async (i) => ctx.field.photos(i)
+    },
+    {
+      name: "photo_attach", group: "field", title: "Add a photo to a case", write: true,
+      description: "Adds a photo to a case as evidence (before/after, damage, a finished job), with a note.",
+      input_schema: S({ photo_id: str("ph_…"), case_id: str("case id"), note: str("what it shows") }, ["photo_id"]), run: async (i) => ctx.field.attach(i.photo_id, i)
+    },
+    {
+      name: "checklist_list", group: "field", title: "Checklists", description: "Saved checklists (inspections, permits, start-up, handover) and their items.",
+      input_schema: S({}), run: async () => ctx.field.checklists()
+    },
+    {
+      name: "checklist_save", group: "field", title: "Make or change a checklist", write: true,
+      description: "Saves a checklist people fill on their phone. Items: { text, kind: yes_no | number | photo | text, expect: yes|no (for yes_no), min, max, unit (for number), photo: true to need a photo, required }. Plain strings become yes/no items. Show the items to the person and save after they agree.",
+      input_schema: S({ name: str("e.g. Forklift daily check"), zone: str("zone"), items: { type: "array", items: { anyOf: [{ type: "string" }, { type: "object", additionalProperties: true }] } } }, ["name", "items"]),
+      run: async (i, c) => ctx.field.saveChecklist(i, c.worker?.id)
+    },
+    {
+      name: "checklist_send", group: "field", title: "Send a checklist link", write: true,
+      description: "Sends a person a phone link to fill a checklist (with photos). Their answers come back here; any finding (a 'no', a number out of range) becomes an alert: field/checklist_finding. Without 'to', it only makes the link.",
+      input_schema: S({ checklist: str("name or id"), to: str("person from People"), channel: { type: "string", enum: ["whatsapp", "sms", "telegram", "email", "slack", "teams"] }, case_id: str("case it belongs to"), hours: { type: "number", description: "link valid for (default 24)" } }, ["checklist"]),
+      run: async (i, c) => ctx.field.send({ ...i, worker: c.worker?.id })
+    },
+    {
+      name: "checklist_results", group: "field", title: "Checklist results", description: "Filled and open checklists: who, when, findings, missing items.",
+      input_schema: S({ status: { type: "string", enum: ["open", "done"] }, checklist: str("name"), limit: { type: "number" } }), run: async (i) => ctx.field.runs(i)
+    },
+    {
+      name: "weather_now", group: "field", title: "Site weather and heat stress",
+      description: "Weather at the site now and for 12 hours: heat index with the work/rest band and advice, thunderstorms, wind gusts for cranes and work at height.",
+      input_schema: S({}), run: async () => ctx.field.weather(), safe_for_outside: true
+    },
+
+    // ── People systems ──
+    {
+      name: "attendance_today", group: "workforce", title: "Who is in today",
+      description: "From attendance punches: who is in now, who has left, and who is on shift but has not punched in. Filter by zone or shift.",
+      input_schema: S({ zone: str("zone"), shift: str("shift name") }), run: async (i) => ctx.workforce.today(i)
+    },
+    {
+      name: "attendance_record", group: "workforce", title: "Record a punch", write: true,
+      description: "Records an in or out for a person when the machine missed it (a supervisor says so). Say who told you in the note.",
+      input_schema: S({ person: str("name from People"), kind: { type: "string", enum: ["in", "out"] }, at: str("time, e.g. 2026-12-07 06:05; default now"), note: str("who said so") }, ["person", "kind"]),
+      run: async (i, c) => {
+        const p = await ctx.people.get(i.person);
+        if (!p) throw Object.assign(new Error(`${i.person} is not in People`), { status: 404 });
+        return ctx.workforce.ingest([{ employee_id: p.employee_id ?? p.id, name: p.name, type: i.kind, time: i.at ?? new Date().toISOString(), note: i.note, by: c.worker?.id }], "manual");
+      }
+    },
+    {
+      name: "calendar_events", group: "workforce", title: "Calendar",
+      description: "Events from the site's shared calendars (shutdowns, maintenance windows, audits, holidays, leave): next 7 days by default, or a range, or a search.",
+      input_schema: S({ calendar: str("calendar name"), from: str("start date"), to: str("end date"), q: str("search text") }), run: async (i) => ctx.workforce.events(i)
     },
 
     // VariPhi Vision VMS (built in; only when it is set up in Settings → Integrations)
@@ -469,7 +571,7 @@ function builtins(ctx) {
       description: "Adds a person to People so workers can reach them. Mandatory: name, role, mobile number with country code, language. Before calling, ask the user for anything mandatory you do not know: never guess a number or a role. Also offer the useful extras (zone, shift, WhatsApp if different, email, first channel, which workers may reach them). Call once with confirmed false: you get back what is missing (with the questions to ask) or a summary. Show the summary, ask the user to confirm, then call again with confirmed true.",
       input_schema: S({ name: str("full name"), role: str("e.g. shift_in_charge, supervisor, ops_head, technician"), phone: str("mobile with country code, e.g. +91 98765 43210"), language: str("e.g. Hindi, English, Gujarati"),
         zone: str("zone or area, or all"), shift: str("shift name (A) or hours (06:00-14:00)"), whatsapp: str("if different from the phone"), email: str("email"), telegram: str("Telegram chat id"),
-        channels: { type: "array", items: { type: "string", enum: ["whatsapp", "call", "telegram", "email"] }, description: "order to try" }, workers: { type: "array", items: { type: "string" }, description: "worker ids that may reach them; empty = all" },
+        channels: { type: "array", items: { type: "string", enum: ["whatsapp", "call", "sms", "telegram", "email", "slack", "teams"] }, description: "order to try" }, employee_id: str("ID in the HRMS or attendance system, if known"), workers: { type: "array", items: { type: "string" }, description: "worker ids that may reach them; empty = all" },
         notes: str("anything else"), confirmed: { type: "boolean", description: "true only after the user confirmed the summary" } }),
       run: async (i, c) => {
         const { confirmed, ...p } = i;

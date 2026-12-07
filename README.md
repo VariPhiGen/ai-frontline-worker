@@ -47,8 +47,16 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - **Quality test:** 30 real tasks run as a test with nothing sent or changed, scored right-first-time with cost per task, so cheaper never quietly becomes worse.
 - **Workers never name the model behind them;** they speak only as themselves.
 
+**Field and plant: what a real frontline worker needs**
+- **Live plant data:** MQTT topics and Modbus TCP points (PLCs, energy meters, DG controllers, RS485 devices through a gateway) stream into the platform, read-only. Workers see live values; **alert rules** ("DG1 oil above 95 for a minute") are added in Settings or by chat, work at once, and run a workflow or open a case.
+- **Photos from the floor:** a photo sent on WhatsApp or Telegram is kept as proof and the worker looks at it: it **reads meters and gauges** into the readings stream, describes damage, and adds the photo to the case.
+- **Checklists on a phone link:** inspections, permits and start-up checks with yes/no, numbers with limits and camera photos, sent to a person on any channel. A "no" or a number out of range becomes an alert (`field / checklist_finding`): a workflow or a case.
+- **Weather and heat stress** (free, Open-Meteo): heat index with work/rest advice, thunderstorm and high-wind alerts that stop crane lifts and work at height, kept as readings of `site_weather`.
+- **People systems:** attendance from any HRMS or biometric system (webhook or a report link, JSON or CSV), so "who is on shift" says who actually came in, and no-shows can raise an alert; shared **calendars** (Google, Outlook, any iCal link) for shutdowns, audits and holidays.
+
 **Integrations: connect once, channels set up automatically**
-- Each integration (SUMI, WhatsApp, Telegram, platform voice, more to come) is connected once and brings its endpoints. Routes are made automatically; a workflow that needs a channel nothing carries yet gets its agent made through the integration when a person approves it.
+- **Channels:** WhatsApp (Meta Cloud or **Gupshup**), **SMS (Gupshup Enterprise)**, SUMI calls, **email (any SMTP server)**, **Slack**, **Microsoft Teams**, Telegram and PA. Each is connected once with its own short form; its channels are then routed with no tables to fill.
+- Each integration (SUMI, WhatsApp, Telegram, platform voice, Slack, Teams, email, Gupshup) is connected once and brings its endpoints. Routes are made automatically; a workflow that needs a channel nothing carries yet gets its agent made through the integration when a person approves it.
 - One router for every call and message: the most specific rule wins (worker, zone, purpose, language), and a refusing endpoint falls back to the next with the reason logged. Workers only carry an identity, sent as data, so one shared agent speaks as every worker.
 
 **Built in from VariPhi**
@@ -152,6 +160,9 @@ A new install has no systems connected, one example workflow (*Safety alert*) an
 | Guardrails (messages per person, blocked words, model names hidden) | Settings → Agent → Guardrails |
 | Who works when, authority, ladders, managers | Settings → Desk |
 | Hands-free voice on and off | **Voice** button next to the chat box (Esc stops) |
+| Slack, Teams, email (SMTP), Gupshup WhatsApp and SMS | Settings → Channels and routing → **Connect** on the integration |
+| MQTT, Modbus, alert rules on readings, checklists, weather and heat stress, attendance and calendars | Settings → Field and plant |
+| Employee ID for attendance | People → Edit person |
 
 Voice settings in `.env`: `WHISPER_MODEL` (`small` by default; `large-v3-turbo` for best accuracy, ideally with a GPU), `VOICE_WITH_INDIC=1` with `HF_TOKEN` for IndicConformer. The first start downloads the speech model (about 500 MB for small). The mic works on `localhost` or over https.
 
@@ -187,6 +198,9 @@ To update later: `git pull && docker compose up -d --build`.
 - `config/connectors.json` still works for setups you keep in files.
 - **WhatsApp:** go to Settings → Integrations and enter the Meta Cloud API token, phone number ID, app secret and verify token. The webhook is `https://<domain>/channels/whatsapp`.
 - **Telegram:** go to Settings → Integrations, enter the bot token from @BotFather, then press **Connect** (this needs https).
+- **Slack, Microsoft Teams, email, Gupshup:** Settings → Channels and routing → **Connect** on the card. Slack: a bot token (scopes `chat:write`, `users:read.email`); Teams: a channel's Workflows or Incoming Webhook link; email: any SMTP server (Microsoft 365, Google Workspace, Zoho, your own); Gupshup: the WhatsApp API key, number and app name, and/or the Enterprise SMS user and password (DLT templates apply).
+- **PLCs and meters:** Settings → Field and plant → MQTT broker and topics, or Modbus TCP points (`dg1.oil_temp = 192.168.1.20:502 1 hr40 u16 0.1`). Press **Check**, then **Save**.
+- **Attendance:** point your HRMS or biometric bridge at `https://<domain>/hooks/attendance` with the webhook key, or give a report link. Calendars: paste iCal links.
 
 More detail on every setting: [docs/GUIDE.md](docs/GUIDE.md).
 

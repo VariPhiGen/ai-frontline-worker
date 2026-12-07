@@ -176,6 +176,12 @@ export class Voice {
       const all = await ctx.people.list({}).catch(() => []);
       const on = [];
       for (const p of all) if (p.shift && (await ctx.desk.onDuty(p))) on.push(p);
+      // With attendance connected, say who actually came in.
+      const att = await ctx.workforce?.today({}).catch(() => null);
+      if (att?.punches) {
+        const inNow = att.present.map((p) => p.name), notIn = att.on_shift_not_in.map((p) => p.name);
+        return `${sh ? `Shift ${sh.name}. ` : ""}In now: ${inNow.slice(0, 8).join(", ") || "nobody"}.${notIn.length ? ` Not in yet: ${notIn.slice(0, 6).join(", ")}.` : ""}`;
+      }
       if (!on.length) return `${sh ? `Shift ${sh.name}. ` : ""}Nobody in People has a shift set for now.`;
       return `${sh ? `Shift ${sh.name}. ` : ""}On duty: ${on.slice(0, 8).map((p) => `${p.name}${p.role ? `, ${words(p.role)}` : ""}${p.zone ? `, ${words(p.zone)}` : ""}`).join("; ")}.`;
     }

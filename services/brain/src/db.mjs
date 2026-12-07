@@ -153,6 +153,8 @@ CREATE TABLE IF NOT EXISTS brain_people (
 );
 -- Which workers may reach this person. Empty = every worker.
 ALTER TABLE brain_people ADD COLUMN IF NOT EXISTS workers jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- The ID in the HRMS or attendance system (matches punches to people).
+ALTER TABLE brain_people ADD COLUMN IF NOT EXISTS employee_id text;
 -- Older rosters used another name for the operations head.
 UPDATE brain_people SET role = 'ops_head', name = CASE WHEN lower(name) = 'pl' || 'ant head' THEN 'Operations head' ELSE name END WHERE role = 'pl' || 'ant_head';
 UPDATE brain_memories SET text = replace(replace(text, 'Pl' || 'ant', 'Enterprise'), 'pl' || 'ant', 'enterprise') WHERE text ILIKE '%pl' || 'ant%';
@@ -362,6 +364,26 @@ CREATE TABLE IF NOT EXISTS brain_proposals (
   created_at timestamptz NOT NULL DEFAULT now(),
   decided_at timestamptz
 );
+-- Field work: photos from the floor, checklists filled on a phone link.
+CREATE TABLE IF NOT EXISTS field_photos (
+  id text PRIMARY KEY, channel text, external_id text, person text, worker_id text, caption text, mime text NOT NULL, bytes bytea NOT NULL,
+  run_id text, item int, case_id text, note text, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS field_photos_at ON field_photos (created_at DESC);
+CREATE TABLE IF NOT EXISTS field_checklists (
+  id text PRIMARY KEY, name text NOT NULL, items jsonb NOT NULL, zone text, created_by text, updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS field_runs (
+  id text PRIMARY KEY, token text UNIQUE NOT NULL, checklist_id text NOT NULL REFERENCES field_checklists(id) ON DELETE CASCADE,
+  person text, person_id text, channel text, worker_id text, case_id text, status text NOT NULL DEFAULT 'open',
+  answers jsonb, findings jsonb, missing jsonb, filled_by text, created_at timestamptz NOT NULL DEFAULT now(), done_at timestamptz, expires_at timestamptz NOT NULL
+);
+-- People systems: attendance punches from any HRMS or biometric system, and shared calendars.
+CREATE TABLE IF NOT EXISTS attendance (
+  id bigserial PRIMARY KEY, person_id text, name text, employee_id text, kind text NOT NULL, at timestamptz NOT NULL, source text, raw jsonb,
+  UNIQUE (employee_id, kind, at)
+);
+CREATE INDEX IF NOT EXISTS attendance_at ON attendance (at DESC);
 `;
 
 export function connect(url) {

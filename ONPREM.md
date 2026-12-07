@@ -67,6 +67,7 @@ docker compose -f docker-compose.yml -f docker-compose.appliance.yml --profile l
 
 - Needs an NVIDIA GPU and the NVIDIA Container Toolkit. 16 GB holds an 8B model plus Whisper large-v3-turbo; 24 GB adds IndicConformer comfortably.
 - The voice service runs Whisper on the GPU (`VOICE_DEVICE=cuda`) and installs IndicConformer (`VOICE_WITH_INDIC=1`, needs `HF_TOKEN` once to download the gated model).
+- On site with no internet: MQTT, Modbus, checklists, photos, attendance webhooks, SMTP to an on-site mail server and Teams/Slack through a site proxy all work locally. Site weather (Open-Meteo) and iCal links on Google or Outlook need the internet; leave them off.
 - `AIRGAP=1` keeps web search off. Choose **Local model** in Settings → Model and **Whisper** or **IndicConformer** in Settings → Voice.
 - Voice models download into the `voice-models` volume on first use. For a site with no internet, start the stack once on a machine with internet, say one voice command, then copy the volume with the offline bundle.
 

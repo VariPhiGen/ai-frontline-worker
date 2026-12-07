@@ -14,16 +14,16 @@
     var v = JSON.parse(JSON.stringify(S.voice || {}));
     v.stt = v.stt || {}; v.tts = v.tts || {}; v.pa = v.pa || {};
     var status = h("div", { class: "sub" }, "Checking the voice service…");
-    function check() {
+    function poll() {
       api("GET", "/api/voice/status").then(function (s) {
         if (!s.service.ok) { status.textContent = s.service.error; return; }
         var st = s.service.state || {};
         status.textContent = (s.service.ready ? "Ready" : "Getting ready: " + (st.whisper || "loading")) + " · speech model " + s.service.whisper_model + (s.service.gpu ? " on GPU" : " on CPU") +
           (s.service.indic ? " · IndicConformer installed" : "") + " · voices: " + (st.piper || "");
-        if (!s.service.ready) setTimeout(check, 5000);
+        if (!s.service.ready) setTimeout(poll, 5000);
       }).catch(function (e) { status.textContent = e.message; });
     }
-    check();
+    poll();
     var on = check(v.enabled !== false, "Voice on (the Voice button in the chat, WhatsApp and Telegram voice notes)");
     var stt = sel(v.stt.engine || "whisper", [["whisper", "Whisper"], ["indic", "IndicConformer (22 Indian languages; needs VOICE_WITH_INDIC=1)"]]);
     var model = sel(v.stt.model || "", [["", "As set on the server (WHISPER_MODEL)"], ["small", "small: quick on a laptop"], ["large-v3-turbo", "large-v3-turbo: most accurate, best with a GPU"], ["tiny", "tiny: fastest, rough"]]);
@@ -179,10 +179,33 @@
         h("div", { class: "rows" }, o.connectors.map(function (c) {
           var eps = o.endpoints.filter(function (e) { return e.connector === c.id && e.status !== "gone"; });
           return h("div", { class: "rowi" }, h("span", { class: "chip " + (c.ready ? "ok" : "warn") }, c.ready ? "Connected" : "Not set up"),
+            c.fields ? h("button", { class: "copy", onclick: function () { connectForm(c); } }, c.ready ? "Change" : "Connect") : null,
             h("div", { class: "grow" }, h("b", null, c.name), h("br"), h("small", { class: "muted" }, "Channels: " + c.channels.map(function (k) { return o.channels[k] || k; }).join(", ")),
               eps.map(function (e) { var t = sent[e.id] || {}; return h("div", null, h("small", null, "• " + e.name + " · " + e.channels.map(function (k) { return o.channels[k] || k; }).join(", ") + (e.status === "draft" ? " · draft" : "") + (e.health === "down" ? " · last send failed: " + (e.health_note || "") : "") + (t.sent ? " · " + t.sent + " sent today" : ""), h("code", { class: "muted" }, "  " + e.id))); })));
         })),
         h("div", { class: "btns" }, h("button", { class: "btn", onclick: function (ev) { ev.target.textContent = "Refreshing…"; api("POST", "/api/channels/sync").then(load).catch(function (e) { toast(e.message, true); }); } }, "Refresh endpoints"))));
+      // Connecting an integration that only needs settings: the form comes from the connector's own field list.
+      var cform = h("div");
+      function connectForm(c) {
+        var vals = Object.assign({}, c.values || {}), inputs = {};
+        cform.textContent = "";
+        cform.append(h("div", { class: "panel" }, h("h2", null, "Connect " + c.name), c.help ? h("div", { class: "sub" }, c.help) : null,
+          h("div", { class: "fgrid" }, c.fields.map(function (f) {
+            var el = f.type === "lines" ? h("textarea", { rows: 3, placeholder: f.label }, vals[f.key] || "") : h("input", { type: f.secret ? "password" : "text", value: vals[f.key] || "", placeholder: f.secret && vals[f.key] ? "Saved. Leave as is to keep it." : "" });
+            if (f.secret) el.setAttribute("autocomplete", "new-password");
+            inputs[f.key] = el;
+            return field(f.label + (f.required ? " *" : ""), el);
+          })),
+          h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: function () {
+            var body = {}; Object.keys(inputs).forEach(function (k) { body[k] = inputs[k].value.trim(); });
+            api("PUT", "/api/channels/connectors/" + c.id, body).then(function (o) {
+              var now = o.connectors.filter(function (x) { return x.id === c.id; })[0];
+              toast(now && now.ready ? c.name + " connected; its channels are ready" : "Saved. Fill the required fields to connect.", !(now && now.ready)); cform.textContent = ""; load();
+            }).catch(function (e) { toast(e.message, true); });
+          } }, "Save and connect"), h("button", { class: "btn", onclick: function () { cform.textContent = ""; } }, "Cancel"))));
+        cform.scrollIntoView({ block: "nearest" });
+      }
+      wrap.append(cform);
       // Channels at a glance: what carries each one; one click sets up a missing one.
       wrap.append(h("div", { class: "panel" }, h("h2", null, "Channels"),
         h("div", { class: "sub" }, "Set up automatically: when a workflow change that needs a channel is approved, or when you ask a worker in chat (\"set up WhatsApp in Hindi\"), the platform uses an agent that already serves it or makes one through the integration."),

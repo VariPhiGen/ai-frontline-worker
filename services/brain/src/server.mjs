@@ -37,6 +37,9 @@ import { People, REQUIRED } from "./people.mjs";
 import { CATALOG, mapEvent } from "./catalog.mjs";
 import { httpCall, moduleBase, mod, fetchBytes, moduleHeaders, moduleConnected } from "./clients.mjs";
 import { randomBytes } from "node:crypto";
+import { Plant } from "./plant.mjs";
+import { Field } from "./field.mjs";
+import { Workforce } from "./workforce.mjs";
 
 export async function buildApp(opts = {}) {
   const site = opts.site ?? loadSite();
@@ -85,6 +88,9 @@ export async function buildApp(opts = {}) {
   ctx.knowledge = new Knowledge(ctx);
   ctx.evals = new Evaluator(ctx);
   ctx.router = new Router(ctx);
+  ctx.plant = new Plant(ctx);
+  ctx.field = new Field(ctx);
+  ctx.workforce = new Workforce(ctx);
   ctx.appUrl = env.chatPublicUrl;
   await ctx.tools.load();
   await ctx.users.seed();
@@ -98,6 +104,7 @@ export async function buildApp(opts = {}) {
   app.decorate("ctx", ctx);
   // Voice notes and recordings arrive as raw audio.
   app.addContentTypeParser(/^(audio\/.*|video\/webm|application\/(octet-stream|pdf|vnd\.openxmlformats))/, { parseAs: "buffer", bodyLimit: 25 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+  app.addContentTypeParser("text/csv", { parseAs: "string", bodyLimit: 5 * 1024 * 1024 }, (_req, body, done) => done(null, body));
   app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
     req.rawBody = body;
     if (body === "" || body == null) return done(null, undefined);
@@ -506,6 +513,7 @@ export async function buildApp(opts = {}) {
     await activity(db, null, "settings", `${who(req).user} changed ${req.params.section} settings`);
     // An integration connected or changed: refresh what it can deliver through.
     if (["channels", "sumi", "voice"].includes(req.params.section)) await ctx.router.sync().catch(() => {});
+    if (req.params.section === "plant") await ctx.plant.apply().catch(() => {});
     return out;
   });
   // Older conversations: a file Claude made on Anthropic's side, downloaded through the engine.
@@ -785,6 +793,7 @@ export async function buildApp(opts = {}) {
 
   // ── Channels and routing ───────────────────────────────
   app.get("/api/channels/overview", R, async (req) => { if (req.query.sync !== "0") await ctx.router.sync().catch(() => {}); return ctx.router.overview(); });
+  app.put("/api/channels/connectors/:id", A, async (req) => ctx.router.connect(req.params.id, req.body ?? {}, who(req).user));
   app.post("/api/channels/sync", A, async () => ({ endpoints: await ctx.router.sync() }));
   app.put("/api/channels/routes", A, async (req) => ctx.router.setRoute(req.body ?? {}, who(req).user));
   app.delete("/api/channels/routes/:id", A, async (req) => ctx.router.deleteRoute(req.params.id));
@@ -861,6 +870,49 @@ export async function buildApp(opts = {}) {
     return reply.type(c.type || "audio/wav").send(c.audio);
   });
 
+  // ── Plant data, field work and people systems ──
+  app.get("/api/plant/status", R, async () => ctx.plant.status());
+  app.get("/api/plant/live", R, async (req) => ctx.plant.live({ asset: req.query.asset }));
+  app.post("/api/plant/read", A, async (req) => ctx.plant.readNow(req.body?.point));
+  app.post("/api/plant/check", A, async (req) => {
+    const { parsePoints, parseTopics } = await import("./plant.mjs");
+    return { points: parsePoints(req.body?.points), topics: parseTopics(req.body?.topics) };
+  });
+  app.get("/api/telemetry/rules", R, async () => el("/api/telemetry/rules"));
+  app.put("/api/telemetry/rules/:id", A, async (req) => el(`/api/telemetry/rules/${encodeURIComponent(req.params.id)}`, "PUT", { ...req.body, created_by: who(req).user }));
+  app.delete("/api/telemetry/rules/:id", A, async (req) => el(`/api/telemetry/rules/${encodeURIComponent(req.params.id)}`, "DELETE"));
+  app.get("/api/field/weather", R, async (req) => ctx.field.weather({ fresh: req.query.fresh === "1" }));
+  app.get("/api/field/checklists", R, async () => ctx.field.checklists());
+  app.put("/api/field/checklists", A, async (req) => ctx.field.saveChecklist(req.body ?? {}, who(req).user));
+  app.delete("/api/field/checklists/:id", A, async (req) => ctx.field.deleteChecklist(req.params.id));
+  app.post("/api/field/checklists/send", W, async (req) => ctx.field.send({ ...req.body, worker: null }));
+  app.get("/api/field/runs", R, async (req) => ctx.field.runs(req.query));
+  app.get("/api/field/photos", R, async (req) => ctx.field.photos(req.query));
+  app.get("/api/field/photos/:id", R, async (req, reply) => {
+    const p = await ctx.field.photo(req.params.id);
+    if (!p) return reply.code(404).send({ error: "not found" });
+    return reply.type(p.mime).header("cache-control", "private, max-age=86400").send(p.bytes);
+  });
+  // The phone page for a checklist link (no sign-in: the link itself is the key, and it expires).
+  app.get("/f/:token", async (req, reply) => {
+    const run = await ctx.field.runByToken(req.params.token);
+    return reply.type("text/html; charset=utf-8").header("cache-control", "no-store").header("x-robots-tag", "noindex").send(ctx.field.page(run));
+  });
+  app.post("/f/:token", { bodyLimit: 12 * 1024 * 1024 }, async (req, reply) => {
+    try { return await ctx.field.submit(req.params.token, req.body ?? {}); }
+    catch (e) { return reply.code(e.status ?? 500).send({ error: e.status ? e.message : "Could not save. Try again." }); }
+  });
+  app.get("/api/workforce/status", R, async () => ctx.workforce.status());
+  app.get("/api/workforce/today", R, async (req) => ctx.workforce.today(req.query));
+  app.get("/api/workforce/events", R, async (req) => ctx.workforce.events(req.query));
+  app.post("/api/workforce/pull", A, async () => ctx.workforce.pull());
+  // Attendance punches pushed by an HRMS or biometric bridge: /hooks/attendance?key=… or header x-afw-key.
+  app.post("/hooks/attendance", async (req, reply) => {
+    if (!(await ctx.workforce.verify(req.headers["x-afw-key"] ?? req.query.key))) return reply.code(401).send({ error: "bad key" });
+    const body = typeof req.body === "string" ? (await import("./workforce.mjs")).parseCsv(req.body) : req.body;
+    return ctx.workforce.ingest(body ?? [], "webhook");
+  });
+
   // Telegram
   app.post("/channels/telegram", async (req, reply) => {
     const c = (await ctx.settings.get()).channels.telegram;
@@ -881,6 +933,13 @@ export async function buildApp(opts = {}) {
       const name = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ") || m.from?.username;
       ctx.channels.voiceNote({ channel: "telegram", externalId: m.chat.id, name, fetchAudio: () => ctx.channels.telegramFile(note.file_id), mime: note.mime_type || "audio/ogg" })
         .catch((e) => app.log.warn(`telegram voice: ${e.message}`));
+      return { ok: true };
+    }
+    const pic = m?.photo?.length ? m.photo.at(-1) : (m?.document && /^image\//.test(m.document.mime_type ?? "") ? m.document : null);
+    if (pic?.file_id && m.chat?.id) {
+      const name = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ") || m.from?.username;
+      ctx.channels.photo({ channel: "telegram", externalId: m.chat.id, name, fetch: () => ctx.channels.telegramFile(pic.file_id), mime: m.document?.mime_type || "image/jpeg", caption: m.caption })
+        .catch((e) => app.log.warn(`telegram photo: ${e.message}`));
       return { ok: true };
     }
     if (m?.text && m.chat?.id) {
@@ -908,7 +967,12 @@ export async function buildApp(opts = {}) {
           .catch((e) => app.log.warn(`whatsapp voice: ${e.message}`));
         continue;
       }
-      if (!m.text) { replyFn("Please send text or a voice note.").catch(() => {}); continue; }
+      if (m.image_id) {
+        ctx.channels.photo({ channel: "whatsapp", externalId: m.from, name: m.name, fetch: () => ctx.channels.whatsappMedia(m.image_id), mime: m.mime || "image/jpeg", caption: m.caption })
+          .catch((e) => app.log.warn(`whatsapp photo: ${e.message}`));
+        continue;
+      }
+      if (!m.text) { replyFn("Please send text, a photo or a voice note.").catch(() => {}); continue; }
       ctx.channels.inbound({ channel: "whatsapp", externalId: m.from, name: m.name, text: m.text, payload: m.payload, reply: replyFn }).catch((e) => app.log.warn(`whatsapp: ${e.message}`));
     }
     return { ok: true };
@@ -978,7 +1042,11 @@ export async function buildApp(opts = {}) {
     // The desk: ladders and deadlines every 15 s, the work loop every 20 s, shift ends and stand-ups every minute.
     const t8 = setInterval(() => ctx.viot.tick().catch((e) => app.log.warn(`viot: ${e.message}`)), 30000);
     const t9 = setInterval(() => ctx.foundry.tick().catch((e) => app.log.warn(`foundry: ${e.message}`)), 60000);
-    app.addHook("onClose", async () => { clearInterval(t8); clearInterval(t9); });
+    // Plant readers, site weather and attendance.
+    const t10 = setInterval(() => ctx.plant.tick().catch((e) => app.log.warn(`plant: ${e.message}`)), 5000);
+    const t11 = setInterval(() => ctx.field.tick().catch((e) => app.log.warn(`weather: ${e.message}`)), 60000);
+    const t12 = setInterval(() => ctx.workforce.tick().catch((e) => app.log.warn(`attendance: ${e.message}`)), 60000);
+    app.addHook("onClose", async () => { for (const t of [t8, t9, t10, t11, t12]) clearInterval(t); ctx.plant.stop(); });
     const t5 = setInterval(() => ctx.desk.tickWaits().catch((e) => app.log.warn(`desk waits: ${e.message}`)), 15000);
     const t6 = setInterval(() => ctx.desk.beat().catch((e) => app.log.warn(`desk: ${e.message}`)), 20000);
     const t7 = setInterval(() => ctx.desk.tickClock().catch((e) => app.log.warn(`desk clock: ${e.message}`)), 60000);

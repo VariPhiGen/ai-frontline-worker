@@ -4,7 +4,7 @@
   var h = function () { return U().h.apply(null, arguments); };
   var api = function (m, p, b) { return U().api(m, p, b); };
   var root = document.getElementById("people");
-  var CH = [["whatsapp", "WhatsApp"], ["call", "Call (SUMI)"], ["telegram", "Telegram"], ["email", "Email"]];
+  var CH = [["whatsapp", "WhatsApp"], ["call", "Call"], ["sms", "SMS"], ["telegram", "Telegram"], ["email", "Email"], ["slack", "Slack"], ["teams", "Teams"]];
   var isAdmin = function () { return U().cfg().user.role === "admin"; };
 
   var META = { roster: false, roles: [] };
@@ -35,7 +35,7 @@
           h("span", null, h("b", null, p.name), p.notes ? h("small", null, p.notes) : null),
           h("span", null, (p.role || "").replace(/_/g, " "), h("small", null, p.zone || "")),
           h("span", { class: "pch" }, (p.channels || []).map(function (c, i) {
-            var has = c === "call" ? p.phone : c === "whatsapp" ? (p.whatsapp || p.phone) : c === "telegram" ? p.telegram : p.email;
+            var has = c === "call" || c === "sms" ? p.phone : c === "whatsapp" ? (p.whatsapp || p.phone) : c === "telegram" ? p.telegram : c === "teams" ? p.name : p.email;
             return h("span", { class: "cpill" + (has ? "" : " miss"), title: has ? String(has) : "missing" }, (i + 1) + ". " + c);
           })),
           h("span", null, p.shift || "—", h("small", null, p.language || "")),
@@ -89,7 +89,8 @@
         fld("Mobile number *", inp("phone", "+91 98765 43210", "tel", true), "With the country code. Used for SUMI calls, and WhatsApp unless set below."), fld("Language *", lang, "Workers and SUMI speak to them in it."),
         fld("Zone", inp("zone", "e.g. zone-1, or all")), fld("WhatsApp", inp("whatsapp", "+91… (if different)", "tel")),
         fld("Telegram chat id", inp("telegram", "They get it by messaging the bot")), fld("Email", inp("email", "name@company.com", "email")),
-        fld("Shift", inp("shift", "e.g. A 06:00–14:00")), fld("Reach in this order", order, "whatsapp, call, telegram, email"),
+        fld("Shift", inp("shift", "e.g. A 06:00–14:00")), fld("Reach in this order", order, "whatsapp, call, sms, telegram, email, slack, teams"),
+        fld("Employee ID", inp("employee_id", "as in the HRMS or attendance machine"), "Matches attendance punches to this person."),
         fld("Notes", inp("notes", "e.g. prefers calls after 18:00"))),
       h("div", { class: "fld" }, h("span", null, "Who can reach them"),
         h("label", { class: "check" }, every, h("span", null, "Every worker")), wbox,

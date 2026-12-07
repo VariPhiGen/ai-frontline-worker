@@ -197,7 +197,7 @@
   }
   // Channels and endpoints come from Settings → Channels and routing, so every integration appears here by itself.
   function pickChannel(s) {
-    var chans = (ROUTING && ROUTING.channels) || { whatsapp: "WhatsApp", call: "Phone call", telegram: "Telegram", sms: "SMS", email: "Email", pa: "PA announcement" };
+    var chans = (ROUTING && ROUTING.channels) || { whatsapp: "WhatsApp", call: "Phone call", telegram: "Telegram", sms: "SMS", email: "Email", slack: "Slack", teams: "Microsoft Teams", pa: "PA announcement" };
     var el = h("select", null, Object.keys(chans).map(function (k) { return h("option", { value: k, selected: (s.channel || "whatsapp") === k ? "selected" : null }, chans[k]); }));
     el.onchange = function () { s.channel = el.value; if (s.endpoint && !endpointFits(s.endpoint, el.value)) delete s.endpoint; dirty = true; status("Unsaved changes"); draw(); };
     return el;

@@ -19,6 +19,11 @@ interface RuleState {
 export class RulesEngine {
   private state = new Map<string, RuleState>();
   constructor(private rules: TelemetryRule[]) {}
+  /** Replaces the rule set (site rules plus rules saved at runtime); state of rules that stay is kept. */
+  setRules(rules: TelemetryRule[]) { this.rules = rules; for (const id of [...this.state.keys()]) if (!rules.some((r) => r.id === id)) this.state.delete(id); }
+  list() { return this.rules; }
+  /** Open conditions now (for status pages). */
+  openNow() { return this.rules.filter((r) => this.state.get(r.id)?.open).map((r) => r.id); }
 
   private st(id: string): RuleState {
     let s = this.state.get(id);

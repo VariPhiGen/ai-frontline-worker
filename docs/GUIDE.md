@@ -152,7 +152,7 @@ Settings → Model → **Background work**: routine work nobody is waiting on (D
 
 ## Channels and integrations (set up once, automatically)
 
-Integrations are connected once in **Settings → Integrations** (SUMI, the WhatsApp number, the Telegram bot, the platform voice). Each brings **endpoints**: a SUMI call agent, WhatsApp agent or omni agent, a WhatsApp number, a bot, the PA voice. Nobody fills routing tables:
+Integrations are connected once in **Settings → Integrations** (SUMI, the WhatsApp number, the Telegram bot, the platform voice) or with **Connect** in Settings → Channels and routing (Slack, Teams, email, Gupshup). Each brings **endpoints**: a SUMI call agent, WhatsApp agent or omni agent, a WhatsApp number, a bot, the PA voice. Nobody fills routing tables:
 
 - **Connecting an integration** makes a default route for every channel it can carry.
 - **A workflow that needs a channel nothing carries yet** (for example WhatsApp in Hindi) says so when it is proposed. When a person approves it, the platform makes the agent through the integration (for SUMI: one shared agent per channel and language, which speaks as whichever worker sends), routes the channel to it, and puts it on the workflow node. It is a one-time step; the workflow keeps using it.
@@ -162,6 +162,38 @@ Integrations are connected once in **Settings → Integrations** (SUMI, the What
 - **Workflow nodes** (Message, Ask): pick the channel; *Send through* is "Default route" unless one step needs a particular endpoint.
 
 New integrations plug in as connectors (endpoints, send, and optionally make agents), so workers, workflows and these screens do not change.
+
+### More channels: Slack, Teams, email, Gupshup
+
+In **Settings → Channels and routing**, each of these has a **Connect** button with its own short form. Once saved, the channel is routed by itself (no rules to fill), and workers, workflow Message and Ask nodes, checklist links and follow-ups can use it.
+
+| Integration | Channels | What to enter | How people are reached |
+|---|---|---|---|
+| Slack | slack | Bot token (`xoxb-…`, scopes `chat:write`, `users:read.email`), a default channel | By their email in People; otherwise in the default channel with their name |
+| Microsoft Teams | teams | One or more channel webhooks (`Ops = https://…`) from Workflows or Incoming Webhook | A card in the channel, addressed to the person |
+| Email (SMTP) | email | Server, port, user, password, from address | Their email in People |
+| Gupshup | whatsapp, sms | WhatsApp: API key, business number, app name. SMS: Enterprise user ID, password, DLT entity ID | Their mobile (country code added) |
+
+Notes: WhatsApp messages sent more than 24 hours after a person's last message need an approved template on Gupshup (as on any WhatsApp provider). Indian SMS need DLT-registered templates. Rules the platform made itself follow what is connected: when an integration is removed it drops out, and a newly connected one is added at the end. Rules a person made are never changed.
+
+## Field and plant (Settings → Field and plant)
+
+**Live plant data.** MQTT and Modbus TCP readers feed the same readings stream as other sensors. They only read; nothing writes to a machine.
+- MQTT: broker (`mqtt://` or `mqtts://`), user, password, and topics, one per line. `plant/dg1/oil = dg1.oil_temp` maps one value. A topic with wildcards (`factory/+/status`) reads JSON payloads: one metric per key, the asset from the topic (`factory/line2/status` → `line2`).
+- Modbus TCP: `asset.metric = host[:port] unit register [type] [scale]`. Registers `hr10`, `ir10`, `co10`, `di10`, or `40011` / `30011` style. Types `u16 s16 u32 s32 f32` (add `sw` for swapped words). RS485 devices work through a Modbus TCP gateway. **Check** explains any line it does not understand; the status line names any point that fails.
+- Values are sent when they change, and at least once a minute when they do not.
+- **Alert rules on readings:** threshold (with "held for" seconds), state change or rate. A rule works at once, also on the latest value, and either runs a workflow or opens a case. Workers add rules by chat (`telemetry_rule_set`); removing one asks a person first.
+
+**Photos from the floor.** A photo sent to a worker on WhatsApp or Telegram is saved (proof) and the worker sees it. Meters and gauges are read into the readings stream (`meter_record`), and photos are added to cases (`photo_attach`). Photos open only for signed-in users.
+
+**Checklists.** Write items one per line; after `|` add `number MIN-MAX UNIT`, `photo`, `+photo` (yes/no with a photo), `text`, `expect no` or `optional`. **Send** gives a person a phone link (no sign-in; it expires, 24 hours by default, and works once). A "no" where yes is expected, or a number out of range, is a finding: it starts the workflow for `field / checklist_finding`, or opens a case. Workers make and send checklists by chat too.
+
+**Weather and heat stress.** Set the site (a town, or latitude and longitude). Every 30 minutes the platform reads Open-Meteo (free, no key), keeps `site_weather` readings (temperature, humidity, heat index, gusts, rain, thunder) and raises `field / heat_stress`, `field / thunderstorm` and `field / high_wind` once per level per day. Heat bands follow the US National Weather Service heat index: caution 27 °C, extreme caution 32 °C, danger 41 °C, extreme danger 54 °C, each with work/rest advice. This needs internet; leave it off on air-gapped sites.
+
+**People systems.**
+- *Attendance:* make a webhook key and point your HRMS or biometric bridge at `https://<domain>/hooks/attendance` (header `x-afw-key`, or `?key=`), with JSON or CSV. Or give a report link (JSON or CSV) and its token; it is read every 15 minutes. Column names are recognised in many forms: `employee_id` / `emp code` / `user id`, `name`, `time` + `type` (in/out), or `date` + `check in` + `check out`. Punches match People by employee ID (People → Edit person), then mobile, then name; unknown ones are kept and listed.
+- "Who is on shift" (by voice or chat) then says who actually came in. Turn on **no-show alerts** to raise `people / no_show` when people due on a shift have not punched in after the grace time.
+- *Calendars:* `name = iCal link`, one per line (Google: Secret address in iCal format; Outlook: Publish calendar). Workers read them with `calendar_events` (shutdowns, maintenance windows, audits, holidays). Daily and weekly repeats are understood.
 
 ## Voice (Settings → Voice)
 

@@ -4,7 +4,7 @@ import { env, loadSite } from "./config.mjs";
 import { PRESETS } from "./llm.mjs";
 import { setModuleOverrides } from "./clients.mjs";
 
-const SECRET_FIELDS = new Set(["api_key", "token", "password", "app_secret", "secret", "verify_token", "client_secret", "access_token", "refresh_token", "id_token"]);
+const SECRET_FIELDS = new Set(["api_key", "token", "password", "webhooks", "app_secret", "secret", "verify_token", "client_secret", "access_token", "refresh_token", "id_token"]);
 const KEY = createHash("sha256").update(process.env.SETTINGS_KEY || process.env.EVENT_LOG_TOKEN || "afw-dev-only-key").digest();
 
 export function encrypt(text) {
@@ -93,6 +93,12 @@ export function defaults() {
     // Second opinions on camera alerts from Foundry site models instead of a general vision model.
     second_opinion: { engine: "off", foundry_model: "", min_confidence: 0.5, models: {} },
     inboxes: [],
+    // Live plant data: MQTT topics and Modbus TCP points read into the telemetry stream (read-only).
+    plant: { min_interval_s: 10, mqtt: { enabled: true, url: "", username: "", password: "", topics: "" }, modbus: { enabled: true, points: "", every_s: 10 } },
+    // Field work: checklist links, and site weather with heat-stress, storm and wind alerts.
+    field: { link_hours: 24, weather: { enabled: false, place: "", lat: "", lon: "", every_min: 30, heat_alert_from: "danger", storm_alerts: true, wind_gust_kmh: 45 } },
+    // People systems: attendance from any HRMS (webhook or report link) and shared iCal calendars.
+    workforce: { attendance: { secret: "", feed_url: "", token: "", every_min: 15, no_show_alerts: false, grace_min: 20 }, calendars: "" },
     // Claude-side capabilities. Switch off for sites that must not send data outside (on-prem).
     capabilities: { cloud: env.offlineOnly ? false : true, allowed_domains: [], blocked_domains: [], max_searches: 5, max_fetches: 5 },
     // Built-in guardrails, enforced in code for every worker.
@@ -140,9 +146,10 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms", "viot", "foundry", "desk", "voice", "knowledge", "second_opinion"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms", "viot", "foundry", "desk", "voice", "knowledge", "second_opinion", "plant", "field", "workforce"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
-    const next = mergeSecrets(value, cur);
+    // Channels holds one block per integration; saving one form must not drop the others.
+    const next = mergeSecrets(section === "channels" && value && typeof value === "object" && !Array.isArray(value) ? { ...cur, ...value } : value, cur);
     if (section === "model") for (const pr of next.profiles ?? []) for (const k of Object.keys(pr)) if (k.startsWith("_")) delete pr[k]; // screen-only fields
     // Pasted keys often carry a space or line break; those make the provider reject them.
     const stored = walk(next, (k, v) => (SECRET_FIELDS.has(k) && v ? encrypt(String(v).trim()) : v));

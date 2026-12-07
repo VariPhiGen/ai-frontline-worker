@@ -1,6 +1,6 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { env, loadSite } from "./config.js";
+import { env, loadSite, type TelemetryRule } from "./config.js";
 import { createPool, migrate } from "./db.js";
 import { Service, HttpError } from "./service.js";
 import { validateSpec } from "./engine.js";
@@ -24,6 +24,11 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
   const workers = new WorkerStore(db, site);
   await workers.seed();
   const rules = new RulesEngine(site.telemetry_rules);
+  const loadRules = async () => {
+    const saved = (await db.query(`SELECT rule FROM telemetry_rules ORDER BY id`)).rows.map((x: any) => x.rule);
+    rules.setRules([...site.telemetry_rules.filter((r) => !saved.some((s: any) => s.id === r.id)), ...saved]);
+  };
+  await loadRules();
   const keys = loadKeys();
   const openMode = keys.length === 0;
 
@@ -128,7 +133,15 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
       if (!r?.asset || !r?.metric || r.value === undefined) throw new HttpError(400, "each reading needs asset, metric, value");
       const ts = r.ts ? new Date(r.ts as any).getTime() : Date.now();
       await db.query(`INSERT INTO telemetry_readings (asset, metric, value, ts) VALUES ($1,$2,$3,$4)`, [r.asset, r.metric, String(r.value), new Date(ts)]);
-      for (const t of rules.evaluate({ ...r, ts })) {
+      transitions.push(...await onReading({ ...r, ts }));
+    }
+    return { accepted: list.length, transitions };
+  });
+  /** Rules over one reading: open or clear conditions, and wake the brain. */
+  async function onReading(r: Reading & { ts: number }) {
+    const transitions = [];
+    {
+      for (const t of rules.evaluate(r)) {
         await db.query(`INSERT INTO telemetry_conditions (rule_id, asset, phase, detail) VALUES ($1,$2,$3,$4)`, [t.rule.id, t.rule.asset, t.phase, { detail: t.detail, value: r.value }]);
         const recent = await db.query(`SELECT value, ts FROM telemetry_readings WHERE asset=$1 AND metric=$2 ORDER BY ts DESC LIMIT 10`, [r.asset, r.metric]);
         const woke = await wakeBrain({
@@ -139,7 +152,45 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
         transitions.push({ rule: t.rule.id, phase: t.phase, detail: t.detail, brain: woke });
       }
     }
-    return { accepted: list.length, transitions };
+    return transitions;
+  }
+  // Rules: list, add or change, remove. Saved rules work at once.
+  app.get("/api/telemetry/rules", R, async () => {
+    const saved = new Set((await db.query(`SELECT id FROM telemetry_rules`)).rows.map((x: any) => x.id));
+    const open = new Set(rules.openNow());
+    return rules.list().map((r) => ({ ...r, source: saved.has(r.id) ? "saved" : "site", open: open.has(r.id) }));
+  });
+  app.put("/api/telemetry/rules/:id", W, async (req: any) => {
+    const b = req.body ?? {};
+    const id = String(req.params.id).toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").slice(0, 80);
+    const kind = b.kind ?? (b.from !== undefined ? "state_change" : b.per_min !== undefined ? "rate" : "threshold");
+    if (!b.asset || !b.metric) throw new HttpError(400, "a rule needs asset and metric");
+    if (!["threshold", "state_change", "rate"].includes(kind)) throw new HttpError(400, "kind is threshold, state_change or rate");
+    if (kind === "threshold" && (b.value === undefined || isNaN(Number(b.value)))) throw new HttpError(400, "a threshold rule needs a number value");
+    if (kind === "threshold" && b.op && ![">", "<", ">=", "<="].includes(b.op)) throw new HttpError(400, "op is >, <, >= or <=");
+    if (kind === "state_change" && (b.from === undefined || b.to === undefined)) throw new HttpError(400, "a state change rule needs from and to");
+    if (kind === "rate" && isNaN(Number(b.per_min))) throw new HttpError(400, "a rate rule needs per_min");
+    const num = (x: any) => (x === undefined || x === null || x === "" ? undefined : Number(x));
+    const rule: TelemetryRule = { id, asset: String(b.asset), metric: String(b.metric), kind, op: b.op, value: num(b.value), for_s: num(b.for_s), from: b.from === undefined ? undefined : String(b.from), to: b.to === undefined ? undefined : String(b.to),
+      per_min: num(b.per_min), cooldown_s: num(b.cooldown_s) ?? 600, severity: b.severity ?? "medium", workflow_id: b.workflow_id || undefined };
+    await db.query(`INSERT INTO telemetry_rules (id, rule, created_by) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET rule=$2, created_by=$3, updated_at=now()`, [id, JSON.parse(JSON.stringify(rule)), b.created_by ?? null]);
+    await loadRules();
+    // A new rule looks at the latest reading at once (a value already over the line opens it now).
+    const last = (await db.query(`SELECT value, ts FROM telemetry_readings WHERE asset=$1 AND metric=$2 AND ts > now() - interval '1 hour' ORDER BY ts DESC LIMIT 1`, [rule.asset, rule.metric])).rows[0];
+    const opened = last ? await onReading({ asset: rule.asset, metric: rule.metric, value: isNaN(Number(last.value)) ? last.value : Number(last.value), ts: Date.now() }) : [];
+    return { ...rule, opened_now: opened.some((t: any) => t.rule === id && t.phase === "open") };
+  });
+  app.delete("/api/telemetry/rules/:id", W, async (req: any) => {
+    const r = await db.query(`DELETE FROM telemetry_rules WHERE id=$1`, [req.params.id]);
+    if (!r.rowCount) throw new HttpError(404, site.telemetry_rules.some((x) => x.id === req.params.id) ? "this rule is in the site file; change it there" : "no such rule");
+    await loadRules();
+    return { removed: req.params.id };
+  });
+  // Assets and metrics seen, with the latest value of each.
+  app.get("/api/telemetry", R, async (req: any) => {
+    const like = req.query.asset ? String(req.query.asset) : null;
+    return (await db.query(`SELECT DISTINCT ON (asset, metric) asset, metric, value, ts FROM telemetry_readings
+      WHERE ts > now() - interval '7 days' ${like ? "AND asset ILIKE $1" : ""} ORDER BY asset, metric, ts DESC LIMIT 2000`, like ? [`%${like}%`] : [])).rows;
   });
   app.get("/api/telemetry/:asset", R, async (req: any) => {
     const args: unknown[] = [req.params.asset];

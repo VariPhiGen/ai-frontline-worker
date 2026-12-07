@@ -195,8 +195,8 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--act);box
 .fi{display:flex;gap:8px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--hover)}.fic{width:22px;flex:none}.ft{color:var(--muted);font-family:var(--mono);font-size:12px;flex:none}
 .fi.k-refused{color:var(--red)}.fi.k-approval{color:var(--amber-text)}
 .stack{display:flex;flex-direction:column;gap:16px}
-.tabs{display:flex;gap:2px;border-bottom:1px solid var(--border)}
-.tab{height:42px;padding:0 16px;border:0;border-bottom:3px solid transparent;background:none;font-size:15.5px;cursor:pointer;color:var(--muted);margin-bottom:-1px}
+.tabs{display:flex;flex-wrap:wrap;gap:2px 0;border-bottom:1px solid var(--border)}
+.tab{height:42px;padding:0 16px;border:0;border-bottom:3px solid transparent;background:none;font-size:15.5px;cursor:pointer;color:var(--muted);margin-bottom:-1px;white-space:nowrap;padding:0 13px}
 .tab:hover{color:var(--text)}.tab.on{color:var(--text);font-weight:700;border-bottom-color:var(--act)}
 .inline-add{display:flex;gap:8px;flex-wrap:wrap}.inline-add input,.inline-add select{height:40px;flex:1;min-width:140px}
 .instr{width:100%;height:50vh;font-family:var(--mono);font-size:13px;border:1px solid var(--strong);border-radius:var(--r);padding:12px;resize:vertical}
