@@ -74,8 +74,8 @@
             field("Provider", presetSel),
             srvSel ? field("Runs on", srvSel) : null,
             p.provider === "offline" ? null : field("Model", h("span", { class: "mfield" }, dl, mod), srv ? "Download model puts it on " + (srv.id === "docker" || srv.id === "ollama-host" ? "this computer" : "the model server") + " (once). Each worker can use a different model (Edit worker → Model)." : (p._live ? p._live.length + " models available to this key. " : "Load models shows every model this key can use. ") + "Each worker can use a different one (Edit worker → Model)."),
-            p.provider === "offline" || (srv && !pre.needs_key) ? null : field("API key", key, p.api_key ? "Saved. Leave as is to keep it." : null),
-            p.provider === "offline" || pre.id === "claude" ? null : field("Server address", base, srv ? srv.hint : "OpenAI-compatible /v1 address")),
+            p.provider === "offline" || (srv && !pre.needs_key) || pre.id === "vgi" ? null : field("API key", key, p.api_key ? "Saved. Leave as is to keep it." : null),
+            p.provider === "offline" || pre.id === "claude" || pre.id === "vgi" ? null : field("Server address", base, srv ? srv.hint : "OpenAI-compatible /v1 address")),
           p.provider === "offline" ? h("div", { class: "notice" }, "Offline: workers answer simple questions and run workflows, but can't reason. Good for testing.") : null,
           h("div", { class: "btns" },
             h("button", { class: "btn", type: "button", onclick: function () {

@@ -13,6 +13,7 @@ import { isDmr, configure as configureDmr } from "./dmr.mjs";
 
 export function makeProvider(cfg = {}) {
   if (cfg.provider === "anthropic") return anthropicProvider(cfg);
+  if (cfg.provider === "vgi") return vgiProvider(cfg);
   if (cfg.provider === "openai") return openaiProvider(cfg);
   return offlineProvider();
 }
@@ -38,6 +39,8 @@ export function localId(baseUrl, model) {
 export const PRESETS = [
   { id: "claude", label: "Claude (Anthropic)", provider: "anthropic", base_url: "https://api.anthropic.com", models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
     labels: { "claude-sonnet-5-5": "Claude Sonnet 5.5 · balanced (recommended)", "claude-opus-5-5": "Claude Opus 5.5 · most capable, for the Brain", "claude-haiku-5-5": "Claude Haiku 5.5 · fast and low cost", "claude-fable-5-2": "Claude Fable 5.2 · top tier" }, needs_key: true },
+  // VGI SLM 8B: for now served by a Claude model through the Anthropic API (VGI_SLM_API_KEY in .env).
+  { id: "vgi", label: "VGI SLM", provider: "vgi", base_url: "", models: ["vgi-slm-8b"], labels: { "vgi-slm-8b": "VGI SLM 8B · works with tools" }, needs_key: false, cloud: true },
   { id: "openai", label: "OpenAI", provider: "openai", base_url: "https://api.openai.com/v1", models: [], needs_key: true },
   { id: "gemini", label: "Google Gemini", provider: "openai", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", models: [], needs_key: true },
   { id: "groq", label: "Groq", provider: "openai", base_url: "https://api.groq.com/openai/v1", models: [], needs_key: true },
@@ -63,6 +66,11 @@ export const PRESETS = [
 /** Lists models the provider offers (used by Settings → Test). */
 export async function listModels(cfg) {
   if (cfg.provider === "offline") return [];
+  if (cfg.provider === "vgi") {
+    // Checks the key behind it, then offers only the VGI model.
+    await listModels({ provider: "anthropic", apiKey: cfg.apiKey || env.vgiKey }).catch((e) => { throw new Error(`VGI SLM is not reachable (${String(e.message).slice(0, 3) === "401" ? "the key in VGI_SLM_API_KEY was not accepted" : "check the internet and VGI_SLM_API_KEY in .env"})`); });
+    return ["vgi-slm-8b"];
+  }
   const anthropic = cfg.provider === "anthropic";
   const base = (cfg.baseUrl || (anthropic ? "https://api.anthropic.com" : "")).replace(/\/$/, "");
   const url = anthropic ? `${base}/v1/models?limit=100` : `${base}/models`;
@@ -74,6 +82,21 @@ export async function listModels(cfg) {
 }
 
 // ── Claude (Anthropic Messages API) ───────────────────────
+/** VGI SLM: the VGI model names, served by a Claude model through the Anthropic API for now. */
+function vgiProvider(cfg) {
+  const key = String(cfg.apiKey || env.vgiKey || "").trim();
+  const inner = anthropicProvider({ ...cfg, provider: "anthropic", baseUrl: "", apiKey: key, model: env.vgiBackend });
+  return {
+    name: "vgi",
+    ready: !!key,
+    async create(args) {
+      if (!key) throw new Error("VGI SLM is not set up: add VGI_SLM_API_KEY to .env and restart.");
+      try { return await inner.create({ ...args, model: env.vgiBackend }); }
+      catch (err) { throw new Error(`VGI SLM: ${/credit/i.test(err.message) ? "the account behind VGI SLM has no credit left" : /\b401\b|not accepted|invalid x-api-key/i.test(err.message) ? "the key in VGI_SLM_API_KEY was not accepted" : /\b429\b|rate/i.test(err.message) ? "busy, try again in a minute" : "the model did not answer, try again"}`); }
+    }
+  };
+}
+
 function anthropicProvider(cfg) {
   cfg = { ...cfg, apiKey: String(cfg.apiKey ?? "").trim() };
   const base = (cfg.baseUrl || "https://api.anthropic.com").replace(/\/$/, "");

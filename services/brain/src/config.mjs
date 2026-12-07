@@ -42,6 +42,10 @@ export const env = {
   provider: pickProvider(),
   anthropicKey: e.ANTHROPIC_API_KEY ?? "",
   anthropicBaseUrl: (e.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com").replace(/\/$/, ""),
+  // VGI SLM: shown as its own model category; for now it is served by a Claude model through the
+  // Anthropic API (key and model below, from .env only). It needs the internet; it is not on-premises.
+  vgiKey: e.VGI_SLM_API_KEY ?? "",
+  vgiBackend: e.VGI_SLM_BACKEND || "claude-sonnet-5-5",
   model: e.LLM_MODEL || (pickProvider() === "anthropic" ? "claude-sonnet-5-5" : pickProvider() === "openai" ? (e.OPENAI_MODEL || "") : ""),
   fastModel: e.LLM_FAST_MODEL || "",
   openaiBaseUrl: (e.OPENAI_BASE_URL ?? "").replace(/\/$/, ""),

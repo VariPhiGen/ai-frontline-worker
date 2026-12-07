@@ -138,7 +138,7 @@ export async function buildApp(opts = {}) {
     const s = await ctx.settings.get();
     const main = await ctx.settings.modelFor({});
     return {
-      model: { provider: main.provider, model: main.model, name: modelName(main.model), profile: main.profile, ready: main.provider === "offline" || (main.provider === "anthropic" ? !!main.apiKey : !!main.baseUrl) },
+      model: { provider: main.provider, model: main.model, name: modelName(main.model), profile: main.profile, ready: main.provider === "offline" || (main.provider === "anthropic" ? !!main.apiKey : main.provider === "vgi" ? !!(main.apiKey || env.vgiKey) : !!main.baseUrl) },
       model_names: modelNames(),
       channels: await ctx.channels.status(),
       tools: ctx.tools.all.length,
