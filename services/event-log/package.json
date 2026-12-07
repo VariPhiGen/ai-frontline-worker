@@ -1,6 +1,6 @@
 {
   "name": "afw-event-log",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Event log, workflow engine, page renderer and MCP tools for the AI Frontline Worker",

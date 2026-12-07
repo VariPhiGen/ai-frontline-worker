@@ -89,16 +89,25 @@ export function defaults() {
       pa: { language: "hi", voice: "", url: "", token: "" }
     },
     // Knowledge (SOPs, manuals): searched only when a worker needs a procedure.
-    knowledge: { enabled: true, max_results: 4 },
+    knowledge: { enabled: true, max_results: 4, sync_minutes: 60 },
     // Second opinions on camera alerts from Foundry site models instead of a general vision model.
     second_opinion: { engine: "off", foundry_model: "", min_confidence: 0.5, models: {} },
     inboxes: [],
     // Live plant data: MQTT topics and Modbus TCP points read into the telemetry stream (read-only).
-    plant: { min_interval_s: 10, mqtt: { enabled: true, url: "", username: "", password: "", topics: "" }, modbus: { enabled: true, points: "", every_s: 10 } },
+    plant: { min_interval_s: 10, mqtt: { enabled: true, url: "", username: "", password: "", topics: "" }, modbus: { enabled: true, points: "", every_s: 10 },
+      opcua: { enabled: true, points: "", username: "", password: "", security_mode: "None", security_policy: "None" }, bacnet: { enabled: true, points: "", local_port: 47808 } },
     // Field work: checklist links, and site weather with heat-stress, storm and wind alerts.
     field: { link_hours: 24, weather: { enabled: false, place: "", lat: "", lon: "", every_min: 30, heat_alert_from: "danger", storm_alerts: true, wind_gust_kmh: 45 } },
     // People systems: attendance from any HRMS (webhook or report link) and shared iCal calendars.
     workforce: { attendance: { secret: "", feed_url: "", token: "", every_min: 15, no_show_alerts: false, grace_min: 20 }, calendars: "" },
+    // Maintenance system for work orders (off = kept on the platform only).
+    maintenance: { system: "off", url: "", api_key: "", site: "", username: "", password: "", notification_type: "M1" },
+    // Who is where and emergency mustering (badge readers, location tags, safety devices).
+    safety_site: { secret: "", gate_zones: "", assembly_zones: "", presence_hours: 14, auto_muster: false, muster_on: "fire, smoke, evacuat, gas_leak, toxic, explosion", muster_scope: "site", muster_minutes: 30 },
+    // Plant history: the site historian (AVEVA PI Web API or InfluxDB), else the platform's own readings.
+    historian: { system: "platform", url: "", server: "", username: "", password: "", token: "", org: "", bucket: "" },
+    // Safety incident reports: forward to the EHS system, tell people for serious ones.
+    incidents: { forward_url: "", token: "", notify: "" },
     // Claude-side capabilities. Switch off for sites that must not send data outside (on-prem).
     capabilities: { cloud: env.offlineOnly ? false : true, allowed_domains: [], blocked_domains: [], max_searches: 5, max_fetches: 5 },
     // Built-in guardrails, enforced in code for every worker.
@@ -146,7 +155,7 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms", "viot", "foundry", "desk", "voice", "knowledge", "second_opinion", "plant", "field", "workforce"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms", "viot", "foundry", "desk", "voice", "knowledge", "second_opinion", "plant", "field", "workforce", "maintenance", "safety_site", "historian", "incidents"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     // Channels holds one block per integration; saving one form must not drop the others.
     const next = mergeSecrets(section === "channels" && value && typeof value === "object" && !Array.isArray(value) ? { ...cur, ...value } : value, cur);

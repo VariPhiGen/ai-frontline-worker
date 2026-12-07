@@ -19,7 +19,7 @@ export function isStop(input) {
 }
 
 export const DEFAULT_APPROVALS = {
-  tools: ["vms__vmsGate", "erp__erpCloseWorkOrder", "worker_create", "worker_update", "worker_delete", "workflow_start", "skill_save", "custom_step_save", "foundry_train", "foundry_training_stop", "sumi_agent_create", "channel_route_set", "channel_route_delete", "channel_agent_make", "channel_ensure", "telemetry_rule_delete"],
+  tools: ["vms__vmsGate", "erp__erpCloseWorkOrder", "worker_create", "worker_update", "worker_delete", "workflow_start", "skill_save", "custom_step_save", "foundry_train", "foundry_training_stop", "sumi_agent_create", "channel_route_set", "channel_route_delete", "channel_agent_make", "channel_ensure", "telemetry_rule_delete", "muster_start", "muster_end"],
   devices: ["gate.*", "pa.all*"],
   external_writes: true
 };

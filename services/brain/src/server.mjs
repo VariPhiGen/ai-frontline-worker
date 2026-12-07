@@ -40,6 +40,9 @@ import { randomBytes } from "node:crypto";
 import { Plant } from "./plant.mjs";
 import { Field } from "./field.mjs";
 import { Workforce } from "./workforce.mjs";
+import { Maintenance, SYSTEMS as MAINT_SYSTEMS } from "./maintenance.mjs";
+import { Safety } from "./safety.mjs";
+import { Records } from "./records.mjs";
 
 export async function buildApp(opts = {}) {
   const site = opts.site ?? loadSite();
@@ -91,6 +94,9 @@ export async function buildApp(opts = {}) {
   ctx.plant = new Plant(ctx);
   ctx.field = new Field(ctx);
   ctx.workforce = new Workforce(ctx);
+  ctx.maintenance = new Maintenance(ctx);
+  ctx.safety = new Safety(ctx);
+  ctx.records = new Records(ctx);
   ctx.appUrl = env.chatPublicUrl;
   await ctx.tools.load();
   await ctx.users.seed();
@@ -878,8 +884,8 @@ export async function buildApp(opts = {}) {
   app.get("/api/plant/live", R, async (req) => ctx.plant.live({ asset: req.query.asset }));
   app.post("/api/plant/read", A, async (req) => ctx.plant.readNow(req.body?.point));
   app.post("/api/plant/check", A, async (req) => {
-    const { parsePoints, parseTopics } = await import("./plant.mjs");
-    return { points: parsePoints(req.body?.points), topics: parseTopics(req.body?.topics) };
+    const { parsePoints, parseTopics, parseOpcua, parseBacnet } = await import("./plant.mjs");
+    return { points: parsePoints(req.body?.points), topics: parseTopics(req.body?.topics), opcua: parseOpcua(req.body?.opcua), bacnet: parseBacnet(req.body?.bacnet) };
   });
   app.get("/api/telemetry/rules", R, async () => el("/api/telemetry/rules"));
   app.put("/api/telemetry/rules/:id", A, async (req) => el(`/api/telemetry/rules/${encodeURIComponent(req.params.id)}`, "PUT", { ...req.body, created_by: who(req).user }));
@@ -916,6 +922,30 @@ export async function buildApp(opts = {}) {
     return ctx.workforce.ingest(body ?? [], "webhook");
   });
 
+  // ── Maintenance work orders ──
+  app.get("/api/maintenance/systems", R, async () => Object.entries(MAINT_SYSTEMS).map(([id, x]) => ({ id, name: x.name, fields: x.fields, help: x.help })));
+  app.post("/api/maintenance/test", A, async (req) => ctx.maintenance.test({ ...(await ctx.settings.get()).maintenance, ...Object.fromEntries(Object.entries(req.body ?? {}).filter(([, v]) => v && !String(v).startsWith("••"))) }));
+  app.get("/api/maintenance/orders", R, async (req) => ctx.maintenance.list(req.query));
+  app.post("/api/maintenance/orders", W, async (req) => ctx.maintenance.create({ ...req.body, by: who(req).user }));
+  app.post("/api/maintenance/sync", A, async () => { await ctx.maintenance.tick(); return ctx.maintenance.list({ limit: 20 }); });
+  app.patch("/api/maintenance/orders/:id", W, async (req) => ctx.maintenance.update(req.params.id, req.body ?? {}, who(req).user));
+  // ── Who is where, mustering, safety devices ──
+  const safetyKey = async (req, reply) => { if (!(await ctx.safety.verify(req.headers["x-afw-key"] ?? req.query.key))) return reply.code(401).send({ error: "bad key" }); };
+  app.post("/hooks/access", { preHandler: safetyKey }, async (req) => ctx.safety.ingest(typeof req.body === "string" ? (await import("./workforce.mjs")).parseCsv(req.body) : req.body ?? [], "access"));
+  app.post("/hooks/location", { preHandler: safetyKey }, async (req) => ctx.safety.ingest(req.body ?? [], "location"));
+  app.post("/hooks/safety-device", { preHandler: safetyKey }, async (req) => ctx.safety.device(req.body ?? []));
+  app.get("/api/safety/onsite", R, async (req) => ctx.safety.onSite(req.query));
+  app.get("/api/safety/muster", R, async (req) => ctx.safety.status(req.query.id));
+  app.post("/api/safety/muster", A, async (req) => ctx.safety.start({ ...(req.body ?? {}), by: who(req).user }));
+  app.post("/api/safety/muster/end", A, async (req) => ctx.safety.end(req.body?.id, { by: who(req).user, note: req.body?.note }));
+  app.post("/api/safety/muster/safe", W, async (req) => ({ marked: await ctx.safety.markSafe(req.body?.name, req.body?.note ?? `marked by ${who(req).user}`) }));
+  // ── History, SOP sync, incidents ──
+  app.get("/api/history", R, async (req) => ctx.records.history(req.query));
+  app.post("/api/history/test", A, async (req) => ctx.records.testHistorian({ ...(await ctx.settings.get()).historian, ...Object.fromEntries(Object.entries(req.body ?? {}).filter(([, v]) => v && !String(v).startsWith("••"))) }));
+  app.post("/api/knowledge/sync", A, async () => ctx.records.syncDocs());
+  app.get("/api/incidents", R, async (req) => ctx.records.incidents(req.query));
+  app.post("/api/incidents", W, async (req) => ctx.records.report({ ...req.body, reported_by: req.body?.reported_by ?? who(req).user }, who(req).user));
+
   // Telegram
   app.post("/channels/telegram", async (req, reply) => {
     const c = (await ctx.settings.get()).channels.telegram;
@@ -950,6 +980,25 @@ export async function buildApp(opts = {}) {
       ctx.channels.inbound({ channel: "telegram", externalId: m.chat.id, name, text: m.text, reply: (t) => ctx.channels.send({ channel: "telegram", to: String(m.chat.id), text: t }) })
         .catch((e) => app.log.warn(`telegram: ${e.message}`));
     }
+    return { ok: true };
+  });
+
+  // WhatsApp through Gupshup: replies and answers come back here (callback URL with ?key=).
+  app.post("/channels/gupshup", async (req, reply) => {
+    const c = (await ctx.settings.get()).channels.gupshup ?? {};
+    if (!c.secret || req.query.key !== c.secret) return reply.code(401).send({ error: "bad key" });
+    const b = req.body ?? {};
+    if (b.type !== "message" || !b.payload) return { ok: true }; // delivery reports, opt-ins
+    const p = b.payload, from = p.sender?.phone ?? p.source, name = p.sender?.name;
+    const text = p.payload?.text ?? p.payload?.title ?? p.payload?.caption ?? null;
+    if (!from) return { ok: true };
+    const replyFn = (t) => ctx.channels.send({ channel: "whatsapp", to: String(from), text: t });
+    if (p.type === "image" && p.payload?.url) {
+      ctx.channels.photo({ channel: "whatsapp", externalId: from, name, fetch: async () => Buffer.from(await (await fetch(p.payload.url, { signal: AbortSignal.timeout(30000) })).arrayBuffer()), mime: p.payload.contentType || "image/jpeg", caption: p.payload.caption })
+        .catch((e) => app.log.warn(`gupshup photo: ${e.message}`));
+      return { ok: true };
+    }
+    if (text) ctx.channels.inbound({ channel: "whatsapp", externalId: from, name, text, payload: p.payload?.postbackText ?? p.payload?.id ?? null, reply: replyFn }).catch((e) => app.log.warn(`gupshup: ${e.message}`));
     return { ok: true };
   });
 
@@ -1015,7 +1064,7 @@ export async function buildApp(opts = {}) {
     const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
     const { StreamableHTTPServerTransport } = await import("@modelcontextprotocol/sdk/server/streamableHttp.js");
     const { z } = await import("zod");
-    const server = new McpServer({ name: "afw-workers", version: "0.3.0" }, { instructions: "Talk to the enterprise's AI frontline workers. list_workers first, then ask_worker." });
+    const server = new McpServer({ name: "afw-workers", version: "1.0.0" }, { instructions: "Talk to the enterprise's AI frontline workers. list_workers first, then ask_worker." });
     const text = (v) => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, null, 2) }] });
     server.registerTool("list_workers", { description: "The enterprise's AI workers and what each does." }, async () => text((await el("/api/workers")).map((w) => ({ id: w.id, name: w.name, about: w.about, status: w.status }))));
     server.registerTool("ask_worker", {
@@ -1049,7 +1098,10 @@ export async function buildApp(opts = {}) {
     const t10 = setInterval(() => ctx.plant.tick().catch((e) => app.log.warn(`plant: ${e.message}`)), 5000);
     const t11 = setInterval(() => ctx.field.tick().catch((e) => app.log.warn(`weather: ${e.message}`)), 60000);
     const t12 = setInterval(() => ctx.workforce.tick().catch((e) => app.log.warn(`attendance: ${e.message}`)), 60000);
-    app.addHook("onClose", async () => { for (const t of [t8, t9, t10, t11, t12]) clearInterval(t); ctx.plant.stop(); });
+    const t13 = setInterval(() => ctx.maintenance.tick().catch((e) => app.log.warn(`maintenance: ${e.message}`)), 120000);
+    const t14 = setInterval(() => ctx.records.tick().catch((e) => app.log.warn(`sop sync: ${e.message}`)), 300000);
+    const t15 = setInterval(() => ctx.safety.status().catch(() => {}), 30000); // roll call follows answers
+    app.addHook("onClose", async () => { for (const t of [t8, t9, t10, t11, t12, t13, t14, t15]) clearInterval(t); ctx.plant.stop(); });
     const t5 = setInterval(() => ctx.desk.tickWaits().catch((e) => app.log.warn(`desk waits: ${e.message}`)), 15000);
     const t6 = setInterval(() => ctx.desk.beat().catch((e) => app.log.warn(`desk: ${e.message}`)), 20000);
     const t7 = setInterval(() => ctx.desk.tickClock().catch((e) => app.log.warn(`desk clock: ${e.message}`)), 60000);
@@ -1062,7 +1114,7 @@ export async function buildApp(opts = {}) {
 
 const OPENAPI = {
   openapi: "3.1.0",
-  info: { title: "AI Frontline Worker — worker engine", version: "0.3.0", description: "Chat with workers, approvals, routines, memory, channels. Auth: Authorization: Bearer <key>." },
+  info: { title: "AI Frontline Worker — worker engine", version: "1.0.0", description: "Chat with workers, approvals, routines, memory, channels. Auth: Authorization: Bearer <key>." },
   components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } } },
   security: [{ bearer: [] }],
   paths: {

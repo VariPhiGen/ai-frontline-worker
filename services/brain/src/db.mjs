@@ -384,6 +384,27 @@ CREATE TABLE IF NOT EXISTS attendance (
   UNIQUE (employee_id, kind, at)
 );
 CREATE INDEX IF NOT EXISTS attendance_at ON attendance (at DESC);
+-- Maintenance work orders (kept here; also raised in the connected maintenance system).
+CREATE TABLE IF NOT EXISTS maintenance_orders (
+  id text PRIMARY KEY, title text NOT NULL, details text, priority text NOT NULL DEFAULT 'normal', asset text, location text, zone text, kind text,
+  case_id text, event_id text, owner text, status text NOT NULL DEFAULT 'open', notes jsonb NOT NULL DEFAULT '[]'::jsonb,
+  system text, ext_ref text, ext_status text, ext_link text, ext_error text, created_by text,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), done_at timestamptz
+);
+-- Who is where: badge readers, location tags and safety devices.
+CREATE TABLE IF NOT EXISTS presence_events (id bigserial PRIMARY KEY, person_id text, name text, badge text, zone text, kind text NOT NULL, at timestamptz NOT NULL, source text);
+CREATE INDEX IF NOT EXISTS presence_events_at ON presence_events (at DESC);
+ALTER TABLE brain_people ADD COLUMN IF NOT EXISTS badge text;
+-- Emergency mustering (roll calls).
+CREATE TABLE IF NOT EXISTS musters (id text PRIMARY KEY, reason text, zone text, case_id text, status text NOT NULL DEFAULT 'open', expected jsonb, started_by text, ended_by text,
+  started_at timestamptz NOT NULL DEFAULT now(), ended_at timestamptz);
+CREATE TABLE IF NOT EXISTS muster_people (muster_id text NOT NULL REFERENCES musters(id) ON DELETE CASCADE, name text NOT NULL, wait_id text, status text NOT NULL, note text, at timestamptz,
+  PRIMARY KEY (muster_id, name));
+-- SOP files synced into Enterprise knowledge.
+CREATE TABLE IF NOT EXISTS kb_sync (source text NOT NULL, file_id text NOT NULL, name text, modified text, doc_id bigint, synced_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (source, file_id));
+-- Safety incidents, near misses and observations.
+CREATE TABLE IF NOT EXISTS incidents (id text PRIMARY KEY, kind text NOT NULL, title text NOT NULL, details text, zone text, severity text NOT NULL, people jsonb, photo_ids jsonb, reported_by text,
+  case_id text, ext_ref text, occurred_at timestamptz NOT NULL DEFAULT now(), created_by text, created_at timestamptz NOT NULL DEFAULT now());
 `;
 
 export function connect(url) {

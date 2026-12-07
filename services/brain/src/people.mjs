@@ -102,11 +102,11 @@ export class People {
     const workers = (Array.isArray(p.workers) ? p.workers : String(p.workers ?? "").split(",")).map((w) => String(w).trim()).filter(Boolean);
     const channels = (Array.isArray(p.channels) ? p.channels : String(p.channels ?? "").split(",")).map((c) => String(c).trim()).filter((c) => CH.includes(c));
     await this.ctx.db.query(
-      `INSERT INTO brain_people (id, name, role, zone, language, phone, whatsapp, telegram, email, shift, channels, notes, active, workers, employee_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-       ON CONFLICT (id) DO UPDATE SET name=$2, role=$3, zone=$4, language=$5, phone=$6, whatsapp=$7, telegram=$8, email=$9, shift=$10, channels=$11, notes=$12, active=$13, workers=$14, employee_id=$15, updated_at=now()`,
+      `INSERT INTO brain_people (id, name, role, zone, language, phone, whatsapp, telegram, email, shift, channels, notes, active, workers, employee_id, badge)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+       ON CONFLICT (id) DO UPDATE SET name=$2, role=$3, zone=$4, language=$5, phone=$6, whatsapp=$7, telegram=$8, email=$9, shift=$10, channels=$11, notes=$12, active=$13, workers=$14, employee_id=$15, badge=$16, updated_at=now()`,
       [id, p.name.trim(), p.role || null, p.zone || null, p.language || null, p.phone || null, p.whatsapp || null, p.telegram || null, p.email || null, p.shift || null,
-        JSON.stringify(channels.length ? channels : ["whatsapp", "call", "email"]), p.notes || null, p.active !== false, JSON.stringify(workers), p.employee_id ? String(p.employee_id).trim() : null]);
+        JSON.stringify(channels.length ? channels : ["whatsapp", "call", "email"]), p.notes || null, p.active !== false, JSON.stringify(workers), p.employee_id ? String(p.employee_id).trim() : null, p.badge ? String(p.badge).trim() : null]);
     if (by) await activity(this.ctx.db, null, "people", `${by} saved ${p.name}`);
     return this.get(id);
   }

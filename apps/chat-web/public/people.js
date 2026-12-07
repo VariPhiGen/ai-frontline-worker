@@ -91,6 +91,7 @@
         fld("Telegram chat id", inp("telegram", "They get it by messaging the bot")), fld("Email", inp("email", "name@company.com", "email")),
         fld("Shift", inp("shift", "e.g. A 06:00–14:00")), fld("Reach in this order", order, "whatsapp, call, sms, telegram, email, slack, teams"),
         fld("Employee ID", inp("employee_id", "as in the HRMS or attendance machine"), "Matches attendance punches to this person."),
+        fld("Badge or tag", inp("badge", "access card or location tag number"), "Matches badge readers, location tags and wearables."),
         fld("Notes", inp("notes", "e.g. prefers calls after 18:00"))),
       h("div", { class: "fld" }, h("span", null, "Who can reach them"),
         h("label", { class: "check" }, every, h("span", null, "Every worker")), wbox,

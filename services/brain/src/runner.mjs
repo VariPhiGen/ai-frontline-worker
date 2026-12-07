@@ -37,6 +37,8 @@ export class Runner {
       await activity(db, "brain", "telemetry", `${payload.asset}: ${payload.rule} cleared`, payload);
       return { handled: "cleared" };
     }
+    // A fire or gas alarm can start a muster by itself (Settings → Field and plant → Safety).
+    await this.ctx.safety?.onAlert(payload).catch(() => {});
     const trigger = payload.trigger ?? { module: payload.module ?? "vms", alert: payload.alert, zone: payload.zone, camera: payload.camera, confidence: payload.confidence, snapshot_id: payload.snapshot_id };
     if (payload.text) trigger.text = payload.text;
     if (payload.vms_alert_id) trigger.vms_alert_id = payload.vms_alert_id;
@@ -393,9 +395,16 @@ export class Runner {
       }
       case "record": {
         const owner = memo.job ? undefined : (await this.person("supervisor", zone, memo)).name;
-        const wo = await mod(site, "erp", "/work-orders", "POST", { event_id: id, title: `${s.title ?? s.name} · ${zone ?? ""}`.trim(), zone, owner, kind: s.kind ?? "safety" });
+        const title = `${s.title ?? s.name} · ${zone ?? ""}`.replace(/ · $/, "").trim();
+        // The ERP module when it is connected; otherwise a platform work order (sent on to Maximo, UpKeep or SAP PM when one is set up).
+        if (moduleConnected(site, "erp")) {
+          const wo = await mod(site, "erp", "/work-orders", "POST", { event_id: id, title, zone, owner, kind: s.kind ?? "safety" });
+          memo.work_order = wo.id;
+          return { actor: "ai:brain", result: wo.id };
+        }
+        const wo = await this.ctx.maintenance.create({ title, details: memo.trigger?.text, zone, owner, kind: s.kind ?? "safety", priority: /crit|high/.test(String(memo.trigger?.severity ?? "")) ? "high" : "normal", case_id: st.case_id ?? undefined, event_id: id, asset: memo.trigger?.asset, by: "ai:brain" });
         memo.work_order = wo.id;
-        return { actor: "ai:brain", result: wo.id };
+        return { actor: "ai:brain", result: `${wo.id}${wo.ext_ref ? ` (${wo.system} ${wo.ext_ref})` : ""}` };
       }
       case "wait_human":
       case "ask": {

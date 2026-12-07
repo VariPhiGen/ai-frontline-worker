@@ -47,15 +47,22 @@
     var mUser = inp(P.mqtt.username, "user"), mPass = inp(P.mqtt.password, "password", "password");
     var mTopics = area(P.mqtt.topics, "plant/dg1/oil_temp = dg1.oil_temp\nplant/+/status\nfactory/line2/#", 4);
     var points = area(P.modbus.points, "dg1.oil_temp = 192.168.1.20:502 1 hr40 u16 0.1\ndg1.kw = 192.168.1.20:502 1 40100 f32\npump3.running = 192.168.1.31 2 co5", 5);
+    P.opcua = P.opcua || {}; P.bacnet = P.bacnet || {};
+    var opc = area(P.opcua.points, "boiler1.temp = opc.tcp://192.168.1.50:4840 ns=2;s=Boiler1.Temp\nline3.speed = opc.tcp://192.168.1.50:4840 ns=3;i=1023 0.01", 3);
+    var oUser = inp(P.opcua.username, "user (optional)"), oPass = inp(P.opcua.password, "password", "password");
+    var oMode = sel(P.opcua.security_mode || "None", [["None", "No security"], ["Sign", "Sign"], ["SignAndEncrypt", "Sign and encrypt"]]);
+    var bac = area(P.bacnet.points, "ahu1.supply_temp = 192.168.1.60 ai:3\nfire_panel.alarm = 192.168.1.61 bi:1", 3);
     var every = inp(P.modbus.every_s || 10, "10", "number"), gap = inp(P.min_interval_s || 10, "10", "number");
     var pstat = h("div", { class: "sub" }, "…"), checkOut = h("div", { class: "sub" });
     function plantStatus() {
       api("GET", "/api/plant/status").then(function (s) {
-        var m = s.mqtt, b = s.modbus;
+        var m = s.mqtt;
+        function one(label, b) { return label + ": " + (b && b.points ? b.status + " · " + b.points + " points" + (b.last ? ", read " + when(b.last) : "") : "not set up"); }
         pstat.textContent = "MQTT: " + (m.url ? m.status + (m.error ? " (" + m.error + ")" : "") + " · " + m.messages + " messages" + (m.last ? ", last " + when(m.last) : "") : "not set up") +
-          " · Modbus: " + (b.points ? b.status + " · " + b.points + " points" + (b.last ? ", read " + when(b.last) : "") : "not set up") + " · " + s.values + " live values";
-        var errs = Object.keys(b.errors || {});
-        if (errs.length) pstat.append(h("div", { class: "warnline" }, errs.slice(0, 5).map(function (k) { return h("div", null, b.errors[k]); })));
+          " · " + one("Modbus", s.modbus) + " · " + one("OPC UA", s.opcua) + " · " + one("BACnet", s.bacnet) + " · " + s.values + " live values";
+        var errs = [];
+        ["modbus", "opcua", "bacnet"].forEach(function (k) { var e = (s[k] && s[k].errors) || {}; Object.keys(e).forEach(function (x) { errs.push(e[x]); }); });
+        if (errs.length) pstat.append(h("div", { class: "warnline" }, errs.slice(0, 6).map(function (t) { return h("div", null, t); })));
       }).catch(function (e) { pstat.textContent = e.message; });
     }
     plantStatus();
@@ -92,16 +99,23 @@
       field("Topics", mTopics, "One per line. \"topic = asset.metric\" for a single value; a topic alone (wildcards + and # allowed) reads JSON payloads, one metric per key."),
       h("h3", null, "Modbus TCP"),
       field("Points", points, "asset.metric = host[:port] unit register [type] [scale]. Registers: hr10 / ir10 / co10 / di10, or 40011 / 30011 style. Types u16 s16 u32 s32 f32 (add sw for swapped words). RS485 devices: through a Modbus TCP gateway."),
+      h("h3", null, "OPC UA"),
+      field("Nodes", opc, "asset.metric = opc.tcp://host:4840 NodeId [scale]. NodeIds as in UaExpert, e.g. ns=2;s=Boiler1.Temp or ns=3;i=1023. Siemens S7-1500, Rockwell (via Kepware), Schneider, Ignition and most SCADA serve OPC UA."),
+      h("div", { class: "fgrid" }, field("User", oUser), field("Password", oPass), field("Security", oMode)),
+      h("h3", null, "BACnet/IP"),
+      field("Objects", bac, "asset.metric = host[:47808] type:instance [scale]. Types ai ao av bi bo bv msi mso msv. Building systems, chillers, AHUs and fire panels with BACnet."),
       h("div", { class: "fgrid" }, field("Read every (seconds)", every), field("Send at most every (seconds)", gap, "Unchanged values are sent once a minute.")),
       checkOut,
       h("div", { class: "btns" },
         h("button", { class: "btn primary", onclick: function () {
           P.mqtt.url = mUrl.value.trim(); P.mqtt.username = mUser.value.trim(); P.mqtt.password = mPass.value; P.mqtt.topics = mTopics.value; P.modbus.points = points.value; P.modbus.every_s = Number(every.value) || 10; P.min_interval_s = Number(gap.value) || 10;
+          P.opcua.points = opc.value; P.opcua.username = oUser.value.trim(); P.opcua.password = oPass.value; P.opcua.security_mode = oMode.value; P.opcua.security_policy = oMode.value === "None" ? "None" : "Basic256Sha256"; P.bacnet.points = bac.value;
           save("plant", P); setTimeout(function () { plantStatus(); loadLive(); }, 4000);
         } }, "Save plant data"),
         h("button", { class: "btn", onclick: function () {
-          api("POST", "/api/plant/check", { points: points.value, topics: mTopics.value }).then(function (r) {
-            checkOut.textContent = r.points.points.length + " Modbus points and " + r.topics.length + " MQTT topics understood." + (r.points.errors.length ? " Fix: " + r.points.errors.join(" · ") : "");
+          api("POST", "/api/plant/check", { points: points.value, topics: mTopics.value, opcua: opc.value, bacnet: bac.value }).then(function (r) {
+            var errs = r.points.errors.concat(r.opcua.errors, r.bacnet.errors);
+            checkOut.textContent = r.topics.length + " MQTT topics, " + r.points.points.length + " Modbus points, " + r.opcua.points.length + " OPC UA nodes and " + r.bacnet.points.length + " BACnet objects understood." + (errs.length ? " Fix: " + errs.join(" · ") : "");
           }).catch(function (e) { toast(e.message, true); });
         } }, "Check"),
         h("button", { class: "btn", onclick: function () { plantStatus(); loadLive(); } }, "Refresh"))),
@@ -222,6 +236,80 @@
               (t.on_shift_not_in.length ? " · not in yet: " + t.on_shift_not_in.map(function (p) { return p.name; }).join(", ") : "") + (t.left.length ? " · left: " + t.left.length : ""));
           }).catch(function (e) { today.textContent = e.message; });
         } }, "Who is in today"))));
+    // ── Maintenance system ──
+    var M = copy(S.maintenance);
+    var mSys = sel(M.system || "off", [["off", "None: work orders stay on the platform"], ["maximo", "IBM Maximo"], ["upkeep", "UpKeep"], ["sap_pm", "SAP PM (maintenance notifications)"], ["rest", "Any maintenance system (REST)"]]);
+    var mIn = { url: inp(M.url, "https://maximo.company.com"), api_key: inp(M.api_key, "API key or token", "password"), site: inp(M.site, "Maximo site ID"), username: inp(M.username, "SAP user"), password: inp(M.password, "SAP password", "password"), notification_type: inp(M.notification_type || "M1", "M1") };
+    var mHelp = h("div", { class: "sub" }), mRows = h("div", { class: "fgrid" }), mOut = h("div", { class: "sub" }), woBox = h("div", { class: "ptable" });
+    var NEED = { maximo: ["url", "api_key", "site"], upkeep: ["api_key"], sap_pm: ["url", "username", "password", "notification_type"], rest: ["url", "api_key"], off: [] };
+    var LBL = { url: "Address", api_key: "API key / token", site: "Site", username: "User", password: "Password", notification_type: "Notification type" };
+    var HELP = { off: "Workflows and workers raise work orders on the platform; connect a system to raise them there too.", maximo: "Maximo Manage REST API: an API key (Administration → API Keys), the address and the site ID. Status is read back every few minutes.", upkeep: "An UpKeep session token.", sap_pm: "S/4HANA API_MAINTNOTIFICATION: a technical user; M1 = malfunction report.", rest: "Work orders are POSTed as JSON to the address; GET address/<id> gives the status." };
+    function mDraw() { mRows.textContent = ""; (NEED[mSys.value] || []).forEach(function (k) { mRows.append(field(LBL[k], mIn[k])); }); mHelp.textContent = HELP[mSys.value]; }
+    mSys.addEventListener("change", mDraw); mDraw();
+    function mCollect() { var o = { system: mSys.value }; Object.keys(mIn).forEach(function (k) { o[k] = mIn[k].value.trim(); }); return o; }
+    function loadWo() {
+      api("GET", "/api/maintenance/orders?limit=10").then(function (rows) {
+        woBox.textContent = "";
+        if (!rows.length) woBox.append(h("div", { class: "sub" }, "No work orders yet."));
+        rows.forEach(function (w) { woBox.append(h("div", { class: "rowi" }, h("span", { class: "chip " + (w.status === "done" ? "ok" : w.ext_error ? "warn" : "") }, w.status.replace("_", " ")), h("div", { class: "grow" }, h("b", null, w.id + " · " + w.title), h("small", null, " " + (w.priority) + (w.asset ? " · " + w.asset : "") + (w.ext_ref ? " · " + w.system + " " + w.ext_ref + (w.ext_status ? " (" + w.ext_status + ")" : "") : w.ext_error ? " · not sent yet: " + w.ext_error : "") + " · " + when(w.created_at))))); });
+      }).catch(function (e) { woBox.textContent = e.message; });
+    }
+    loadWo();
+    wrap.append(h("div", { class: "panel" }, h("h2", null, "Maintenance work orders"), field("Maintenance system", mSys), mHelp, mRows, mOut,
+      h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: function () { save("maintenance", mCollect()); } }, "Save"),
+        h("button", { class: "btn", onclick: function () { mOut.textContent = "Checking…"; api("POST", "/api/maintenance/test", mCollect()).then(function (r) { mOut.textContent = r.note; }).catch(function (e) { mOut.textContent = e.message; }); } }, "Test")),
+      h("h3", null, "Recent"), woBox));
+
+    // ── Safety: who is where, mustering, safety devices, incidents ──
+    var Z = copy(S.safety_site);
+    var zKey = inp(Z.secret, "at least 12 characters", "password"), gates = inp(Z.gate_zones, "e.g. Main gate, Gate 2"), asm = inp(Z.assembly_zones, "e.g. Assembly A, Assembly B");
+    var auto = check(!!Z.auto_muster, "Start a muster by itself on a fire, smoke, gas leak or evacuation alarm");
+    var scope = sel(Z.muster_scope || "site", [["site", "Everyone on site"], ["zone", "Only the alarm's zone"]]), mins = inp(Z.muster_minutes || 30, "30", "number");
+    var onsite = h("div", { class: "sub" }), roll = h("div", { class: "sub" }), reason = inp("", "Reason, e.g. Fire drill");
+    function loadOnsite() { api("GET", "/api/safety/onsite").then(function (r) { onsite.textContent = r.count + " on site (" + r.basis + "): " + r.people.slice(0, 20).map(function (p) { return p.name + (p.zone ? " · " + p.zone : ""); }).join(", "); }).catch(function (e) { onsite.textContent = e.message; }); }
+    function loadRoll() { api("GET", "/api/safety/muster").then(function (m) { roll.textContent = (m.status === "open" ? "RUNNING " : "Last ") + m.id + " (" + (m.reason || "") + "): " + m.safe.length + " safe, " + m.need_help.length + " need help" + (m.need_help.length ? " (" + m.need_help.join(", ") + ")" : "") + ", " + m.missing.length + " missing" + (m.missing.length ? " (" + m.missing.join(", ") + ")" : ""); }).catch(function () { roll.textContent = "No muster has run."; }); }
+    loadOnsite(); loadRoll();
+    var I = copy(S.incidents);
+    var fUrl = inp(I.forward_url, "https://ehs.company.com/api/incidents (optional)"), fTok = inp(I.token, "token", "password"), fNot = inp(I.notify, "e.g. ehs_head, ops_head");
+    var incBox = h("div", { class: "sub" });
+    api("GET", "/api/incidents?since=30d").then(function (r) { incBox.textContent = r.incidents.length ? "Last 30 days: " + Object.keys(r.counts).map(function (k) { return r.counts[k] + " " + k.replace("_", " "); }).join(", ") : "No incidents reported in the last 30 days."; }).catch(function () {});
+    var base = location.origin;
+    wrap.append(h("div", { class: "panel" }, h("h2", null, "Safety: who is where and mustering"),
+      h("div", { class: "sub" }, "Badge readers (Matrix COSEC, ZKTeco, HID, Honeywell…), location tags (UWB or Bluetooth) and safety devices (gas detectors, man-down wearables, SOS buttons) post events to the platform with the key below. Their bridges or the vendor's webhook/HTTP push send JSON or CSV."),
+      h("div", { class: "fgrid" }, field("Key", zKey, "Header x-afw-key, or ?key="), field("Gate readers", gates, "An exit badged here means the person left the site"), field("Assembly points", asm, "A badge here during a muster marks the person safe")),
+      h("small", { class: "muted" }, "Badges and tags: " + base + "/hooks/access, " + base + "/hooks/location · Safety devices: " + base + "/hooks/safety-device. A gas alarm, man down or SOS becomes an alert (wearable / gas_alarm, man_down, sos): its workflow runs, or a case opens."),
+      auto.el, h("div", { class: "fgrid" }, field("Muster", scope), field("Roll call lasts (minutes)", mins)),
+      onsite, roll,
+      h("div", { class: "inline-add" }, reason, h("button", { class: "btn", onclick: function () {
+        if (!confirm("Start a muster now? Everyone on site is asked if they are safe and the PA announces it.")) return;
+        api("POST", "/api/safety/muster", { reason: reason.value.trim() || "Emergency" }).then(function () { toast("Muster started"); loadRoll(); }).catch(function (e) { toast(e.message, true); });
+      } }, "Start muster"), h("button", { class: "btn", onclick: function () { api("POST", "/api/safety/muster/end", { note: "ended in Settings" }).then(function (r) { toast(r.summary); loadRoll(); }).catch(function (e) { toast(e.message, true); }); } }, "End muster"),
+        h("button", { class: "btn", onclick: function () { loadOnsite(); loadRoll(); } }, "Refresh")),
+      h("h3", null, "Incident reports"), incBox,
+      h("div", { class: "fgrid" }, field("Send to the EHS system", fUrl, "Intelex, Sphera, Cority or your own: JSON is POSTed here"), field("Its token", fTok), field("Tell for high and critical", fNot, "Roles or names from People")),
+      h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: function () {
+        Z.secret = zKey.value; Z.gate_zones = gates.value; Z.assembly_zones = asm.value; Z.auto_muster = auto.get(); Z.muster_scope = scope.value; Z.muster_minutes = Number(mins.value) || 30;
+        save("safety_site", Z); I.forward_url = fUrl.value.trim(); I.token = fTok.value; I.notify = fNot.value.trim(); save("incidents", I);
+      } }, "Save"), h("button", { class: "btn", onclick: function () { var k = Array.from(crypto.getRandomValues(new Uint8Array(18))).map(function (b) { return b.toString(16).padStart(2, "0"); }).join(""); zKey.type = "text"; zKey.value = k; } }, "New key"))));
+
+    // ── Plant history and SOP sync ──
+    var HS = copy(S.historian);
+    var hSys = sel(HS.system || "platform", [["platform", "The platform's own readings"], ["pi", "AVEVA PI (PI Web API)"], ["influx", "InfluxDB 2"]]);
+    var hIn = { url: inp(HS.url, "https://pi-server/piwebapi or http://influx:8086"), server: inp(HS.server, "PI Data Archive name"), username: inp(HS.username, "user"), password: inp(HS.password, "password", "password"), token: inp(HS.token, "token", "password"), org: inp(HS.org, "org"), bucket: inp(HS.bucket, "bucket") };
+    var HN = { platform: [], pi: ["url", "server", "username", "password"], influx: ["url", "token", "org", "bucket"] };
+    var hRows = h("div", { class: "fgrid" }), hOut = h("div", { class: "sub" }), hTag = inp("", "tag, e.g. dg1.oil_temp"), sOut = h("div", { class: "sub" });
+    function hDraw() { hRows.textContent = ""; HN[hSys.value].forEach(function (k) { hRows.append(field(k.replace("_", " "), hIn[k])); }); }
+    hSys.addEventListener("change", hDraw); hDraw();
+    function hCollect() { var o = { system: hSys.value }; Object.keys(hIn).forEach(function (k) { o[k] = hIn[k].value.trim(); }); return o; }
+    wrap.append(h("div", { class: "panel" }, h("h2", null, "Plant history"),
+      h("div", { class: "sub" }, "Workers answer \"was DG1 running hot last week?\" from the site historian, or from the platform's own readings."),
+      field("History from", hSys), hRows, hOut,
+      h("div", { class: "inline-add" }, hTag, h("button", { class: "btn", onclick: function () { hOut.textContent = "…"; api("GET", "/api/history?from=24h&tag=" + encodeURIComponent(hTag.value.trim())).then(function (r) { hOut.textContent = r.tag + " (" + r.source + "), 24 h: " + r.count + " values" + (r.max != null ? ", min " + r.min + ", max " + r.max + ", avg " + r.avg : ""); }).catch(function (e) { hOut.textContent = e.message; }); } }, "Last 24 h")),
+      h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: function () { save("historian", hCollect()); } }, "Save"),
+        h("button", { class: "btn", onclick: function () { api("POST", "/api/history/test", hCollect()).then(function (r) { hOut.textContent = r.note; }).catch(function (e) { hOut.textContent = e.message; }); } }, "Test"))),
+      h("div", { class: "panel" }, h("h2", null, "SOPs from SharePoint or Google Drive"),
+        h("div", { class: "sub" }, "Connect the card \"SOPs from SharePoint or OneDrive\" or \"SOPs from Google Drive\" in Settings → Integrations and give it the folder. New and changed files are read into Enterprise knowledge every hour; removed files are taken out. Needs the internet; on air-gapped sites upload SOPs in Enterprise knowledge."),
+        sOut, h("div", { class: "btns" }, h("button", { class: "btn", onclick: function () { sOut.textContent = "Syncing…"; api("POST", "/api/knowledge/sync").then(function (r) { sOut.textContent = r.length ? r.map(function (x) { return x.source + ": " + x.added + " added, " + x.updated + " updated, " + x.removed + " removed" + (x.error ? " (" + x.error + ")" : "") + (x.skipped.length ? "; skipped " + x.skipped.join(", ") : ""); }).join(" · ") : "No SOP folder is connected."; }).catch(function (e) { sOut.textContent = e.message; }); } }, "Sync now"))));
     return wrap;
   }
 

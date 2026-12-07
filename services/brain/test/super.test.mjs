@@ -66,3 +66,34 @@ test("iCal events with repeats", () => {
   assert.equal(ev[0].title, "Shut, down");
   assert.equal(ev[1].start - ev[0].start, 7 * 86400000);
 });
+
+import { parseOpcua, parseBacnet } from "../src/plant.mjs";
+import { presenceEvent, deviceEvent } from "../src/safety.mjs";
+import { summarize, influxCsv, rel } from "../src/records.mjs";
+
+test("OPC UA and BACnet point lines", () => {
+  const o = parseOpcua("b.t = opc.tcp://h:4840 ns=2;s=Boiler1.Temp 0.1\nx = bad");
+  assert.deepEqual([o.points[0].endpoint, o.points[0].node, o.points[0].scale], ["opc.tcp://h:4840", "ns=2;s=Boiler1.Temp", 0.1]);
+  assert.equal(o.errors.length, 1);
+  const b = parseBacnet("ahu.t = 10.0.0.4 ai:3\nfire.a = 10.0.0.5:47809 binary-input:1 1\nx.y = h zz:1");
+  assert.deepEqual(b.points.map((p) => [p.port, p.type, p.instance]), [[47808, 0, 3], [47809, 3, 1]]);
+  assert.equal(b.errors.length, 1);
+});
+
+test("access and device events in many shapes", () => {
+  const a = presenceEvent({ CardNo: "C-1", DoorName: "Main gate", Direction: "OUT", EventTime: "2026-12-07 10:00:00" });
+  assert.deepEqual([a.badge, a.zone, a.kind], ["C-1", "Main gate", "out"]);
+  assert.equal(presenceEvent({ card: "C-2", event: "Access Denied" }).denied, true);
+  const g = deviceEvent({ serial: "GX", gas: "h2s", ppm: "12", level: "High" });
+  assert.deepEqual([g.type, g.gas, g.value, g.level], ["gas", "H2S", 12, "high"]);
+  assert.equal(deviceEvent({ alarm: "Man Down", tag: "T1" }).type, "man_down");
+  assert.equal(deviceEvent({ event: "SOS pressed" }).type, "sos");
+});
+
+test("history helpers", () => {
+  const s = summarize([{ ts: "a", value: 3 }, { ts: "b", value: 9 }, { ts: "c", value: 6 }]);
+  assert.deepEqual([s.min, s.max, s.avg, s.max_at, s.count], [3, 9, 6, "b", 3]);
+  const rows = influxCsv("#datatype,string\r\n,result,table,_time,_value\r\n,_result,0,2026-12-07T00:00:00Z,5\r\n\r\n");
+  assert.equal(rows[0]._value, "5");
+  assert.ok(Math.abs(rel("2h").getTime() - (Date.now() - 72e5)) < 1000);
+});

@@ -17,10 +17,10 @@ const MAX_RESULT = 12000;
 
 /** Tool groups each kind of worker gets when its "tools" list is empty. */
 export const KIND_TOOLS = {
-  brain: ["integrations", "field", "workforce", "voice", "code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors", "foundry"],
-  manager: ["integrations", "field", "workforce", "telemetry", "code", "reports", "web", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines", "foundry"],
-  follow_up: ["field", "workforce", "code", "reports", "enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
-  watch: ["field", "workforce", "voice", "code", "reports", "enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups", "foundry"],
+  brain: ["integrations", "field", "workforce", "maintenance", "safety", "voice", "code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors", "foundry"],
+  manager: ["integrations", "field", "workforce", "telemetry", "maintenance", "safety", "code", "reports", "web", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines", "foundry"],
+  follow_up: ["field", "workforce", "maintenance", "code", "reports", "enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
+  watch: ["field", "workforce", "maintenance", "safety", "voice", "code", "reports", "enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups", "foundry"],
   inspector: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "training", "foundry"]
 };
 // Older saves used other names. "sandbox" and "documents" were Claude-side; they now mean the platform's own.
@@ -49,6 +49,8 @@ export const GROUPS = {
   telemetry: "Machine readings: live plant data (MQTT, Modbus), alert rules",
   field: "Field work: photos as proof, meter readings, phone checklists, weather and heat stress",
   workforce: "Attendance (who is in) and shared calendars",
+  maintenance: "Maintenance work orders (platform, Maximo, UpKeep, SAP PM)",
+  safety: "Who is where, emergency mustering, safety incidents",
   connectors: "Outside systems (OpenAPI / MCP)",
   directory: "People directory",
   skills: "Skills (load know-how; propose new skills)",
@@ -365,13 +367,13 @@ function builtins(ctx) {
     // ── Live plant data ──
     {
       name: "plant_live", group: "telemetry", title: "Live plant values",
-      description: "Latest value of every machine reading the platform has (MQTT, Modbus, sensors, meter readings, site weather), optionally for one asset (part of its name). Use telemetry_get for the history of one metric.",
+      description: "Latest value of every machine reading the platform has (MQTT, Modbus, OPC UA, BACnet, sensors, meter readings, site weather), optionally for one asset (part of its name). Use telemetry_get for the history of one metric.",
       input_schema: S({ asset: str("asset name or part of it, e.g. dg1") }),
       run: async (i) => ctx.plant.live(i), safe_for_outside: true
     },
     {
-      name: "plant_read", group: "telemetry", title: "Read a Modbus point now",
-      description: "Reads a Modbus point (asset.metric) or all points of an asset right now from the device, instead of waiting for the next poll.",
+      name: "plant_read", group: "telemetry", title: "Read a point now",
+      description: "Reads a Modbus, OPC UA or BACnet point (asset.metric), or all points of an asset, right now from the device, instead of waiting for the next poll.",
       input_schema: S({ point: str("asset.metric, or an asset for all its points") }, ["point"]),
       run: async (i) => ctx.plant.readNow(i.point)
     },
@@ -438,6 +440,71 @@ function builtins(ctx) {
       name: "weather_now", group: "field", title: "Site weather and heat stress",
       description: "Weather at the site now and for 12 hours: heat index with the work/rest band and advice, thunderstorms, wind gusts for cranes and work at height.",
       input_schema: S({}), run: async () => ctx.field.weather(), safe_for_outside: true
+    },
+
+    {
+      name: "history_query", group: "telemetry", title: "Plant history",
+      description: "History of one tag over a time range, from the site historian (AVEVA PI, InfluxDB) when one is connected, else the platform's own readings: min, max (and when), average, first, last and up to 120 points. tag: asset.metric (dg1.oil_temp), a PI tag, or measurement.field for InfluxDB. from/to: 7d, 24h, 90m or a date.",
+      input_schema: S({ tag: str("tag"), from: str("e.g. 7d, 24h, 2026-12-01"), to: str("default now"), every: str("InfluxDB window, e.g. 1h") }, ["tag"]),
+      run: async (i) => ctx.records.history(i), safe_for_outside: true
+    },
+
+    // ── Maintenance ──
+    {
+      name: "workorder_create", group: "maintenance", title: "Raise a work order", write: true,
+      description: "Raises a maintenance work order (kept on the platform, and raised in Maximo, UpKeep or SAP PM when one is connected). Give a clear title, the asset or location, what was seen, and priority. Link the case.",
+      input_schema: S({ title: str("what needs fixing"), details: str("what was seen, readings, photo ids"), asset: str("asset, e.g. dg1, conveyor_2"), location: str("where"), priority: { type: "string", enum: ["urgent", "high", "normal", "low"] },
+        kind: { type: "string", enum: ["corrective", "breakdown", "preventive", "safety", "inspection"] }, case_id: str("case it belongs to"), owner: str("person to do it") }, ["title"]),
+      run: async (i, c) => ctx.maintenance.create({ ...i, by: c.worker?.id })
+    },
+    {
+      name: "workorder_list", group: "maintenance", title: "Work orders", description: "Work orders, newest first: open ones, or by asset. Shows the maintenance system's number and status.",
+      input_schema: S({ open: { type: "boolean" }, status: { type: "string", enum: ["open", "in_progress", "waiting", "done", "cancelled"] }, asset: str("asset or words in the title"), limit: { type: "number" } }),
+      run: async (i) => ctx.maintenance.list(i)
+    },
+    {
+      name: "workorder_update", group: "maintenance", title: "Update a work order", write: true,
+      description: "Changes a work order's status (in_progress, waiting, done, cancelled), owner, or adds a note (what the technician said).",
+      input_schema: S({ id: str("WO-… or the maintenance system's number"), status: { type: "string", enum: ["open", "in_progress", "waiting", "done", "cancelled"] }, owner: str("person"), note: str("note") }, ["id"]),
+      run: async (i, c) => ctx.maintenance.update(i.id, i, c.worker?.id)
+    },
+
+    // ── Who is where, mustering, incidents ──
+    {
+      name: "who_is_where", group: "safety", title: "Who is on site",
+      description: "People on site now and their last zone, from badge readers and location tags (or attendance when there are none). Filter by zone, e.g. to see who is inside a confined space or near a crane.",
+      input_schema: S({ zone: str("zone or part of its name") }), run: async (i) => ctx.safety.onSite(i)
+    },
+    {
+      name: "muster_start", group: "safety", title: "Start an emergency muster", write: true,
+      description: "Starts a roll call: everyone on site (or in a zone) is asked 'Are you safe?' on WhatsApp, then by call; the PA announces it. Use only for a real emergency (fire, gas leak, evacuation).",
+      input_schema: S({ reason: str("e.g. Fire in compressor house"), zone: str("only this zone (default whole site)") }, ["reason"]),
+      run: async (i, c) => ctx.safety.start({ ...i, by: c.worker?.id ?? "worker" })
+    },
+    {
+      name: "muster_status", group: "safety", title: "Roll call", description: "The running (or last) muster: who is safe, who needs help, who is still missing.",
+      input_schema: S({ id: str("muster id (default the running one)") }), run: async (i) => ctx.safety.status(i.id)
+    },
+    {
+      name: "muster_mark_safe", group: "safety", title: "Mark someone safe", write: true,
+      description: "Marks a person safe in the running muster when a supervisor confirms it (say who confirmed in the note).",
+      input_schema: S({ name: str("person"), note: str("who confirmed, where") }, ["name", "note"]), run: async (i) => ({ marked: await ctx.safety.markSafe(i.name, i.note) })
+    },
+    {
+      name: "muster_end", group: "safety", title: "End the muster", write: true,
+      description: "Ends the roll call and closes its case with the result. Only when the person in charge says the emergency is over.",
+      input_schema: S({ note: str("who called it off and why") }, ["note"]), run: async (i, c) => ctx.safety.end(null, { by: c.worker?.id, note: i.note })
+    },
+    {
+      name: "incident_report", group: "safety", title: "Report an incident", write: true,
+      description: "Records an incident, injury, near miss, unsafe act or condition, or observation, with zone, severity, people and photo ids. Serious ones open a case and go to the EHS system and the people set for it. Ask what happened, where, when, who; never guess.",
+      input_schema: S({ kind: { type: "string", enum: ["incident", "injury", "near_miss", "unsafe_act", "unsafe_condition", "observation", "environment", "property_damage"] }, title: str("one line"), details: str("what happened, causes, action taken"),
+        zone: str("where"), severity: { type: "string", enum: ["low", "medium", "high", "critical"] }, people: { type: "array", items: { type: "string" } }, photo_ids: { type: "array", items: { type: "string" } }, reported_by: str("who told you"), when: str("when it happened"), case_id: str("case") }, ["kind", "title"]),
+      run: async (i, c) => ctx.records.report(i, c.worker?.id)
+    },
+    {
+      name: "incident_list", group: "safety", title: "Incidents", description: "Incidents, near misses and observations, with counts by kind (for safety reports and toolbox talks).",
+      input_schema: S({ kind: str("kind"), zone: str("zone"), since: str("e.g. 30d"), limit: { type: "number" } }), run: async (i) => ctx.records.incidents(i)
     },
 
     // ── People systems ──
@@ -571,7 +638,7 @@ function builtins(ctx) {
       description: "Adds a person to People so workers can reach them. Mandatory: name, role, mobile number with country code, language. Before calling, ask the user for anything mandatory you do not know: never guess a number or a role. Also offer the useful extras (zone, shift, WhatsApp if different, email, first channel, which workers may reach them). Call once with confirmed false: you get back what is missing (with the questions to ask) or a summary. Show the summary, ask the user to confirm, then call again with confirmed true.",
       input_schema: S({ name: str("full name"), role: str("e.g. shift_in_charge, supervisor, ops_head, technician"), phone: str("mobile with country code, e.g. +91 98765 43210"), language: str("e.g. Hindi, English, Gujarati"),
         zone: str("zone or area, or all"), shift: str("shift name (A) or hours (06:00-14:00)"), whatsapp: str("if different from the phone"), email: str("email"), telegram: str("Telegram chat id"),
-        channels: { type: "array", items: { type: "string", enum: ["whatsapp", "call", "sms", "telegram", "email", "slack", "teams"] }, description: "order to try" }, employee_id: str("ID in the HRMS or attendance system, if known"), workers: { type: "array", items: { type: "string" }, description: "worker ids that may reach them; empty = all" },
+        channels: { type: "array", items: { type: "string", enum: ["whatsapp", "call", "sms", "telegram", "email", "slack", "teams"] }, description: "order to try" }, employee_id: str("ID in the HRMS or attendance system, if known"), badge: str("access card / tag number, if known"), workers: { type: "array", items: { type: "string" }, description: "worker ids that may reach them; empty = all" },
         notes: str("anything else"), confirmed: { type: "boolean", description: "true only after the user confirmed the summary" } }),
       run: async (i, c) => {
         const { confirmed, ...p } = i;

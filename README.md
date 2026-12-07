@@ -9,7 +9,8 @@
   <a href="#screens">Screens</a> ·
   <a href="docs/GUIDE.md">User guide</a> ·
   <a href="DEPLOY-AWS.md">Deploy on AWS</a> ·
-  <a href="ONPREM.md">On-premise / air-gapped</a>
+  <a href="ONPREM.md">On-premise / air-gapped</a> ·
+  <a href="CHANGELOG.md">What's in 1.0</a>
 </p>
 
 ![The Desk: every case the workers are on, who they are waiting for, and what needs a person](docs/screenshots/desk.png)
@@ -54,6 +55,14 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - **Weather and heat stress** (free, Open-Meteo): heat index with work/rest advice, thunderstorm and high-wind alerts that stop crane lifts and work at height, kept as readings of `site_weather`.
 - **People systems:** attendance from any HRMS or biometric system (webhook or a report link, JSON or CSV), so "who is on shift" says who actually came in, and no-shows can raise an alert; **Google Calendar and Outlook Calendar** (sign in once, read-only, for sites with internet) and **iCal links** (any calendar server, also on site) for shutdowns, audits, leave and holidays.
 
+**Plant systems, maintenance and emergencies**
+- **Machines:** MQTT, Modbus TCP, **OPC UA** (Siemens, Rockwell via Kepware, Schneider, Ignition, most SCADA) and **BACnet/IP** (building systems, chillers, fire panels) read built in, plus VIOT. **Plant history** from **AVEVA PI** or **InfluxDB** ("was DG1 running hot last week?").
+- **Maintenance work orders:** raised by workflows and workers on the platform, and in **IBM Maximo**, **UpKeep**, **SAP PM** or any REST system when connected; status is read back and a finished order is noted on its case. Workflows no longer skip the work order when no ERP is connected.
+- **Who is where and emergency mustering:** badge readers (Matrix COSEC, ZKTeco, HID…) and location tags (UWB, Bluetooth) show who is on site and in which zone. A fire or gas alarm can start a **muster** by itself: the PA announces it, everyone on site is asked "Are you safe?" on WhatsApp and then by call, a badge at the assembly point marks them safe, and the roll call shows who is missing.
+- **Gas detectors and lone-worker wearables:** gas alarms, man down and SOS become alerts naming the person; readings are kept.
+- **Safety incidents:** near misses, unsafe acts and conditions, injuries and observations reported by chat or voice, with photos; serious ones open a case, go to the EHS system (Intelex, Sphera, Cority or your own) and tell the people set for them.
+- **SOPs kept current** from a **SharePoint / OneDrive** or **Google Drive** folder.
+
 **Integrations: connect once, channels set up automatically**
 - **Channels:** WhatsApp (Meta Cloud or **Gupshup**), **SMS (Gupshup Enterprise)**, SUMI calls, **email (any SMTP server)**, **Slack**, **Microsoft Teams**, Telegram and PA. Each is connected once with its own short form; its channels are then routed with no tables to fill.
 - Each integration (SUMI, WhatsApp, Telegram, platform voice, Slack, Teams, email, Gupshup) is connected once and brings its endpoints. Routes are made automatically; a workflow that needs a channel nothing carries yet gets its agent made through the integration when a person approves it.
@@ -96,7 +105,7 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - Each action set to Automatic, Ask a person, or Never, enterprise-wide and per worker. Requests from WhatsApp or Telegram that change something always wait for a person.
 
 **Integrations**
-- Built in: VariPhi Vision VMS, VariPhi Foundry, SUMI and VIOT asset telemetry (above). Ready-made catalog of 38 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, Google Calendar, Outlook Calendar, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
+- Built in: VariPhi Vision VMS, VariPhi Foundry, SUMI and VIOT asset telemetry (above). Ready-made catalog of 40 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, Google Calendar, Outlook Calendar, SOPs from SharePoint and Google Drive, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
 - Nothing is connected by default: each module and integration is added when you need it.
 - **Sign in instead of pasting tokens**: press *Sign in* on a card and log in at the vendor (OAuth with PKCE). Zoho, Jira, Samsara, Geotab, Grafana Cloud, Notion, monday.com, Freshservice and Home Assistant need no app ID at all; Slack, Google, Microsoft, Salesforce, HubSpot and Asana need a one-time app, and the card lists the steps. UPS and FedEx connect with just an app ID and secret, with no one signing in. Access renews on its own and is stored encrypted.
 
@@ -161,7 +170,9 @@ A new install has no systems connected, one example workflow (*Safety alert*) an
 | Who works when, authority, ladders, managers | Settings → Desk |
 | Hands-free voice on and off | **Voice** button next to the chat box (Esc stops) |
 | Slack, Teams, email (SMTP), Gupshup WhatsApp and SMS | Settings → Channels and routing → **Connect** on the integration |
-| MQTT, Modbus, alert rules on readings, checklists, weather and heat stress, attendance and calendars | Settings → Field and plant |
+| MQTT, Modbus, OPC UA, BACnet, alert rules on readings, checklists, weather and heat stress, attendance and calendars | Settings → Field and plant |
+| Maintenance system (Maximo, UpKeep, SAP PM, REST), mustering, badge and device webhooks, incidents, plant history | Settings → Field and plant |
+| Google Calendar, Outlook Calendar, SOPs from SharePoint or Google Drive | Settings → Integrations (sign in once) |
 | Employee ID for attendance | People → Edit person |
 
 Voice settings in `.env`: `WHISPER_MODEL` (`small` by default; `large-v3-turbo` for best accuracy, ideally with a GPU), `VOICE_WITH_INDIC=1` with `HF_TOKEN` for IndicConformer. The first start downloads the speech model (about 500 MB for small). The mic works on `localhost` or over https.

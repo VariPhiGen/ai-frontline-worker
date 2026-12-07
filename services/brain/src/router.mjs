@@ -137,6 +137,7 @@ export function connectors(ctx) {
     gupshup: {
       name: "Gupshup (WhatsApp and SMS)", channels: ["whatsapp", "sms"], capabilities: ["send"],
       fields: [{ key: "api_key", label: "WhatsApp: API key", secret: true }, { key: "source", label: "WhatsApp: business number (91…)" }, { key: "app_name", label: "WhatsApp: app name" },
+        { key: "secret", label: "Replies: webhook key (set the callback URL in Gupshup to https://<domain>/channels/gupshup?key=…)", secret: true },
         { key: "sms_userid", label: "SMS: Enterprise user ID" }, { key: "password", label: "SMS: password", secret: true }, { key: "sms_entity_id", label: "SMS: DLT entity ID (optional)" }],
       help: "WhatsApp through your Gupshup app (messages outside 24 hours of the person's last reply need an approved template), SMS through Gupshup Enterprise with DLT templates.",
       cfg: async () => (await ctx.settings.get()).channels.gupshup ?? {},

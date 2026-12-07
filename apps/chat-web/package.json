@@ -1,6 +1,6 @@
 {
   "name": "afw-chat-web",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Chat-first front end for the AI Frontline Worker (live chat with workers, settings, cards with Get details)",

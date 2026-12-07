@@ -6,6 +6,14 @@
 
 const url = (key, label, placeholder, extra = {}) => ({ key, label, placeholder, ...extra });
 
+/** Read-only description of the file APIs used for SOP sync. */
+function docsSpec(kind) {
+  return kind === "google" ? { openapi: "3.0.0", info: { title: "Google Drive (read)", version: "3" }, servers: [{ url: "https://www.googleapis.com/drive/v3" }],
+    paths: { "/files": { get: { operationId: "files", summary: "Find files (q: Drive search, e.g. name contains 'SOP')", parameters: [{ name: "q", in: "query", schema: { type: "string" } }], responses: { 200: { description: "ok" } } } } } }
+    : { openapi: "3.0.0", info: { title: "OneDrive and SharePoint (read)", version: "1" }, servers: [{ url: "https://graph.microsoft.com/v1.0" }],
+      paths: { "/me/drive/root/children": { get: { operationId: "my_files", summary: "Files at the top of my OneDrive", responses: { 200: { description: "ok" } } } } } };
+}
+
 /** A small read-only OpenAPI description, so the cards connect and test like any REST integration. */
 function calendarSpec(kind) {
   const q = (name, description, required = false) => ({ name, in: "query", required, description, schema: { type: "string" } });
@@ -269,6 +277,26 @@ export const CATALOG = [
     app_steps: ["In the Microsoft Entra admin centre → App registrations → New registration (Web). Add the return address below as a redirect URI.", "API permissions → Microsoft Graph → Delegated: Calendars.Read, Calendars.Read.Shared, offline_access. Grant admin consent if your tenant asks for it.", "Certificates & secrets → New client secret. Copy the Application (client) ID and the secret value into the fields below. For a single company, replace 'common' in both URLs with your tenant ID.", "Save & sign in with the account that can see the calendars. Shared mailboxes it can open are read by their email."],
     notes: "Needs the internet: leave it off on air-gapped sites. Read-only. The sign-in renews on its own.",
     docs: "https://learn.microsoft.com/graph/api/user-list-calendarview"
+  },
+  {
+    id: "sharepoint-sops", logo: "/static/logo-microsoft.png", name: "SOPs from SharePoint or OneDrive", vendor: "Microsoft", category: "Office", status: "official", type: "openapi", internet: true,
+    summary: "Keeps Enterprise knowledge in step with a SharePoint or OneDrive folder of SOPs and manuals (PDF, Word, text): new and changed files are read in every hour, removed ones taken out.",
+    fields: [url("folder", "Folder", "the folder's sharing link (Copy link), or a path in your OneDrive, e.g. SOPs/Plant")],
+    defaults: { auth: "oauth", base_url: "https://graph.microsoft.com/v1.0", authorize_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      scope: "offline_access Files.Read.All Sites.Read.All", read_only: true, spec: docsSpec("microsoft") }, connect: ["oauth"], app_id: "required",
+    app_steps: ["In the Microsoft Entra admin centre → App registrations → New registration (Web). Add the return address below as a redirect URI.", "API permissions → Microsoft Graph → Delegated: Files.Read.All, Sites.Read.All, offline_access. Grant admin consent if asked.", "Certificates & secrets → New client secret. Copy the client ID and secret below. For one company, put your tenant ID in place of 'common' in both URLs.", "Save & sign in with an account that can open the folder, then paste the folder's sharing link above and Save again."],
+    notes: "Needs the internet: leave it off on air-gapped sites (upload SOPs in Settings → Enterprise knowledge there). Read-only.",
+    docs: "https://learn.microsoft.com/graph/api/shares-get"
+  },
+  {
+    id: "google-drive-sops", logo: "/static/logo-google.svg", name: "SOPs from Google Drive", vendor: "Google", category: "Office", status: "official", type: "openapi", internet: true,
+    summary: "Keeps Enterprise knowledge in step with a Google Drive folder of SOPs and manuals (PDF, Word, Google Docs, text), every hour.",
+    fields: [url("folder", "Folder", "the folder's link, or its ID")],
+    defaults: { auth: "oauth", base_url: "https://www.googleapis.com/drive/v3", authorize_url: "https://accounts.google.com/o/oauth2/v2/auth", token_url: "https://oauth2.googleapis.com/token",
+      scope: "https://www.googleapis.com/auth/drive.readonly", extra_params: "access_type=offline&prompt=consent", read_only: true, spec: docsSpec("google") }, connect: ["oauth"], app_id: "required",
+    app_steps: ["In a Google Cloud project turn on the Google Drive API.", "Google Auth Platform → Data Access: add the scope https://www.googleapis.com/auth/drive.readonly.", "Clients → Create client → Web application. Add the return address below as an authorized redirect URI and copy the client ID and secret below.", "Save & sign in with an account that can open the folder; paste the folder link above and Save again."],
+    notes: "Needs the internet: leave it off on air-gapped sites. Read-only. Google Docs are read as text.",
+    docs: "https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list"
   },
   {
     id: "google-workspace", logo: "/static/logo-google.svg", name: "Google Workspace (Gmail, Drive, Calendar…)", vendor: "Google", category: "Office", status: "official", type: "mcp",

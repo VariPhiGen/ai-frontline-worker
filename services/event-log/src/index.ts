@@ -195,7 +195,9 @@ export async function buildApp(opts: { databaseUrl?: string; startLoops?: boolea
   app.get("/api/telemetry/:asset", R, async (req: any) => {
     const args: unknown[] = [req.params.asset];
     let q = `SELECT asset, metric, value, ts FROM telemetry_readings WHERE asset=$1`;
-    if (req.query.metric) { args.push(req.query.metric); q += ` AND metric=$2`; }
+    if (req.query.metric) { args.push(req.query.metric); q += ` AND metric=$${args.length}`; }
+    if (req.query.since) { args.push(new Date(String(req.query.since))); q += ` AND ts >= $${args.length}`; }
+    if (req.query.until) { args.push(new Date(String(req.query.until))); q += ` AND ts <= $${args.length}`; }
     args.push(Math.min(Number(req.query.limit ?? 100), 1000));
     q += ` ORDER BY ts DESC LIMIT $${args.length}`;
     return (await db.query(q, args)).rows;

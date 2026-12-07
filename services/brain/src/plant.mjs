@@ -4,6 +4,8 @@
 import net from "node:net";
 import mqtt from "mqtt";
 import { el } from "./clients.mjs";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 import { activity } from "./db.mjs";
 
 const clean = (x) => String(x ?? "").trim().toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").replace(/^_+|_+$/g, "");
@@ -78,6 +80,43 @@ export function parsePoints(text) {
     const scale = t[4] !== undefined ? Number(t[4]) : 1;
     if (!host || !Number.isInteger(unit) || unit < 0 || unit > 255 || addr < 0 || addr > 65535 || isNaN(scale)) { errors.push(`${l}: check the host, unit (0–255) and register`); continue; }
     out.push({ asset: clean(asset), metric: clean(m.join("_")), host, port: Number(port), unit, fc, addr, type, scale });
+  }
+  return { points: out, errors };
+}
+
+/** "boiler.temp = opc.tcp://10.0.0.9:4840 ns=2;s=Boiler1.Temp [scale]" → OPC UA points. */
+export function parseOpcua(text) {
+  const out = [], errors = [];
+  for (const raw of String(text ?? "").split("\n")) {
+    const l = raw.trim();
+    if (!l || l.startsWith("#") || l.startsWith("//")) continue;
+    const i = l.indexOf("=");
+    const name = l.slice(0, i).trim(), spec = l.slice(i + 1).trim().split(/\s+/);
+    const [asset, ...m] = name.split(".");
+    if (i < 0 || !asset || !m.length || spec.length < 2 || !/^opc\.tcp:\/\//.test(spec[0]) || !/^(ns=\d+;)?[isgb]=.+/.test(spec[1])) { errors.push(`${l}: write it as asset.metric = opc.tcp://host:4840 ns=2;s=Tag.Name [scale]`); continue; }
+    const scale = spec[2] !== undefined ? Number(spec[2]) : 1;
+    if (isNaN(scale)) { errors.push(`${l}: scale must be a number`); continue; }
+    out.push({ asset: clean(asset), metric: clean(m.join("_")), endpoint: spec[0], node: spec[1], scale });
+  }
+  return { points: out, errors };
+}
+
+const BAC_TYPES = { ai: 0, ao: 1, av: 2, bi: 3, bo: 4, bv: 5, msi: 13, mso: 14, msv: 19, "analog-input": 0, "analog-output": 1, "analog-value": 2, "binary-input": 3, "binary-output": 4, "binary-value": 5, "multi-state-input": 13, "multi-state-output": 14, "multi-state-value": 19 };
+/** "ahu1.supply_temp = 192.168.1.40[:47808] ai:3 [scale]" → BACnet/IP points (present value). */
+export function parseBacnet(text) {
+  const out = [], errors = [];
+  for (const raw of String(text ?? "").split("\n")) {
+    const l = raw.trim();
+    if (!l || l.startsWith("#") || l.startsWith("//")) continue;
+    const [name, rest] = l.split("=").map((x) => x?.trim());
+    const [asset, ...m] = String(name ?? "").split(".");
+    const t = String(rest ?? "").split(/\s+/).filter(Boolean);
+    const mm = String(t[1] ?? "").toLowerCase().match(/^([a-z-]+):(\d+)$/);
+    if (!asset || !m.length || !t[0] || !mm || BAC_TYPES[mm[1]] === undefined) { errors.push(`${l}: write it as asset.metric = host[:47808] ai:3 (ai ao av bi bo bv msi mso msv)`); continue; }
+    const [host, port = "47808"] = t[0].split(":");
+    const scale = t[2] !== undefined ? Number(t[2]) : 1;
+    if (isNaN(scale)) { errors.push(`${l}: scale must be a number`); continue; }
+    out.push({ asset: clean(asset), metric: clean(m.join("_")), host, port: Number(port), type: BAC_TYPES[mm[1]], instance: Number(mm[2]), scale });
   }
   return { points: out, errors };
 }
@@ -224,13 +263,101 @@ export class Plant {
     catch (e) { this.devices.get(key)?.close(); throw e; }
   }
 
+  // ── OPC UA: one session per server, all its points read in one call ──
+  async opcuaSession(endpoint) {
+    this.opc ??= new Map();
+    const hit = this.opc.get(endpoint);
+    if (hit?.session && !hit.closed) return hit.session;
+    const { OPCUAClient, MessageSecurityMode, SecurityPolicy, UserTokenType } = require("node-opcua-client");
+    const c = (await this.cfg()).opcua ?? {};
+    const client = OPCUAClient.create({ applicationName: "AI Frontline Worker", endpointMustExist: false, securityMode: MessageSecurityMode[c.security_mode || "None"] ?? MessageSecurityMode.None,
+      securityPolicy: SecurityPolicy[c.security_policy || "None"] ?? SecurityPolicy.None, connectionStrategy: { maxRetry: 1, initialDelay: 1000, maxDelay: 3000 }, requestedSessionTimeout: 60000 });
+    await client.connect(endpoint);
+    const session = await client.createSession(c.username ? { type: UserTokenType.UserName, userName: c.username, password: c.password } : undefined);
+    const entry = { client, session, closed: false };
+    client.on("connection_lost", () => { entry.closed = true; });
+    session.on("session_closed", () => { entry.closed = true; });
+    this.opc.set(endpoint, entry);
+    return session;
+  }
+  async closeOpc(endpoint) {
+    const e = this.opc?.get(endpoint);
+    if (!e) return;
+    this.opc.delete(endpoint);
+    await e.session?.close().catch(() => {}); await e.client?.disconnect().catch(() => {});
+  }
+  async readOpcua(points) {
+    const { AttributeIds, StatusCodes } = require("node-opcua-client");
+    const by = new Map();
+    for (const p of points) by.set(p.endpoint, [...(by.get(p.endpoint) ?? []), p]);
+    const out = [];
+    for (const [endpoint, list] of by) {
+      try {
+        const session = await Promise.race([this.opcuaSession(endpoint), new Promise((_, r) => setTimeout(() => r(new Error(`${endpoint} did not answer`)), 8000))]);
+        const vals = await session.read(list.map((p) => ({ nodeId: p.node, attributeId: AttributeIds.Value })));
+        list.forEach((p, i) => {
+          const dv = vals[i];
+          if (dv.statusCode !== StatusCodes.Good) return out.push({ p, error: `${p.node}: ${dv.statusCode.name}` });
+          let v = dv.value?.value;
+          if (typeof v === "number") v = Math.round(v * p.scale * 1e6) / 1e6; else if (typeof v === "boolean") v = v ? 1 : 0; else if (v != null && typeof v !== "string") v = String(v);
+          out.push({ p, value: v });
+        });
+      } catch (e) { await this.closeOpc(endpoint); for (const p of list) out.push({ p, error: e.message }); }
+    }
+    return out;
+  }
+
+  // ── BACnet/IP: present value of each object ──
+  async bacnet() {
+    if (this.bac) return this.bac;
+    const BACnet = require("@bacnet-js/client");
+    const Client = BACnet.default ?? BACnet;
+    const port = Number((await this.cfg()).bacnet?.local_port || 47808);
+    this.bac = new Client({ port, apduTimeout: 4000 });
+    this.bac.on("error", (e) => { this.state.bacnet = { ...(this.state.bacnet ?? {}), error: e.message }; });
+    return this.bac;
+  }
+  async readBacnet(points) {
+    const out = [];
+    const cl = await this.bacnet();
+    for (const p of points) {
+      try {
+        const r = await cl.readProperty({ address: `${p.host}:${p.port}` }, { type: p.type, instance: p.instance }, 85);
+        let v = r.values?.[0]?.value;
+        if (typeof v === "number") v = Math.round(v * p.scale * 1e6) / 1e6; else if (typeof v === "boolean") v = v ? 1 : 0;
+        out.push({ p, value: v });
+      } catch (e) { out.push({ p, error: `${p.host} ${p.type}:${p.instance}: ${e.message}` }); }
+    }
+    return out;
+  }
+
+  /** Polls OPC UA and BACnet points once. */
+  async pollOthers() {
+    const c = await this.cfg();
+    for (const [key, parse, read] of [["opcua", parseOpcua, (x) => this.readOpcua(x)], ["bacnet", parseBacnet, (x) => this.readBacnet(x)]]) {
+      const cc = c[key] ?? {};
+      const { points, errors } = parse(cc.points);
+      if (cc.enabled === false || !points.length) { this.state[key] = { status: errors.length ? "check points" : "off", points: 0, errors: Object.fromEntries(errors.map((e, i) => [`line${i}`, e])) }; continue; }
+      const res = await read(points);
+      const errs = Object.fromEntries(res.filter((r) => r.error).map((r) => [`${r.p.asset}.${r.p.metric}`, r.error]));
+      for (const r of res) if (!r.error && r.value !== undefined && r.value !== null) this.take({ asset: r.p.asset, metric: r.p.metric, value: r.value, source: key });
+      errors.forEach((e, i) => (errs[`line${i}`] = e));
+      this.state[key] = { status: Object.keys(errs).length >= points.length ? "error" : "polling", points: points.length, reads: (this.state[key]?.reads ?? 0) + res.filter((r) => !r.error).length, last: new Date().toISOString(), errors: errs };
+    }
+  }
+
   /** A configured point by name, read now. */
   async readNow(name) {
-    const { points } = parsePoints((await this.cfg()).modbus?.points);
+    const c = await this.cfg();
+    const { points } = parsePoints(c.modbus?.points);
     const n = clean(name);
-    const list = points.filter((p) => `${p.asset}.${p.metric}` === n || p.asset === n);
-    if (!list.length) throw Object.assign(new Error(`No Modbus point called ${name}. Points: ${points.map((p) => `${p.asset}.${p.metric}`).join(", ") || "none set up"}`), { status: 404 });
-    const out = [];
+    const pick = (ps) => ps.filter((p) => `${p.asset}.${p.metric}` === n || p.asset === n);
+    const list = pick(points);
+    const others = [...(await this.readOpcua(pick(parseOpcua(c.opcua?.points).points))), ...(await this.readBacnet(pick(parseBacnet(c.bacnet?.points).points)))];
+    for (const r of others) if (!r.error) this.take({ asset: r.p.asset, metric: r.p.metric, value: r.value, source: "read" });
+    const all = [...points, ...parseOpcua(c.opcua?.points).points, ...parseBacnet(c.bacnet?.points).points];
+    if (!list.length && !others.length) throw Object.assign(new Error(`No point called ${name}. Points: ${all.map((p) => `${p.asset}.${p.metric}`).join(", ") || "none set up"}`), { status: 404 });
+    const out = others.map((r) => (r.error ? { point: `${r.p.asset}.${r.p.metric}`, error: r.error } : { point: `${r.p.asset}.${r.p.metric}`, value: r.value }));
     for (const p of list) {
       try { const value = await this.readPoint(p); this.take({ asset: p.asset, metric: p.metric, value, source: "modbus" }); out.push({ point: `${p.asset}.${p.metric}`, value }); }
       catch (e) { out.push({ point: `${p.asset}.${p.metric}`, error: e.message }); }
@@ -250,15 +377,18 @@ export class Plant {
   async status() {
     const c = await this.cfg();
     return { mqtt: { ...this.state.mqtt, url: c.mqtt?.url ? c.mqtt.url.replace(/\/\/[^@]*@/, "//") : null, topics: parseTopics(c.mqtt?.topics).length },
-      modbus: { ...this.state.modbus, points: parsePoints(c.modbus?.points).points.length }, values: this.latest.size, queued: this.pending.length };
+      modbus: { ...this.state.modbus, points: parsePoints(c.modbus?.points).points.length },
+      opcua: { status: "off", ...(this.state.opcua ?? {}), points: parseOpcua(c.opcua?.points).points.length },
+      bacnet: { status: "off", ...(this.state.bacnet ?? {}), points: parseBacnet(c.bacnet?.points).points.length },
+      values: this.latest.size, queued: this.pending.length };
   }
 
   async tick() {
     await this.apply();
     const every = Number((await this.cfg()).modbus?.every_s ?? 10) * 1000;
-    if (!this.lastPoll || Date.now() - this.lastPoll >= every) { this.lastPoll = Date.now(); await this.pollModbus(); }
+    if (!this.lastPoll || Date.now() - this.lastPoll >= every) { this.lastPoll = Date.now(); await this.pollModbus(); await this.pollOthers(); }
     await this.flush().catch(() => {});
   }
 
-  stop() { this.client?.end(true); for (const d of this.devices.values()) d.close(); }
+  stop() { this.client?.end(true); for (const d of this.devices.values()) d.close(); for (const k of this.opc?.keys() ?? []) this.closeOpc(k); try { this.bac?.close(); } catch { /* closed */ } }
 }

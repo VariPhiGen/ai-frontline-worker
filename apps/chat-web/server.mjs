@@ -50,7 +50,7 @@ const cookie = (v, maxAge) => `afw_s=${v}; Path=/; HttpOnly; SameSite=Lax; Max-A
 const OPEN = new Set(["/healthz", "/oauth/client.json", "/login", "/live", "/api/live/state", "/api/live/stream", "/static/live.js", "/static/live.css", "/static/archivo-latin.woff2", "/static/archivo-latin-ext.woff2", "/static/login.css", "/brand/logo.svg", "/api/brand", "/api/auth/login", "/api/auth/state", "/api/auth/first-admin", "/static/app.css", "/static/login.js", "/static/theme.js"]);
 app.addHook("onRequest", async (req, reply) => {
   const path = req.url.split("?")[0];
-  if (OPEN.has(path) || /^\/f\/[A-Za-z0-9_-]{20,}$/.test(path) || path === "/hooks/attendance") return;
+  if (OPEN.has(path) || /^\/f\/[A-Za-z0-9_-]{20,}$/.test(path) || HOOKS.includes(path)) return;
   const s = readSession(req);
   if (s) { req.session = s; return; }
   if (path.startsWith("/api/") || path.startsWith("/details/")) return reply.code(401).send({ error: "please sign in" });
@@ -302,6 +302,9 @@ pass("GET", "/plant/status"); pass("GET", "/plant/live"); pass("POST", "/plant/r
 pass("GET", "/telemetry/rules"); pass("PUT", "/telemetry/rules/:id", { adminOnly: true }); pass("DELETE", "/telemetry/rules/:id", { adminOnly: true });
 pass("GET", "/field/weather"); pass("GET", "/field/checklists"); pass("PUT", "/field/checklists", { adminOnly: true }); pass("DELETE", "/field/checklists/:id", { adminOnly: true });
 pass("POST", "/field/checklists/send"); pass("GET", "/field/runs"); pass("GET", "/field/photos");
+pass("GET", "/maintenance/systems"); pass("POST", "/maintenance/test", { adminOnly: true }); pass("GET", "/maintenance/orders"); pass("POST", "/maintenance/orders"); pass("PATCH", "/maintenance/orders/:id"); pass("POST", "/maintenance/sync", { adminOnly: true });
+pass("GET", "/safety/onsite"); pass("GET", "/safety/muster"); pass("POST", "/safety/muster", { adminOnly: true }); pass("POST", "/safety/muster/end", { adminOnly: true }); pass("POST", "/safety/muster/safe");
+pass("GET", "/history"); pass("POST", "/history/test", { adminOnly: true }); pass("POST", "/knowledge/sync", { adminOnly: true }); pass("GET", "/incidents"); pass("POST", "/incidents");
 pass("GET", "/workforce/status"); pass("GET", "/workforce/today"); pass("GET", "/workforce/events"); pass("POST", "/workforce/pull", { adminOnly: true });
 pass("GET", "/channels/overview"); pass("POST", "/channels/sync", { adminOnly: true }); pass("PUT", "/channels/connectors/:id", { adminOnly: true }); pass("PUT", "/channels/routes", { adminOnly: true }); pass("DELETE", "/channels/routes/:id", { adminOnly: true });
 pass("POST", "/channels/explain"); pass("POST", "/channels/ensure", { adminOnly: true }); pass("POST", "/channels/provision", { adminOnly: true });
@@ -421,14 +424,15 @@ app.get("/field/photos/:id", async (req, reply) => {
     return reply.type(r.headers.get("content-type") ?? "image/jpeg").header("cache-control", "private, max-age=86400").send(Buffer.from(await r.arrayBuffer()));
   } catch (e) { return reply.code(502).send({ error: e.message }); }
 });
-// Attendance punches from an HRMS or biometric bridge (the brain checks the key).
-app.post("/hooks/attendance", async (req, reply) => {
+// Webhooks from site systems (the brain checks each one's key): attendance, badge readers, location tags, safety devices.
+const HOOKS = ["/hooks/attendance", "/hooks/access", "/hooks/location", "/hooks/safety-device"];
+for (const path of HOOKS) app.post(path, async (req, reply) => {
   try {
     const csv = typeof req.body === "string";
-    const r = await fetch(`${BRAIN_URL}/hooks/attendance${req.query.key ? `?key=${encodeURIComponent(req.query.key)}` : ""}`, { method: "POST",
+    const r = await fetch(`${BRAIN_URL}${path}${req.query.key ? `?key=${encodeURIComponent(req.query.key)}` : ""}`, { method: "POST",
       headers: { "content-type": csv ? "text/csv" : "application/json", ...(req.headers["x-afw-key"] ? { "x-afw-key": String(req.headers["x-afw-key"]) } : {}) }, body: csv ? req.body : JSON.stringify(req.body ?? []), signal: AbortSignal.timeout(60000) });
     return reply.code(r.status).send(await r.json().catch(() => ({})));
-  } catch { return reply.code(502).send({ error: "attendance service not reachable" }); }
+  } catch { return reply.code(502).send({ error: "service not reachable" }); }
 });
 // Checklist links open on a phone without signing in: the unguessable link is the key, and it expires.
 app.get("/f/:token", async (req, reply) => {
