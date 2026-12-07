@@ -18,24 +18,41 @@ export const STD_VARS = [
   ["wait_code", "Short code of the question"]
 ];
 
+/**
+ * The kinds of agent a worker can have in SUMI, one per channel (and per language if wanted).
+ * needs: what has to exist in the SUMI workspace first, shown in the app.
+ */
+export const CHANNELS = {
+  call: { type: "voice_agent", label: "Phone calls", noun: "call", needs: "A voice channel with a calling number in the SUMI workspace (Settings → Channels in SUMI). Pick a voice in the worker's language." },
+  whatsapp: { type: "whatsapp_agent", label: "WhatsApp", noun: "WhatsApp chat", needs: "A WhatsApp Business number connected in SUMI. Messages outside 24 hours of the person's last reply need an approved template in SUMI." },
+  sms: { type: "sms_agent", label: "SMS", noun: "SMS conversation", needs: "An SMS sender in SUMI (in India: a DLT-registered sender ID and templates)." },
+  email: { type: "email_agent", label: "Email", noun: "email thread", needs: "A sending email address or domain verified in SUMI." },
+  rcs: { type: "rcs_agent", label: "RCS", noun: "RCS chat", needs: "An RCS business messaging brand approved in SUMI." }
+};
+const MESSAGE_GREETING = { whatsapp: "Namaste {{person_name}}, {{worker_name}} here from {{site_name}}.", sms: "{{worker_name}} ({{site_name}}): ", email: "Dear {{person_name}},", rcs: "Namaste {{person_name}}, {{worker_name}} here from {{site_name}}." };
+
 const LANG = { hi: "Hindi", en: "English", gu: "Gujarati", mr: "Marathi", ta: "Tamil", te: "Telugu", bn: "Bengali", kn: "Kannada", ml: "Malayalam", pa: "Punjabi", or: "Odia", ur: "Urdu" };
 export const langName = (l) => LANG[String(l ?? "").toLowerCase()] ?? (l ? String(l) : "Hindi");
 const words = (x) => String(x ?? "").replace(/_/g, " ");
 
 /** The agent's standing instructions. The worker's role is fixed in it; what to say comes per call. */
-export function agentPrompt(worker, site, language) {
+export function agentPrompt(worker, site, language, { channel = "call", persona, purpose, instructions } = {}) {
   const lang = language && language !== "*" ? langName(language) : null;
+  const call = channel === "call";
+  const how = call ? "You phone plant people" : `You message plant people on ${CHANNELS[channel]?.label ?? channel}`;
   return [
-    `You are ${worker.name}, an AI frontline worker at ${site?.site?.name ?? "the plant"}${site?.company ? ` (${site.company})` : ""}. ${worker.about ?? ""}`.trim(),
-    `You phone plant people (shift in-charges, supervisors, operators, managers) about safety and operations work. Be brief, calm and polite, like a colleague on the shop floor.`,
+    `You are ${persona || worker.name}, an AI frontline worker at ${site?.site?.name ?? "the plant"}${site?.company ? ` (${site.company})` : ""}. ${purpose || worker.about || ""}`.trim(),
+    `${how} (shift in-charges, supervisors, operators, managers) about safety and operations work. Be brief, calm and polite, like a colleague on the shop floor.${call ? "" : " Keep each message short; one question per message."}`,
     lang ? `Speak ${lang}. If the person answers in another language, switch to it.` : `Speak {{language}}. If the person answers in another language, switch to it.`,
     `You are calling {{person_name}}. You are calling for: {{purpose}}.`,
     `Tell them: {{message}}`,
     `If there is a question — {{question}} — ask it and get one clear answer. The answers that count are: {{answers}}. Repeat their answer back to confirm it. If they say something else, ask once more; if still unclear, note exactly what they said.`,
     `Reference for this call: {{event_id}} {{wait_code}}. Mention it only if they ask.`,
     `Never promise anything you were not told. Never ask for passwords, OTPs or bank details. If someone is hurt or in danger, tell them to stop the machine and call the shift in-charge right away.`,
-    `At the end, say thank you and end the call. In your notes, write: answer (one of the answers that count, or "unclear"), what they said in their words, and whether they need help.`
-  ].join("\n");
+    call ? `At the end, say thank you and end the call. In your notes, write: answer (one of the answers that count, or "unclear"), what they said in their words, and whether they need help.`
+      : `When you have the answer, thank them and close the conversation. In your notes, write: answer (one of the answers that count, or "unclear"), what they wrote in their words, and whether they need help.`,
+    instructions ? `Also: ${instructions}` : ""
+  ].filter(Boolean).join("\n");
 }
 
 /** Values for one call: the standard set for agents made here, or the mapping chosen for a linked agent. */
@@ -65,9 +82,9 @@ export class SumiAgents {
    * Which SUMI agent a worker's call or message goes through.
    * choice: "own" (default: the worker's own, else shared), "shared", or a SUMI agent id from the workflow step.
    */
-  async resolve(workerId, kind = "call", language = null, choice = "own") {
+  async resolve(workerId, kind = "call", language = null, choice = "own", { fallback: useFallback = true } = {}) {
     const c = await this.ctx.sumi.cfg();
-    const fallback = kind === "call" ? c.agent_id : c.omni_agent_id;
+    const fallback = !useFallback ? null : kind === "call" ? c.agent_id : kind === "omni" ? c.omni_agent_id : null;
     if (choice && !["own", "shared", "auto"].includes(choice)) {
       const r = (await this.db.query(`SELECT * FROM sumi_agents WHERE agent_id=$1 LIMIT 1`, [choice])).rows[0];
       return r ?? { agent_id: choice, managed: false, worker_id: null, source: "step" };
@@ -96,72 +113,77 @@ export class SumiAgents {
    * The agent as SUMI's Partner API takes it (POST /agents, PATCH /agents/{id}): a voice agent with the
    * worker's name as persona, its languages, the standard {{variables}}, an opening line and the system prompt.
    */
-  createBody({ name, persona, prompt, languages, voice_id }) {
+  createBody({ name, persona, prompt, languages, voice_id, channel = "call", greeting, inbound }) {
     const langs = [...new Set(languages.map(SumiAgents.locale))];
     return {
-      display_name: name, type: "voice_agent", use_case: "general", persona_name: persona,
+      display_name: name, type: CHANNELS[channel]?.type ?? "voice_agent", use_case: "general", persona_name: persona,
       language: langs[0], languages: langs,
-      greeting_template: "Namaste {{person_name}}, main {{worker_name}} bol raha hoon, {{site_name}} se.",
+      greeting_template: greeting || (channel === "call" ? "Namaste {{person_name}}, main {{worker_name}} bol raha hoon, {{site_name}} se." : MESSAGE_GREETING[channel] ?? ""),
       variables: STD_VARS.map(([key, description]) => ({ key, description })),
-      ...(voice_id ? { voice_id } : {}),
+      ...(voice_id && channel === "call" ? { voice_id } : {}),
+      ...(inbound != null ? { inbound_enabled: !!inbound } : {}),
       prompt
     };
   }
 
   /** Makes (or remakes) a worker's own call agent in SUMI and publishes it. workerId "*" is the shared agent. */
-  async create(workerId, { language = "*", by = "admin", voice_id } = {}) {
+  async create(workerId, { channel = "call", language = "*", by = "admin", voice_id, persona, gender, greeting, purpose, instructions, inbound } = {}) {
+    if (!CHANNELS[channel]) throw Object.assign(new Error(`channel must be one of ${Object.keys(CHANNELS).join(", ")}`), { status: 400 });
+    const ch = CHANNELS[channel];
     const site = await this.ctx.effectiveSite?.() ?? this.ctx.site;
     const worker = workerId === "*" ? { id: "*", name: site.brand?.name ? `${site.brand.name} Frontline` : "VariPhi Frontline", about: "You work for every AI worker on this site.", languages: ["hi", "en"] }
       : await this.ctx.agent.worker(workerId);
     const lang = String(language || "*").toLowerCase();
     const languages = lang !== "*" ? [lang] : (worker.languages?.length ? worker.languages : ["hi", "en"]);
-    const name = `${worker.name}${lang !== "*" ? ` · ${langName(lang)}` : ""} · ${site.site?.name ?? "AFW"}`.slice(0, 80);
-    const prompt = agentPrompt(worker, site, lang);
-    const b = this.createBody({ name, persona: worker.name, prompt, languages, voice_id });
-    const old = (await this.db.query(`SELECT * FROM sumi_agents WHERE worker_id=$1 AND kind='call' AND language=$2`, [worker.id, lang])).rows[0];
+    const name = `${worker.name} · ${ch.label}${lang !== "*" ? ` · ${langName(lang)}` : ""} · ${site.site?.name ?? "AFW"}`.slice(0, 80);
+    const options = { persona: persona || undefined, gender: gender || undefined, greeting: greeting || undefined, purpose: purpose || undefined, instructions: instructions || undefined, inbound: inbound ?? undefined, voice_id: voice_id || undefined };
+    const prompt = agentPrompt(worker, site, lang, { channel, persona, purpose, instructions });
+    const b = this.createBody({ name, persona: persona || worker.name, prompt, languages, voice_id, channel, greeting, inbound });
+    if (gender) b.config = { ...(b.config ?? {}), persona_gender: gender };
+    const old = (await this.db.query(`SELECT * FROM sumi_agents WHERE worker_id=$1 AND kind=$2 AND language=$3`, [worker.id, channel, lang])).rows[0];
     let agentId = old?.managed ? old.agent_id : null, status = "draft", note = null;
     const { prompt: _p, ...fields } = b;
     if (agentId) {
       // Already made: update the draft (name, languages, opening line, prompt), then publish again.
-      const { variables, type, ...upd } = fields;
-      await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}`, { method: "PATCH", body: { ...upd, prompt_overlay: prompt, config: { expected_variables: variables } } })
+      const { variables, type, config, ...upd } = fields;
+      await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}`, { method: "PATCH", body: { ...upd, prompt_overlay: prompt, config: { ...(config ?? {}), expected_variables: variables } } })
         .catch((e) => { if (e.status === 404) agentId = null; else throw e; });
     }
     if (!agentId) {
       // Prompt-first create: SUMI fills a voice, speech and model for the agent; then our exact prompt is set,
       // so the {{placeholders}} are word for word what the platform fills on each call.
       const a = await this.ctx.sumi.api("/agents", { method: "POST", body: { ...fields, auto_configure: true,
-        user_prompt: `Outbound phone agent for an industrial plant. ${worker.name}: ${worker.about ?? "AI frontline worker"}. Calls plant staff to tell them something or ask one question and record the answer. Uses the call variables ${STD_VARS.map(([k]) => `{{${k}}}`).join(", ")}.` } });
+        user_prompt: `Outbound ${channel === "call" ? "phone" : ch.label} agent for an industrial plant. ${persona || worker.name}: ${purpose || worker.about || "AI frontline worker"}. ${channel === "call" ? "Calls" : "Messages"} plant staff to tell them something or ask one question and record the answer. Uses the variables ${STD_VARS.map(([k]) => `{{${k}}}`).join(", ")}.` } });
       agentId = a.id ?? a.agent?.id ?? a.agent_id;
       if (!agentId) throw Object.assign(new Error("SUMI made no agent id"), { status: 502 });
       await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}`, { method: "PATCH", body: { prompt_overlay: prompt, greeting_template: fields.greeting_template } }).catch(() => {});
     }
-    await this.save({ worker_id: worker.id, kind: "call", language: lang, agent_id: agentId, agent_name: name, managed: true, status: "draft", prompt, by });
+    await this.save({ worker_id: worker.id, kind: channel, language: lang, agent_id: agentId, agent_name: name, managed: true, status: "draft", prompt, options, by });
     // Fill what SUMI needs before it will publish (a voice, speech to text, a model), then publish when it can;
     // otherwise keep the draft and say what blocks it.
-    const r = await this.ready(agentId, { languages, voice_id, gender: worker.gender });
+    const r = await this.ready(agentId, { languages, voice_id, gender: gender || worker.gender, channel });
     if (r.can_publish !== false && !(r.blockers ?? []).length) {
       try { await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}/publish`, { method: "POST", body: { message: `Published by AI Frontline Worker for ${worker.name}` } }); status = "published"; }
       catch (e) { note = e.message; }
     } else note = (r.blockers ?? []).map((x) => `${x.message ?? x.code}${x.fix ? ` (${x.fix})` : ""}`).join("; ") || "SUMI says it is not ready to publish";
     this.ctx.sumi.agentVars.delete(agentId);
-    await this.db.query(`UPDATE sumi_agents SET status=$4, note=$5, updated_at=now() WHERE worker_id=$1 AND kind='call' AND language=$2 AND agent_id=$3`, [worker.id, lang, agentId, status, note]);
+    await this.db.query(`UPDATE sumi_agents SET status=$4, note=$5, updated_at=now() WHERE worker_id=$1 AND kind=$6 AND language=$2 AND agent_id=$3`, [worker.id, lang, agentId, status, note, channel]);
     await activity(this.db, worker.id === "*" ? null : worker.id, "sumi", `${status === "published" ? "SUMI agent ready" : "SUMI agent saved as a draft"}: ${name}${note ? ` (${note})` : ""}`, { agent_id: agentId });
-    return { worker_id: worker.id, agent_id: agentId, name, language: lang, status, note };
+    return { worker_id: worker.id, channel, agent_id: agentId, name, language: lang, status, note, needs: status === "published" ? null : ch.needs };
   }
 
   /**
    * Publish-readiness, after filling the gaps SUMI reports: no voice → one in the agent's language;
    * no speech to text or model → the same pipeline as a published agent in this workspace (the shared agent first).
    */
-  async ready(agentId, { languages = ["hi"], voice_id, gender } = {}) {
+  async ready(agentId, { languages = ["hi"], voice_id, gender, channel = "call" } = {}) {
     const id = encodeURIComponent(agentId);
     const check = () => this.ctx.sumi.api(`/agents/${id}/publish-readiness`).catch((e) => ({ can_publish: false, blockers: [{ message: e.message }] }));
     let r = await check();
     const codes = new Set((r.blockers ?? []).map((b) => b.code));
     if (r.can_publish !== false && !codes.size) return r;
     const patch = {};
-    if (["tts_missing", "voice_missing", "voice_incompatible"].some((c) => codes.has(c))) {
+    if (channel === "call" && ["tts_missing", "voice_missing", "voice_incompatible"].some((c) => codes.has(c))) {
       const vs = await this.voices();
       const lang = String(languages[0] ?? "hi").slice(0, 2);
       const fit = vs.filter((v) => String(v.language ?? "").toLowerCase().startsWith(lang));
@@ -171,7 +193,7 @@ export class SumiAgents {
     if (["stt_missing", "llm_missing", "pipeline_unavailable"].some((c) => codes.has(c))) {
       const tpl = await this.template(agentId);
       const pipe = {};
-      if (tpl?.stt && (codes.has("stt_missing") || codes.has("pipeline_unavailable"))) pipe.stt = pick3(tpl.stt);
+      if (channel === "call" && tpl?.stt && (codes.has("stt_missing") || codes.has("pipeline_unavailable"))) pipe.stt = pick3(tpl.stt);
       if (tpl?.llm && (codes.has("llm_missing") || codes.has("pipeline_unavailable"))) pipe.llm = pick3(tpl.llm);
       if (Object.keys(pipe).length) patch.config = { pipeline: pipe };
     }
@@ -207,10 +229,10 @@ export class SumiAgents {
   /** Uses an agent built in SUMI (call agent, or a WhatsApp / email omni agent) for a worker. */
   async link(workerId, { kind = "call", language = "*", agent_id, agent_name, mapping = null, by = "admin" }) {
     if (!agent_id) throw Object.assign(new Error("Pick a SUMI agent"), { status: 400 });
-    if (!["call", "omni"].includes(kind)) throw Object.assign(new Error("kind is call or omni"), { status: 400 });
+    if (!["omni", ...Object.keys(CHANNELS)].includes(kind)) throw Object.assign(new Error(`kind is one of omni, ${Object.keys(CHANNELS).join(", ")}`), { status: 400 });
     if (workerId !== "*") await this.ctx.agent.worker(workerId);
     await this.save({ worker_id: workerId, kind, language: String(language || "*").toLowerCase(), agent_id, agent_name: agent_name ?? agent_id, managed: false, status: "linked", mapping, by });
-    await activity(this.db, workerId === "*" ? null : workerId, "sumi", `SUMI ${kind === "call" ? "call" : "WhatsApp/email"} agent linked: ${agent_name ?? agent_id}`, { agent_id });
+    await activity(this.db, workerId === "*" ? null : workerId, "sumi", `SUMI ${CHANNELS[kind]?.label ?? "WhatsApp/email (omni)"} agent linked: ${agent_name ?? agent_id}`, { agent_id });
     return { ok: true };
   }
 
@@ -220,11 +242,11 @@ export class SumiAgents {
   }
 
   async save(r) {
-    await this.db.query(`INSERT INTO sumi_agents (worker_id, kind, language, agent_id, agent_name, managed, status, prompt, mapping, created_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+    await this.db.query(`INSERT INTO sumi_agents (worker_id, kind, language, agent_id, agent_name, managed, status, prompt, mapping, created_by, options)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
       ON CONFLICT (worker_id, kind, language) DO UPDATE SET agent_id=EXCLUDED.agent_id, agent_name=EXCLUDED.agent_name, managed=EXCLUDED.managed,
-        status=EXCLUDED.status, prompt=COALESCE(EXCLUDED.prompt, sumi_agents.prompt), mapping=EXCLUDED.mapping, note=NULL, updated_at=now()`,
-      [r.worker_id, r.kind, r.language, r.agent_id, r.agent_name, !!r.managed, r.status, r.prompt ?? null, r.mapping ? JSON.stringify(r.mapping) : null, r.by ?? null]);
+        status=EXCLUDED.status, prompt=COALESCE(EXCLUDED.prompt, sumi_agents.prompt), mapping=EXCLUDED.mapping, options=COALESCE(EXCLUDED.options, sumi_agents.options), note=NULL, updated_at=now()`,
+      [r.worker_id, r.kind, r.language, r.agent_id, r.agent_name, !!r.managed, r.status, r.prompt ?? null, r.mapping ? JSON.stringify(r.mapping) : null, r.by ?? null, r.options ? JSON.stringify(r.options) : null]);
   }
 
   /** The variables for one call through this agent. */

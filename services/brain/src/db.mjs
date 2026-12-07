@@ -338,6 +338,7 @@ CREATE TABLE IF NOT EXISTS sumi_agents (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (worker_id, kind, language)
 );
+ALTER TABLE sumi_agents ADD COLUMN IF NOT EXISTS options jsonb;
 
 CREATE TABLE IF NOT EXISTS brain_proposals (
   id text PRIMARY KEY,

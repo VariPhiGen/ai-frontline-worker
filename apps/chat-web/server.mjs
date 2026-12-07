@@ -293,7 +293,7 @@ pass("GET", "/approvals"); pass("POST", "/approvals/:id", { adminOnly: true });
 pass("GET", "/desk/board"); pass("GET", "/desk/cases"); pass("POST", "/desk/cases"); pass("GET", "/desk/cases/:id"); pass("POST", "/desk/cases/:id/:action");
 pass("GET", "/desk/waits"); pass("POST", "/desk/waits/:id/answer"); pass("GET", "/desk/lessons"); pass("POST", "/desk/lessons/:id", { adminOnly: true });
 pass("POST", "/samples", { adminOnly: true });
-pass("GET", "/sumi/agents", { adminOnly: true }); pass("GET", "/sumi/voices", { adminOnly: true }); pass("GET", "/sumi/workers"); pass("GET", "/workers/:id/sumi");
+pass("GET", "/sumi/agents", { adminOnly: true }); pass("GET", "/sumi/channels"); pass("GET", "/sumi/voices", { adminOnly: true }); pass("GET", "/sumi/workers"); pass("GET", "/workers/:id/sumi");
 pass("POST", "/workers/:id/sumi/create", { adminOnly: true }); pass("PUT", "/workers/:id/sumi/link", { adminOnly: true });
 pass("DELETE", "/workers/:id/sumi/:kind/:language", { adminOnly: true }); pass("POST", "/workers/:id/sumi/preview"); pass("GET", "/connected"); pass("GET", "/usage/stats");
 // Voice, playbooks, quality test, documents.

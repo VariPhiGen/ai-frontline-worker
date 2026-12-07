@@ -144,6 +144,22 @@ export class Sumi {
   /** WhatsApp or email through the SUMI omni agent (it picks the channel the case needs). */
   async message({ channel, phone, email, name, message, language, event_id, followup_id, worker, wait_id, agent: choice }) {
     const c = await this.cfg();
+    // The worker's own agent for this channel (WhatsApp, SMS, email, RCS), when it has one.
+    const own = await this.ctx.sumiAgents?.resolve(worker, channel, language, choice && !String(choice).startsWith("agt_") ? choice : "own", { fallback: false }).catch(() => null);
+    if (own?.agent_id) {
+      const to = channel === "email" ? email : e164(phone, c.country_code || "91");
+      if (!to) throw Object.assign(new Error(`${name ?? "This person"} has no ${channel === "email" ? "email" : "phone number"} for SUMI`), { status: 422 });
+      const x = { name, message, language, event_id, followup_id, phone: to, ...(await this.who(worker)) };
+      try {
+        const variables = await this.ctx.sumiAgents.variables(own, x);
+        const conv = await this.api("/conversations", { method: "POST", body: { agent_id: own.agent_id, phone_number: to, ...(channel === "email" ? { email: to } : {}), ...(Object.keys(variables).length ? { variables } : {}) } });
+        await this.track(conv.id, { channel, person: name ?? to, followup_id, event_id, worker, message, wait_id, agent_id: own.agent_id });
+        return { id: conv.id, status: conv.status ?? "dispatched", via: own.agent_id };
+      } catch (e) {
+        if (!c.omni_agent_id || e.status === 401 || e.status === 403) throw e;
+        await activity(this.ctx.db, worker ?? null, "sumi", `SUMI did not start a ${channel} conversation from ${own.agent_name ?? own.agent_id} (${e.message}); sent through the omni agent instead`);
+      }
+    }
     const ag = await this.ctx.sumiAgents?.resolve(worker, "omni", language, choice && choice.startsWith?.("agt_") ? "own" : choice).catch(() => null);
     if (ag?.agent_id) c.omni_agent_id = ag.agent_id;
     if (!c.omni_agent_id) throw Object.assign(new Error(`SUMI ${channel} needs an omni agent: pick one in Settings → Integrations → SUMI`), { status: 422 });

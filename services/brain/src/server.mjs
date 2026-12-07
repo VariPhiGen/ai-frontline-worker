@@ -2,6 +2,7 @@
 // an OpenAI-compatible endpoint and an MCP server so outside apps and agents can talk to the workers.
 import { readdirSync, readFileSync } from "node:fs";
 import { Voice, speaker } from "./voice.mjs";
+import { CHANNELS } from "./sumi-agents.mjs";
 import { Knowledge } from "./knowledge.mjs";
 import { Evaluator, TASKS } from "./eval.mjs";
 import { Skills, CustomSteps, Usage } from "./extras.mjs";
@@ -703,7 +704,12 @@ export async function buildApp(opts = {}) {
   app.get("/api/sumi/workers", R, async () => ctx.sumiAgents.overview());
   app.get("/api/workers/:id/sumi", R, async (req) => ({ rows: await ctx.sumiAgents.rows(req.params.id), uses: await ctx.sumiAgents.resolve(req.params.id, "call"),
     uses_omni: await ctx.sumiAgents.resolve(req.params.id, "omni") }));
-  app.post("/api/workers/:id/sumi/create", A, async (req) => ctx.sumiAgents.create(req.params.id, { language: req.body?.language ?? "*", voice_id: req.body?.voice_id || undefined, by: who(req).user }));
+  app.post("/api/workers/:id/sumi/create", A, async (req) => {
+    const b = req.body ?? {};
+    return ctx.sumiAgents.create(req.params.id, { channel: b.channel || "call", language: b.language ?? "*", voice_id: b.voice_id || undefined, persona: b.persona, gender: b.gender,
+      greeting: b.greeting, purpose: b.purpose, instructions: b.instructions, inbound: b.inbound, by: who(req).user });
+  });
+  app.get("/api/sumi/channels", R, async () => Object.entries(CHANNELS).map(([id, c]) => ({ id, label: c.label, type: c.type, needs: c.needs })));
   app.put("/api/workers/:id/sumi/link", A, async (req) => ctx.sumiAgents.link(req.params.id, { ...(req.body ?? {}), by: who(req).user }));
   app.delete("/api/workers/:id/sumi/:kind/:language", A, async (req) => ctx.sumiAgents.unlink(req.params.id, req.params.kind, req.params.language));
   app.post("/api/workers/:id/sumi/preview", R, async (req) => ctx.sumiAgents.preview(req.params.id, req.body ?? {}));

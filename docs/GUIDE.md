@@ -150,6 +150,18 @@ Settings → Model → **Background work**: routine work nobody is waiting on (D
 - **Fact-first routines.** Scheduled routines must get every fact with tools and may not invent ids or numbers.
 - **Counters** in Settings → Agent → Model use: today's cost against the limit, AI calls (background share), share of input billed at the cached rate, background jobs moved to the worker's own model, and Desk cases closed by rule.
 
+## SUMI agents per worker (Edit worker → SUMI)
+
+A worker can have one SUMI agent per channel: **Phone calls**, **WhatsApp**, **SMS**, **Email** and **RCS** (and one per language if you want). Under *Make an agent for this worker* choose:
+
+- **Channel** and **Language** (Any = the worker's languages).
+- **Name people see or hear** (defaults to the worker's name).
+- For calls: **Voice gender** and **Voice** (filtered to the language; or let SUMI pick).
+- **Opening line**, **What it does** and **Extra instructions** (optional).
+- **Also answer when people call or message first** (inbound).
+
+The panel says what the channel needs in SUMI first (a calling number, a connected WhatsApp Business number, a DLT sender for SMS, a verified email sender, an RCS brand). Before publishing, the platform gives a call agent a voice in its language and the speech settings of an agent that already works in the workspace. Calls go through the worker's call agent; WhatsApp, SMS, email and RCS through the worker's agent for that channel, else through the omni agent in Settings → Integrations → SUMI.
+
 ## Voice (Settings → Voice)
 
 **One button.** Press **Voice** next to the chat box: the worker listens, notices when you start and stop speaking, answers aloud, and listens again. Press it again (or Esc) to stop. While it speaks it does not listen, so it never hears itself.
