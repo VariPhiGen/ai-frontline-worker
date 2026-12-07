@@ -12,15 +12,28 @@
   <a href="ONPREM.md">On-premise / air-gapped</a>
 </p>
 
-![Building a workflow by chat: the Manager drafts it, checks it, and asks for approval](docs/screenshots/workflow-by-chat.png)
+![The Desk: every case the workers are on, who they are waiting for, and what needs a person](docs/screenshots/desk.png)
 
-AI Frontline Worker is a self-hosted platform for **persistent AI workers**. Each worker has its own job, model, tools, memory, schedule and channels. Workers act **through the enterprise's existing systems**: cameras and VMS, Home Assistant devices, ERP (SAP, Oracle, Dynamics 365), CRM (Zoho, Salesforce, HubSpot), fleet and shipping, the people roster, and SUMI calls and WhatsApp. People talk to them in the app, on WhatsApp or on Telegram. Other software talks to them over an OpenAI-compatible API or MCP.
+AI Frontline Worker is a self-hosted platform for **persistent AI workers** that work like people at a desk: each one owns its cases, asks people what it needs on WhatsApp or by phone, moves on while it waits, and picks the work up again when the answer comes, minutes or days later. Each worker has its own job, model, tools, memory, schedule and channels. Workers act **through the enterprise's existing systems**: cameras and VMS, Home Assistant devices, ERP (SAP, Oracle, Dynamics 365), CRM (Zoho, Salesforce, HubSpot), fleet and shipping, the people roster, and SUMI calls and WhatsApp. People talk to them in the app, on WhatsApp or on Telegram. Other software talks to them over an OpenAI-compatible API or MCP.
 
 Run it on a laptop with Docker, **on your own servers with local models and no internet**, or on AWS. Use VariPhi SLM (our small local model, run with Ollama or vLLM), Claude, or any OpenAI-compatible model. The model only reads and writes text: **all code, files and reports run on the platform itself.**
 
 **Safety is enforced in code, not left to the model.** No worker can switch conveyors, cranes or power isolation (except a stop where the site allows it). Each worker may only switch its own devices, and risky actions wait for a person to approve them.
 
 ## Features
+
+**The desk: workers work like people at a desk**
+- **Every piece of work is a case**, from first signal to close: an alert, a chat request, a VIOT alarm, a question from a colleague. The **Desk** shows every worker's cases: working on, waiting on people, needs a person, done today.
+- **Asking people, as long as it takes.** A workflow's *Ask* step (or a worker's `case_ask`) sends the question with **answer buttons** on WhatsApp or Telegram, or as a **SUMI call** in the person's language. The job pauses and is saved; the answer carries it on, minutes or days later, also after a restart. Plain replies ("haan", "all clear", "need help") are understood, only the people asked count, the first answer wins.
+- **The ladder.** Nobody answers? WhatsApp → SUMI call → the person above, then the timeout path.
+- **The work loop.** Each worker works its most urgent cases a few at a time and ends every session with a next step: done, ask and wait, look again later, hand over, or "needs a person". A case with no progress is marked blocked and the manager is told.
+- **Colleagues and authority.** Workers ask colleagues for facts and hand cases over. Each worker's authority is set in plain words (does alone, does then tells, asks first, never) and checked in code. Approvals always come from a person, on WhatsApp, by call or in the app.
+- **Shift handovers, daily stand-ups and weekly reports** on WhatsApp; **lessons** proposed by workers and approved by an admin.
+
+**Built in from VariPhi**
+- **VariPhi Vision VMS:** cameras, live stills the worker can look at, AI events, alerts (acknowledge, resolve, keep evidence), smart search of recorded video (people, vehicles, number plates, or a sentence), PTZ presets, sirens and lights, evidence exports. New VMS alerts start jobs.
+- **SUMI:** workers phone people and talk to them in Hindi, Gujarati, Tamil, English and more, or message them on WhatsApp and email, and get back what was said.
+- **VIOT asset telemetry** (Virtuoso NetSoft, powered by VariPhi): devices and assets, live and past readings, details and alarms. Active alarms start jobs; workflows read live values.
 
 **Workers**
 - As many workers as you need, each with its own model, instructions, tools, devices, zones, languages, channels, custom settings and approval rules.
@@ -36,7 +49,7 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - **Rules for every worker** (company tone, who decides what) on top of each worker's own instructions.
 
 **Workflows**
-- Alert → AI check → siren / PA → WhatsApp or call → wait for acknowledgement → work order → close with proof, run step by step in code.
+- Alert → AI check → siren / PA → **ask the shift in-charge** (buttons on WhatsApp, then a call, then the supervisor) → their answer picks the path → work order → close with proof, run step by step in code. Jobs are saved after every step.
 - **Built and changed by chat.** Describe a workflow in your words. The worker drafts it, checks it (every path covered, required details, safety, roles), and posts it in the chat with what is added and changed. A person approves it, and it becomes the next version.
 - Visual workflow panel inside each worker's chat; running jobs keep the version they started with.
 - **Code nodes and custom nodes.** *Read value* reads a sensor or any API; a *Code* node runs Python on the platform sandbox and picks the path (for example `'above' if value('t1') + value('t2') > vars['limit'] else 'below'`); *Custom* nodes come from your step library: reusable Python or API calls with their own inputs and paths. Workers design new nodes in chat, test them, and a person approves them.
@@ -52,10 +65,8 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - Each action set to Automatic, Ask a person, or Never, enterprise-wide and per worker. Requests from WhatsApp or Telegram that change something always wait for a person.
 
 **Integrations**
-- **The desk:** workers work like people at a desk. Every piece of work is a case; workers ask people on WhatsApp/Telegram (answer buttons) or by SUMI call and wait as long as it takes, across restarts; questions move up a ladder when nobody answers; workers hand cases to colleagues, follow their authority list, send shift handovers and stand-ups, and propose lessons a person approves. See docs/GUIDE.md → The desk.
-- Built in: VariPhi Vision VMS, SUMI and VIOT asset telemetry. Ready-made catalog of 36 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
+- Built in: VariPhi Vision VMS, SUMI and VIOT asset telemetry (above). Ready-made catalog of 36 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
 - Nothing is connected by default: each module and integration is added when you need it.
-- **SUMI built in**: workers phone people and talk to them in their own language, or message them on WhatsApp and email, and get back what they said. Settings → Integrations → SUMI: paste the API key, pick the call agent, Save.
 - **Sign in instead of pasting tokens**: press *Sign in* on a card and log in at the vendor (OAuth with PKCE). Zoho, Jira, Samsara, Geotab, Grafana Cloud, Notion, monday.com, Freshservice and Home Assistant need no app ID at all; Slack, Google, Microsoft, Salesforce, HubSpot and Asana need a one-time app, and the card lists the steps. UPS and FedEx connect with just an app ID and secret, with no one signing in. Access renews on its own and is stored encrypted.
 
 **Show it**
@@ -70,15 +81,18 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 
 | | |
 |---|---|
+| ![Desk](docs/screenshots/desk.png) **Desk**: every case, who each waits on, what needs you | ![A case](docs/screenshots/desk-case.png) **A case**: the question sent on WhatsApp, the ladder, the whole history; answer it here too |
+| ![Built in](docs/screenshots/variphi-integrations.png) **Built in**: VariPhi Vision VMS, SUMI and VIOT asset telemetry | ![Settings → Desk](docs/screenshots/desk-settings.png) **Settings → Desk**: ladder, who is above whom, shifts, stand-ups, authority |
+| ![Workflows by chat](docs/screenshots/workflow-by-chat.png) **Workflows by chat**: the Manager drafts, checks and asks for approval | ![Approve in the chat](docs/screenshots/workflow-approved.png) **Approve in the chat**: the change goes live as the next version |
 | ![Control panel](docs/screenshots/control-panel.png) **Control panel**: what is running, what needs you, test alerts | ![Live view](docs/screenshots/live-view.png) **Live view**: the workers and systems at work, for clients and TVs |
-| ![Approved workflow](docs/screenshots/workflow-approved.png) **Approve in the chat**: the change goes live as the next version | ![Control room](docs/screenshots/control-room.png) **Control room**: every step of one job, with timings and proof |
-| ![Reviews](docs/screenshots/reviews-learning.png) **Reviews**: people's answers train the model and raise automation | ![People](docs/screenshots/people.png) **People**: how to reach everyone, and which workers may |
-| ![Integrations](docs/screenshots/integrations.png) **Integrations**: ERP, CRM, fleet, shipping, MCP, OpenAPI | ![Approvals](docs/screenshots/safety-approvals.png) **Safety**: what runs automatically, what needs a person |
-| ![Team live](docs/screenshots/team-live.png) **Team live**: the activity log, one worker at a time | ![One worker](docs/screenshots/live-one-worker.png) **Live view for one worker** |
-| ![Excel in chat](docs/screenshots/excel-in-chat.png) **Reports from the chat**: Excel, Word, PDF or PowerPoint, made on the platform, downloaded from the chat | ![Custom step](docs/screenshots/custom-step.png) **Custom nodes**: your own Python or API node, tested on the platform sandbox before saving |
-| ![Agent settings](docs/screenshots/agent-guardrails.png) **Agent**: sandbox status, rules for every worker, guardrails, model use | ![Skills](docs/screenshots/skills.png) **Skills**: know-how workers load when a task needs it |
-| ![Worker tools](docs/screenshots/worker-tools.png) **Worker tools**: local tools (Python, reports, enterprise systems) on by default; internet extras only where you tick them | ![Sign in](docs/screenshots/integration-signin.png) **Sign in to integrations**: log in at the vendor instead of pasting tokens; access renews on its own |
-| ![Dark mode](docs/screenshots/dark-chat.png) **Dark mode** | ![Live view dark](docs/screenshots/live-view-dark.png) **Live view, dark** |
+| ![Control room](docs/screenshots/control-room.png) **Control room**: every step of one job, with timings and proof | ![Reviews](docs/screenshots/reviews-learning.png) **Reviews**: people's answers train the model and raise automation |
+| ![People](docs/screenshots/people.png) **People**: how to reach everyone, and which workers may | ![Integrations](docs/screenshots/integrations.png) **Integrations**: ERP, CRM, fleet, shipping, MCP, OpenAPI |
+| ![Safety](docs/screenshots/safety-approvals.png) **Safety**: what runs automatically, what needs a person | ![Team live](docs/screenshots/team-live.png) **Team live**: the activity log, one worker at a time |
+| ![Reports from the chat](docs/screenshots/excel-in-chat.png) **Reports from the chat**: Excel, Word, PDF or PowerPoint, made on the platform | ![Custom nodes](docs/screenshots/custom-step.png) **Custom nodes**: your own Python or API node, tested on the sandbox before saving |
+| ![Agent](docs/screenshots/agent-guardrails.png) **Agent**: sandbox status, rules for every worker, guardrails, model use | ![Skills](docs/screenshots/skills.png) **Skills**: know-how workers load when a task needs it |
+| ![Worker tools](docs/screenshots/worker-tools.png) **Worker tools**: local tools on by default; internet extras only where you tick them | ![Sign in to integrations](docs/screenshots/integration-signin.png) **Sign in to integrations**: log in at the vendor instead of pasting tokens |
+| ![Live view for one worker](docs/screenshots/live-one-worker.png) **Live view for one worker** | ![Dark mode](docs/screenshots/dark-chat.png) **Dark mode** |
+| ![Live view, dark](docs/screenshots/live-view-dark.png) **Live view, dark** |  |
 
 ## Quick start
 
@@ -94,8 +108,9 @@ docker compose up -d --build
 Open http://localhost:3000 and sign in as `admin` with the password that `setup.sh` printed (`grep ADMIN_PASSWORD .env` shows it again). Then:
 
 1. **Settings → Model**. With a local model and Docker Desktop (Mac or Windows): choose **Local model** (Runs on: **Docker Desktop on this computer**), press **Download model** (VariPhi SLM 8B, about 5 GB, once), **Test**, **Save**. It runs in Docker Desktop's model runner on the computer's GPU, so nothing else needs installing. Or install the Ollama app from ollama.com, run `ollama pull qwen3:8b` for **VariPhi SLM 8B** (or `ollama pull qwen3:4b` for VariPhi SLM 4B on an 8 GB laptop), then choose **Local model** (Runs on: **Ollama app on this computer**), pick the model, **Test**, **Save**. On a Linux server you can instead run `./scripts/pull-model.sh` (Ollama in Docker) and pick **Runs on: Ollama container on this server**. With Claude: paste an API key from console.anthropic.com, pick a model (**Load models** lists them), **Test**, **Save**. OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, vLLM or LM Studio work too. Each worker can use its own model (Edit worker → Model).
-2. **Control panel → Send a test alert → Person in a danger zone**. The Brain runs the *Safety alert* workflow through whatever is connected; open **Live view** to watch it.
-3. Chat with the **AI Worker**: "enterprise status", "who is on shift?", "look at camera 1", *"Make a PDF report of today's jobs with a chart by status"*, or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
+2. **People**: add the people the workers may ask, with their roles (shift in-charge, supervisor, operations head), phone and WhatsApp numbers. Questions go to whoever is on duty for the role.
+3. **Control panel → Send a test alert → Person in a danger zone**. The Brain runs the *Safety alert* workflow through whatever is connected and asks the shift in-charge; open the **Desk** to see the case wait for the answer, or answer it there.
+4. Chat with the **AI Worker**: "enterprise status", "who is on shift?", "look at camera 1", *"Make a PDF report of today's jobs with a chart by status"*, or *"Build a new workflow: when a forklift speeds in the yard, warn, call the supervisor and log it."*
 
 A new install has no systems connected, one example workflow (*Safety alert*) and three workers: the Manager, the Brain and the **AI Worker**, an example worker with every capability on. Ask the Manager in chat for more workers. Without a model the app runs in **offline mode**: workflows still run and simple questions are answered, but workers can't reason or design workflows.
 
@@ -103,6 +118,10 @@ To update later: `git pull && docker compose up -d --build`.
 
 ## Connect your systems
 
+- **Built in from VariPhi** (Settings → Integrations, top):
+  - **VariPhi Vision VMS:** the VMS address and a VMS user (or a token) → **Check** → **Save**. New VMS alerts start jobs; workers get cameras, stills, search, PTZ and devices.
+  - **SUMI:** paste the API key from platform.convophi.com, **Check key**, pick the call agent → **Save**.
+  - **VIOT asset telemetry:** a VIOT user (or a token) → **Check** → **Save**. Active alarms start jobs; workers get devices, readings and alarms.
 - **Enterprise modules:** nothing is connected until you set it. Put `VMS_URL`, `HOME_ASSISTANT_URL` (+ `HOME_ASSISTANT_TOKEN`), `TELEMETRY_URL`, `ERP_URL`, `PEOPLE_URL` or `TRAINING_URL` in `.env`. A module that is not connected gives the workers none of its tools. The module APIs are described in `tools/openapi/`.
 - **Settings → Integrations** has a catalog of ready-made connections, each with a form and a **Test** button:
   - Home Assistant (its built-in MCP server)
@@ -161,13 +180,13 @@ Backups: `./scripts/backup.sh` (the AWS setup schedules it nightly).
 
 | Part | What it does | Port |
 |---|---|---|
-| `apps/chat-web` | The app: sign-in, chat with workers, workflows panel, Control panel, Team live, Live view, Reviews, People, Settings | 3000 |
-| `services/brain` | **Worker engine.** Agent loop (local model, Claude or any OpenAI-compatible model), tools, safety guard, approvals, memory, routines, follow-ups, workflow runner and workflow kit, WhatsApp/Telegram, OpenAI-compatible API, MCP | 8070 |
+| `apps/chat-web` | The app: sign-in, chat with workers, workflows panel, Control panel, Desk, Team live, Live view, Reviews, People, Settings | 3000 |
+| `services/brain` | **Worker engine.** Agent loop (local model, Claude or any OpenAI-compatible model), tools, safety guard, approvals, memory, routines, follow-ups, the desk (cases, saved waits, ladders, work loop, handovers, stand-ups), workflow runner and workflow kit, Vision VMS, SUMI and VIOT, WhatsApp/Telegram, OpenAI-compatible API, MCP | 8070 |
 | `services/sandbox` | **Code sandbox** (Python): workflow code and custom nodes, the workers' Python, report files. No internet, runs each job as an unprivileged user with limits | 8100 (internal) |
 | `services/event-log` | Jobs and workflows (insert-only event log), dashboards, telemetry rules, REST + MCP + OpenAPI | 8080 |
 | `prompts/` | Each worker type's instructions | |
 | `skills/` | Built-in skills (SKILL.md each); more can be added in Settings → Skills | |
-| `workflows/` | The starting workflow, *Safety alert* (more are made in the app, with approval) | |
+| `workflows/` | The starting workflow, *Safety alert* (v2 asks the shift in-charge; more are made in the app, with approval) | |
 | `tools/openapi/` | One OpenAPI file per enterprise module; each operation becomes a tool | |
 | `config/site.json` | Enterprise name, branding, modules, blocked devices, telemetry rules, starting workers | |
 | `docs/` | [User guide](docs/GUIDE.md) and screenshots | |

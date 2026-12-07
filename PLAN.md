@@ -39,7 +39,10 @@ The idea is AI teammates for enterprises, Each worker is a persistent bot with a
 | 28 | **Platform code sandbox** (on-prem, no internet): workflow code and custom nodes, workers' Python and files, Excel/Word/PDF/PowerPoint reports from a description; jobs run unprivileged with limits; the model never runs code | Built and tested |
 | 30 | **Stress-tested and hardened**: 1,000-alert storms (unique job ids, all jobs close), sandbox abuse (fork bombs, escapes, disk, zombies), per-person chats, sign-in lockout, message size limit, Indian-script PDFs, site time zone | Built and tested |
 | 29 | **Local small models**: tool routing per message, short prompt, low temperature, tool calls written as text are recovered; Qwen3/Llama presets, `pull-model.sh`; nodes needing internet marked and refused when air-gapped | Built and tested |
-| 25 | **Sumi agents**: what each Sumi agent knows and answers, set per Sumi worker | Waiting for Sumi details |
+| 31 | **SUMI built in** (Convophi PartnerAPI): calls in local languages, WhatsApp and email through an omni agent, results back by webhook or polling | Built; tested with a stand-in SUMI |
+| 32 | **VariPhi Vision VMS built in**: cameras, stills, AI events, alerts to jobs, smart search, PTZ, devices, evidence | Built; tested with a stand-in VMS |
+| 33 | **VIOT asset telemetry built in** (Virtuoso NetSoft, powered by VariPhi): devices, assets, live and past readings, alarms to jobs, workflow reads | Built; tested with a stand-in VIOT |
+| 34 | **The desk**: cases, saved waits on people (WhatsApp/Telegram buttons, SUMI calls, app), ladders, jobs that survive restarts, work loop, colleagues, authority list, approvals by WhatsApp, shift handovers, stand-ups, weekly report, lessons; Desk screen and Settings → Desk | Built and tested end to end (restart mid-wait, ladder, strangers ignored, first answer wins) |
 | 25 | **Visual workflow builder** | Built |
 | 26 | **Unlimited workers, each with custom settings and its own approval rules** | Built |
 
@@ -48,7 +51,7 @@ The idea is AI teammates for enterprises, Each worker is a persistent bot with a
 1. **Voice:** turn a WhatsApp voice note into text, and spoken replies on the PA. This needs a speech service (cloud, or local Whisper).
 2. **PLC/SCADA tags:** connect an OPC UA MCP server from the Integrations catalog (read-only) at a pilot site and tune which tags the workers see.
 3. **Trend warnings:** predict that a limit will be crossed before it is (today: threshold, rate and state rules).
-4. **Shift handover pack:** a PDF in the morning briefing.
+4. **WhatsApp templates:** approved message templates for questions sent outside WhatsApp's 24-hour window (today: plain text with the code as a fallback).
 5. **Multi-site:** one server, several sites, each with its own workers and keys.
 
 ## Where things are
