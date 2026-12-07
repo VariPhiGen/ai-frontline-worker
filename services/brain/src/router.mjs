@@ -248,12 +248,16 @@ export class Router {
    */
   async defaults(eps) {
     const c = await this.ctx.sumi?.cfg().catch(() => ({})) ?? {};
-    const live = (pred) => eps.filter((e) => e.status !== "gone" && pred(e)).map((e) => e.id);
+    // A SUMI workspace holds many agents for other jobs (sales, support, collections). Only the agents chosen in
+    // Settings → Integrations → SUMI and the ones the platform made or linked for workers carry the plant's calls and messages.
+    const ours = new Set([c.agent_id, c.omni_agent_id, ...(await this.db.query(`SELECT agent_id FROM sumi_agents WHERE agent_id IS NOT NULL`).catch(() => ({ rows: [] }))).rows.map((r) => r.agent_id)].filter(Boolean));
+    const usable = (e) => e.connector !== "sumi" || ours.has(e.vendor_id);
+    const live = (pred) => eps.filter((e) => e.status !== "gone" && usable(e) && pred(e)).map((e) => e.id);
     const want = {
       whatsapp: [...live((e) => e.connector === "whatsapp_cloud"), ...live((e) => e.connector === "gupshup" && e.channels.includes("whatsapp")), ...live((e) => e.kind === "omni"), ...live((e) => e.connector === "sumi" && e.kind === "agent" && e.channels.includes("whatsapp"))],
       slack: live((e) => e.connector === "slack"), teams: live((e) => e.connector === "teams").slice(0, 1),
       telegram: live((e) => e.connector === "telegram"),
-      call: [...live((e) => e.connector === "sumi" && e.vendor_id === c.agent_id), ...live((e) => e.connector === "sumi" && e.kind === "agent" && e.channels.includes("call") && e.vendor_id !== c.agent_id)].slice(0, 2),
+      call: [...live((e) => e.connector === "sumi" && e.vendor_id === c.agent_id), ...live((e) => e.connector === "sumi" && e.kind === "agent" && e.channels.includes("call") && e.vendor_id !== c.agent_id)],
       email: [...live((e) => e.connector === "smtp"), ...live((e) => e.kind === "omni"), ...live((e) => e.kind === "agent" && e.channels.includes("email"))],
       sms: [...live((e) => e.connector === "gupshup" && e.channels.includes("sms")), ...live((e) => e.kind === "omni"), ...live((e) => e.kind === "agent" && e.channels.includes("sms"))],
       rcs: live((e) => e.kind === "agent" && e.channels.includes("rcs")),
@@ -266,10 +270,17 @@ export class Router {
     for (const [channel, endpoints] of Object.entries(want)) if (endpoints.length && !have.has(channel)) { await this.setRoute({ channel, endpoints: [...new Set(endpoints)], note: "set up automatically" }, "platform"); n++; }
     // Rules the platform made itself follow what is connected: gone integrations drop out, newly connected ones join at the end.
     // Rules a person made or changed are left as they are.
+    const byId = new Map(eps.map((e) => [e.id, e]));
     for (const r of general) {
       if (r.note !== "set up automatically" || !want[r.channel]) continue;
-      const next = [...new Set([...r.endpoints.filter((id) => !gone.has(id)), ...want[r.channel]])];
-      if (next.length && JSON.stringify(next) !== JSON.stringify(r.endpoints)) { await this.setRoute({ ...r, endpoints: next }, "platform"); n++; }
+      const keep = r.endpoints.filter((id) => !gone.has(id) && (!byId.get(id) || usable(byId.get(id))));
+      const next = [...new Set([...keep, ...want[r.channel]])];
+      if (!next.length) { await this.deleteRoute(r.id).catch(() => {}); n++; continue; }
+      if (JSON.stringify(next) !== JSON.stringify(r.endpoints)) { await this.setRoute({ ...r, endpoints: next }, "platform"); n++; }
+    }
+    // Endpoints a person never chose cannot fill an automatic rule; rules with none left go (the channel shows Set up).
+    for (const r of general) {
+      if (r.note === "set up automatically" && !want[r.channel]?.length && r.endpoints.every((id) => byId.get(id) && !usable(byId.get(id)))) { await this.deleteRoute(r.id).catch(() => {}); n++; }
     }
     return n;
   }

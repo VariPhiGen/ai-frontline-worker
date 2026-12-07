@@ -30,10 +30,13 @@
           api("PUT", "/api/workers/" + id + "/identity", { persona: persona.value.trim(), about: about.value.trim(), voice_gender: gender.value, signature: sig.value.trim() }).then(function () { toast("Identity saved"); }).catch(function (e) { toast(e.message, true); });
         } }, "Save identity")),
         h("b", null, "Reaches people through"),
-        h("div", { class: "rows" }, reach.map(function (r) {
+        h("div", { class: "rows" }, reach.filter(function (r) { return r.endpoints.length; }).map(function (r) {
+          // The one that carries it, and how many stand by if it refuses.
+          var e = r.endpoints, more = e.length > 1 ? " · then " + e[1].name + (e.length > 2 ? " and " + (e.length - 2) + " more" : "") : "";
           return h("div", { class: "rowi" }, h("b", null, { call: "Calls", whatsapp: "WhatsApp", telegram: "Telegram", sms: "SMS", email: "Email", pa: "PA" }[r.channel] || r.channel),
-            h("small", { class: "grow muted" }, r.endpoints.length ? r.endpoints.map(function (e) { return e.name; }).join(" → ") + (r.route ? "  (" + r.route + ")" : "") : "Built-in path (no route yet)"));
+            h("small", { class: "grow muted" }, e[0].name + more));
         })),
+        reach.some(function (r) { return !r.endpoints.length; }) ? h("small", { class: "muted" }, "Not set up: " + reach.filter(function (r) { return !r.endpoints.length; }).map(function (r) { return { call: "calls", whatsapp: "WhatsApp", telegram: "Telegram", sms: "SMS", email: "email", pa: "PA" }[r.channel] || r.channel; }).join(", ") + ".") : null,
         h("small", { class: "muted" }, "To give this worker a different endpoint, add a route for it in Settings → Channels and routing (Worker = " + cur.name + ")."));
     }).catch(function (e) { box.textContent = e.message; });
     return box;
