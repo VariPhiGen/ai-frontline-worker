@@ -80,9 +80,13 @@ export class Agent {
 
   async history(threadId) {
     const r = await this.ctx.db.query(
-      `SELECT role, content FROM (SELECT * FROM brain_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`,
+      `SELECT role, content, author FROM (SELECT * FROM brain_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`,
       [threadId, this.ctx.limits.history]);
-    return compact(normalise(r.rows.map((m) => ({ role: m.role, content: m.content }))));
+    // Notices from the platform (the model failed, a spending limit) are shown in the chat but are not the
+    // worker's words: the model never sees them, or it would believe it is still unavailable.
+    const notice = (m) => m.author === "platform" || (m.role === "assistant" && Array.isArray(m.content) && m.content.length === 1 && m.content[0].type === "text"
+      && /can't answer right now|could not reach my model|I can't answer yet|has used today's model budget|reached the spending limit|I stopped here: this task reached/i.test(m.content[0].text ?? ""));
+    return compact(normalise(r.rows.filter((m) => !notice(m)).map((m) => ({ role: m.role, content: m.content }))));
   }
 
   async save(threadId, role, content, author) {
@@ -194,7 +198,7 @@ export class Agent {
     let turnUsd = 0;
     const stopFor = async (msg) => {
       emit({ type: "error", message: msg });
-      await this.save(threadId, "assistant", [{ type: "text", text: msg }], worker.id);
+      await this.save(threadId, "assistant", [{ type: "text", text: msg }], "platform");
       await activity(ctx.db, worker.id, "guardrail", msg.slice(0, 200), { thread_id: threadId }).catch(() => {});
       return { thread_id: threadId, text: finalText ? `${finalText}\n\n${msg}` : msg, cards, approvals, error: true };
     };
@@ -210,7 +214,7 @@ export class Agent {
         if (budget > 0 && ctx.usage && (await ctx.usage.today(worker.id)) >= budget) {
           const msg = `${worker.name} has used today's model budget (${budget.toLocaleString("en-IN")} tokens, Settings → Agent → Guardrails). It starts again tomorrow, or an admin can raise it.`;
           emit({ type: "error", message: msg });
-          await this.save(threadId, "assistant", [{ type: "text", text: msg }], worker.id);
+          await this.save(threadId, "assistant", [{ type: "text", text: msg }], "platform");
           return { thread_id: threadId, text: msg, cards, approvals, error: true };
         }
         // With the model-name guardrail on, live text is sent a sentence at a time, already filtered.
@@ -242,7 +246,7 @@ export class Agent {
         // The full error, for admins (Activity), so the cause is never hidden from the people who fix it.
         activity(ctx.db, worker.id, "model", `Model call failed for ${worker.name}: ${String(err.message).slice(0, 400)}`, { thread_id: threadId, status: err.status ?? null, profile: model.profile, model: model.model }).catch(() => {});
         emit({ type: "error", message: msg });
-        await this.save(threadId, "assistant", [{ type: "text", text: msg }], worker.id);
+        await this.save(threadId, "assistant", [{ type: "text", text: msg }], "platform");
         return { thread_id: threadId, text: msg, cards, approvals, error: true };
       }
       if (!res.content.length) res.content = [{ type: "text", text: "(no answer)" }];
