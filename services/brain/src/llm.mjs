@@ -36,7 +36,9 @@ const joined = (system) => String(system ?? "").replace(VOLATILE, "\n");
 
 // Tool Search (Claude): used when a worker has more tools than this; the core tools always stay loaded.
 const TOOL_SEARCH_MIN = 15;
-const CORE_TOOLS = /^(case_|memory_|handoff$|page_link$|enterprise_status$|job_get$|send_message$|people_|desk_|channel_ensure$|channels_overview$)/;
+// Always loaded, never behind Tool Search: what a worker needs in almost every conversation, and what it must
+// never think it lacks (making its own SUMI agent, reading a call result, raising a work order, reporting an incident).
+const CORE_TOOLS = /^(case_|memory_|handoff$|page_link$|enterprise_status$|job_get$|send_message$|people_|desk_|channel_ensure$|channels_overview$|sumi_call$|sumi_result$|sumi_agent$|sumi_agent_create$|meter_record$|photo_attach$|plant_live$|checklist_send$|attendance_today$|weather_now$|workorder_create$|incident_report$|who_is_where$|muster_status$)/;
 let toolSearchOff = process.env.TOOL_SEARCH === "off";
 /** Requests Claude refused in full and answered in plain form (shown to admins in Settings → Model). */
 export const plainRetries = [];

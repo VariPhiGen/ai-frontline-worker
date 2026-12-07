@@ -105,3 +105,10 @@ test("name spellings", () => {
   assert.equal(nameDistance("Vikas", "Wikas"), 0);
   assert.ok(nameDistance("Ravi", "Mohan") > 2);
 });
+
+import { readFileSync } from "node:fs";
+test("tools a worker must always have are never behind Tool Search", () => {
+  const src = readFileSync(new URL("../src/llm.mjs", import.meta.url), "utf8");
+  const core = new RegExp(src.match(/const CORE_TOOLS = \/(.+)\/;/)[1]);
+  for (const t of ["sumi_agent_create", "sumi_result", "sumi_call", "people_find", "people_contact", "workorder_create", "incident_report", "muster_status", "meter_record", "send_message", "channel_ensure"]) assert.ok(core.test(t), t);
+});
