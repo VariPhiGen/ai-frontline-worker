@@ -13,15 +13,20 @@ import { isDmr, configure as configureDmr } from "./dmr.mjs";
 
 /** Splits a worker's instructions into the part that stays the same (cached by the model provider, about
  *  10× cheaper to resend) and the part that changes every call (time, memories). */
-/** Approximate list prices, US$ per million tokens: [input, output]. Cache reads cost a tenth of input,
- *  cache writes 1.25×. Used for the spending limits; the provider's bill is what counts. */
-const PRICES = [[/opus/i, 5, 25], [/haiku/i, 1, 5], [/sonnet|vgi-slm|claude/i, 3, 15], [/gpt-4o-mini|mini|flash|nano/i, 0.3, 1.2], [/gpt|gemini|mistral|deepseek|grok/i, 2.5, 10]];
-export function costUsd(model, u = {}, provider = "") {
-  if (provider === "offline" || (provider === "openai" && /localhost|127\.0\.0\.1|host\.docker|model-runner|:11434|llm:/i.test(String(u._base ?? "")))) return 0;
-  const p = PRICES.find(([re]) => re.test(String(model ?? ""))) ?? [null, 3, 15];
+/** List prices, US$ per million tokens: [match, input, output, cache-read multiplier] (Anthropic pricing page,
+ *  Dec 2026). Cache writes cost 1.25x input. Used for the spending limits; the provider's bill is what counts. */
+const PRICES = [
+  [/haiku-5-5/i, 0.10, 0.50, 0.1], [/sonnet-5-5|vgi-slm/i, 2, 10, 0.05], [/opus-5-5/i, 4, 20, 0.05],
+  [/sonnet-5(?!-)/i, 2, 10, 0.1], [/fable|mythos/i, 8, 40, 0.025], [/opus/i, 5, 25, 0.1], [/haiku/i, 1, 5, 0.1], [/sonnet|claude/i, 3, 15, 0.1],
+  [/flash-lite|nano|mini/i, 0.25, 1.5, 0.1], [/gpt|gemini|mistral|deepseek|grok/i, 2.5, 10, 0.1]
+];
+export function costUsd(model, u = {}) {
+  const p = PRICES.find(([re]) => re.test(String(model ?? ""))) ?? [null, 2, 10, 0.1];
   const inp = Number(u.input_tokens ?? 0), cr = Number(u.cache_read_input_tokens ?? 0), cw = Number(u.cache_creation_input_tokens ?? 0), out = Number(u.output_tokens ?? 0);
+  // Haiku 5.5 costs 5x more when one request carries more than 100,000 input tokens.
+  const k = /haiku-5-5/i.test(String(model ?? "")) && inp + cr + cw > 100000 ? 5 : 1;
   const search = Number(u.server_tool_use?.web_search_requests ?? 0) * 0.01;
-  return (inp * p[1] + cr * p[1] * 0.1 + cw * p[1] * 1.25 + out * p[2]) / 1e6 + search;
+  return k * (inp * p[1] + cr * p[1] * p[3] + cw * p[1] * 1.25 + out * p[2]) / 1e6 + search;
 }
 
 export const VOLATILE = "\n\u0000--changes-every-call--\u0000\n";

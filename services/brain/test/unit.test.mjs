@@ -574,10 +574,11 @@ test("workers never name the AI model behind them", async () => {
 test("AI cost estimate per call", async () => {
   const { costUsd } = await import("../src/llm.mjs");
   const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
-  near(costUsd("claude-sonnet-5-5", { input_tokens: 1e6, output_tokens: 0 }), 3);
-  near(costUsd("claude-opus-5-5", { input_tokens: 0, output_tokens: 1e6 }), 25);
-  near(costUsd("claude-sonnet-5-5", { input_tokens: 0, cache_read_input_tokens: 1e6 }), 0.3);
-  near(costUsd("vgi-slm-8b", { input_tokens: 1e6 }), 3);
+  near(costUsd("claude-sonnet-5-5", { input_tokens: 1e6 }), 2);
+  near(costUsd("claude-opus-5-5", { output_tokens: 1e6 }), 20);
+  near(costUsd("claude-sonnet-5-5", { cache_read_input_tokens: 1e6 }), 0.1);
+  near(costUsd("claude-haiku-5-5", { input_tokens: 50000 }), 0.005);
+  near(costUsd("claude-haiku-5-5", { input_tokens: 200000 }), 0.1);
   near(costUsd("claude-sonnet-5-5", { server_tool_use: { web_search_requests: 3 } }), 0.03);
 });
 
