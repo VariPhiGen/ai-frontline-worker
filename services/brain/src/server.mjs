@@ -253,6 +253,9 @@ export async function buildApp(opts = {}) {
   app.get("/api/desk/lessons", R, async (req) => ctx.desk.lessons(req.query.status ?? "pending"));
   app.post("/api/desk/lessons/:id", A, async (req) => ctx.desk.decideLesson(req.params.id, req.body?.decision, who(req).user));
   app.get("/api/desk/notes", R, async () => ctx.desk.notes());
+  app.post("/api/samples", A, async (req) => ctx.runner.samples(who(req).user?.name ?? "admin"));
+  // Which outside systems are connected: the workflow view marks steps that need a missing one in red.
+  app.get("/api/connected", R, async () => ctx.runner.connected());
   app.post("/api/desk/report/:kind", A, async (req) => req.params.kind === "handover" ? ctx.desk.handoverNote() : req.params.kind === "weekly" ? ctx.desk.weekly() : ctx.desk.standup());
   app.post("/api/approvals/:id", A, async (req) => ctx.approvals.decide(req.params.id, req.body?.decision === "approve" ? "approve" : "decline", who(req).user));
   app.get("/api/proposals", R, async (req) => ctx.proposals.list(req.query.status));

@@ -12,6 +12,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const STEP_SYSTEM = { read: "telemetry", human_review: "people", ai_check: "vms", act: "home_assistant", talk: "sumi", assign: "people", record: "erp", wait_human: "people", decide: "erp", follow_up: "sumi", learn: "training", close: "eventlog" };
 
 const words = (x) => String(x ?? "").replace(/_/g, " ");
+/** Only the channels this person can be reached on (no email → no email step). Keeps the list if nothing is known. */
+const reachable = (p, chs) => {
+  if (!p || p.missing) return chs;
+  const ok = chs.filter((c) => (c === "email" ? !!p.email : c === "telegram" ? !!p.telegram : !!(p.phone || p.whatsapp)));
+  return ok.length ? ok : chs;
+};
 /** Same alert = same kind, zone and camera. */
 export const alertKey = (t) => ["alert", t.module ?? "vms", t.alert ?? t.rule ?? "", t.zone ?? t.asset ?? "", t.camera ?? ""].join("|");
 
@@ -35,6 +41,7 @@ export class Runner {
     if (payload.text) trigger.text = payload.text;
     if (payload.vms_alert_id) trigger.vms_alert_id = payload.vms_alert_id;
     if (payload.viot_alarm_id) trigger.viot_alarm_id = payload.viot_alarm_id;
+    if (payload.sample) trigger.sample = true;
     if (payload.asset && !trigger.asset) trigger.asset = payload.asset;
     if (payload.severity && !trigger.severity) trigger.severity = payload.severity;
     this.ctx.live?.push({ kind: "alert", from: payload.source ? `in:${payload.source}` : (trigger.module === "chat" ? "people" : trigger.module ?? "vms"), worker: "brain", text: payload.text ?? payload.alert ?? payload.rule ?? "Alert", zone: trigger.zone ?? payload.asset ?? null });
@@ -86,6 +93,50 @@ export class Runner {
     await this.save(start.event_id, { case_id: c?.id ?? null, trigger, memo: { trigger, people: {}, steps: {} }, queue: start.next, status: "running" });
     this.go(start.event_id);
     return { event_id: start.event_id, workflow_id: start.workflow_id, version: start.version, name: start.name, case_id: c?.id ?? null };
+  }
+
+  /** Which outside systems the steps can reach right now (People and the app are built in). */
+  async connected() {
+    const site = this.ctx.site, m = (id) => moduleConnected(site, id);
+    const ch = await this.ctx.channels.status().catch(() => ({}));
+    const sumi = !!ch.sumi?.configured || m("sumi");
+    const [vision, viot, foundry] = await Promise.all([this.ctx.vms?.ready(), this.ctx.viot?.ready(), this.ctx.foundry?.ready()].map((p) => Promise.resolve(p).catch(() => false)));
+    return {
+      vms: !!vision || m("vms"), home_assistant: m("home_assistant"), telemetry: !!viot || m("telemetry"), erp: m("erp"),
+      training: m("training"), foundry: !!foundry, sumi, whatsapp: !!ch.whatsapp?.configured || sumi, call: sumi,
+      telegram: !!ch.telegram?.configured, email: m("sumi"), people: true, app: true
+    };
+  }
+
+  /** Six sample jobs for the dashboards: real workflow runs, marked as samples, that never reach people or devices. */
+  async samples(by = "admin") {
+    const list = [
+      { zone: "zone-1", camera: "1", confidence: 0.95, text: "Sample: person in danger zone, conveyor 1", answer: "cleared", after: 4 },
+      { zone: "zone-2", camera: "4", confidence: 0.91, text: "Sample: person near the press, zone 2", answer: "need_help", after: 7 },
+      { zone: "zone-3", camera: "7", confidence: 0.55, text: "Sample: low-confidence alert, yard" },
+      { zone: "zone-4", camera: "9", confidence: 0.93, text: "Sample: person in danger zone, crusher", answer: "timeout", after: 10 },
+      { zone: "zone-5", camera: "12", confidence: 0.97, text: "Sample: person on the stockpile, zone 5", answer: "cleared", after: 13 },
+      { zone: "zone-6", camera: "15", confidence: 0.89, text: "Sample: person in danger zone, loading bay" }
+    ];
+    const out = [];
+    for (const x of list) {
+      const r = await this.handleAlert({ type: "vms_alert", module: "vms", alert: "person_in_zone", zone: x.zone, camera: x.camera, confidence: x.confidence, text: x.text, sample: true });
+      out.push({ ...r, zone: x.zone });
+      if (r.event_id && x.answer) setTimeout(() => this.sampleAnswer(r.event_id, x.answer, by).catch(() => {}), x.after * 1000);
+    }
+    await activity(this.ctx.db, "brain", "job", `${by} added ${out.length} sample jobs`, {});
+    return { added: out.length, jobs: out };
+  }
+  async sampleAnswer(eventId, answer, by) {
+    for (let i = 0; i < 20; i++) {
+      const w = (await this.ctx.db.query(`SELECT * FROM desk_waits WHERE event_id=$1 AND status='open' LIMIT 1`, [eventId])).rows[0];
+      if (w) {
+        if (answer === "timeout") { await this.ctx.db.query(`UPDATE desk_waits SET deadline=now() WHERE id=$1`, [w.id]); return; }
+        await this.ctx.desk.answer(w.id, { answer, said: answer === "cleared" ? "All clear, the person has left the zone" : "Need help, someone is still near the belt", actor: { type: "user", name: "Sample shift in-charge", role: "admin", channel: "app" } });
+        return;
+      }
+      await wait(1500);
+    }
   }
 
   // ── Saved jobs ──
@@ -238,6 +289,11 @@ export class Runner {
     const { site } = this.ctx;
     const t = memo.trigger;
     const zone = t.zone;
+    // A sample job (Control panel → Add sample jobs) records every step but never reaches people or devices.
+    if (t.sample && ["act", "talk", "assign", "record", "learn"].includes(s.type)) {
+      const what = { act: `${s.device ?? "device"} not switched`, talk: `message to ${words(s.to ?? "person")} not sent`, assign: `job for ${words(s.to ?? "supervisor")} not sent`, record: "no work order made", learn: "no clip sent" }[s.type];
+      return { actor: s.type === "assign" ? "person:Sample owner" : "ai:brain", result: `Sample · ${what}`, ...(s.type === "record" ? { } : {}) };
+    }
     switch (s.type) {
       case "ai_check": {
         const min = s.min_confidence ?? 0.8;
@@ -340,7 +396,7 @@ export class Runner {
           question: s.question ?? `${t.text ?? words(t.alert ?? "Alert")}${zone ? ` in ${zone}` : ""} (${id}). ${ack ? "Please acknowledge." : ""}`.trim(),
           answers: ack ? ["acknowledged"] : s.answers, to: to ?? undefined, zone, language: s.language,
           // An acknowledgement with nobody named waits in the app (the message went out in an earlier step).
-          ladder: s.ladder ?? (ack && !s.to ? [{ channel: "app", wait_s: s.timeout_s ?? 60 }] : undefined),
+          ladder: t.sample ? [{ channel: "app", wait_s: 60 }] : (s.ladder ?? (ack && !s.to ? [{ channel: "app", wait_s: s.timeout_s ?? 60 }] : undefined)),
           deadline_s: s.deadline_s ?? s.timeout_s ?? (ack ? 60 : undefined), answer_by: s.answer_by
         });
         return { waiting: true, result: `Waiting for ${words(to ?? "acknowledgement")} · ${w.code}` };
@@ -410,8 +466,8 @@ export class Runner {
       case "follow_up": {
         const p = await this.person(s.to ?? "supervisor", zone, memo);
         const f = await el("/api/followups", "POST", {
-          event_id: id, person: p.name, role: p.role, reason: `${memo.trigger.text ?? s.name}: please confirm you are handling ${id}`,
-          channels: s.channels ?? [s.channel ?? "whatsapp", "call"], language: s.language ?? p.language ?? "hi",
+          event_id: id, person: p.name, role: p.role, reason: `${t.sample && !/^Sample:/.test(memo.trigger.text ?? "") ? "Sample: " : ""}${memo.trigger.text ?? s.name}: please confirm you are handling ${id}`,
+          channels: reachable(p, s.channels ?? [s.channel ?? "whatsapp", "call"]), language: s.language ?? p.language ?? "hi",
           max_tries: s.max_tries ?? 3, cadence_s: s.cadence_s ?? 600, until: s.until, tell_after_max: s.tell_after_max
         });
         await activity(this.ctx.db, "followup", "followup", `${f.followup_id}: chasing ${p.name} for ${id}`, { followup_id: f.followup_id });
@@ -479,6 +535,12 @@ export class Runner {
             continue;
           }
         }
+        if (/^Sample:/.test(f.reason ?? "")) {
+          // Sample chase: tries are recorded, nothing is sent, and it ends resolved instead of escalating.
+          if (!f.channel_now || f.tries >= 1) { await el(`/api/followups/${f.followup_id}/log`, "POST", { channel: "note", outcome: "resolved", summary: "Sample · confirmed (nothing was sent)", resolved: true }); continue; }
+          await el(`/api/followups/${f.followup_id}/log`, "POST", { channel: f.channel_now, outcome: "sent", summary: `Sample · ${f.channel_now} not sent`, next_in_s: 60 });
+          continue;
+        }
         if (!f.channel_now) {
           const boss = f.tell_after_max ?? "ops_head";
           const p = await this.person(boss, null, { people: {}, worker: "followup" });
@@ -495,7 +557,17 @@ export class Runner {
         await el(`/api/followups/${f.followup_id}/log`, "POST", { channel: f.channel_now, outcome: "sent", language: f.language, message: text, summary: `Sent via ${sent.via}` });
         await activity(this.ctx.db, "followup", "followup", `${f.followup_id}: ${f.channel_now} to ${f.person} (try ${f.tries + 1}/${f.max_tries})`, { followup_id: f.followup_id });
       } catch (err) {
-        await el(`/api/followups/${f.followup_id}/log`, "POST", { channel: "note", outcome: "error", summary: err.message.slice(0, 200), next_in_s: 120 }).catch(() => {});
+        if (err.status === 429) {
+          // The per-person message limit: wait, without counting it as a try.
+          await el(`/api/followups/${f.followup_id}/log`, "POST", { channel: "note", outcome: "held", summary: err.message.slice(0, 200), next_in_s: 900 }).catch(() => {});
+        } else {
+          // This channel can't reach them (no email, no number, not set up) or failed: it counts as this try,
+          // and the next channel is tried shortly, so a chase never loops on one channel.
+          const cant = /has no|no .*number|not set up|needs|not in People|not reachable|unknown channel/i.test(err.message);
+          await el(`/api/followups/${f.followup_id}/log`, "POST", { channel: f.channel_now, outcome: cant ? "skipped" : "failed",
+            summary: `${cant ? "Can't use" : "Failed on"} ${f.channel_now}: ${err.message.slice(0, 160)}`, next_in_s: cant ? 15 : 120 }).catch(() => {});
+          await activity(this.ctx.db, "followup", "followup", `${f.followup_id}: ${f.channel_now} to ${f.person} ${cant ? "not possible" : "failed"}: ${err.message.slice(0, 120)}`, { followup_id: f.followup_id });
+        }
       }
     }
     return due.length;

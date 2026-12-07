@@ -29,10 +29,17 @@
         h("td", null, f.status === "resolved" || f.status === "cancelled" ? "—" : AFW.time(f.next_try_at)),
         h("td", null, h("span", { class: "pill " + (pillCls[f.status] || "idle") }, label[f.status] || f.status))));
       if (open) {
-        var tries = (f.log || []).map(function (l) {
-          var good = /answered|confirmed|replied|closed/.test(l.outcome);
-          return h("div", { style: { flex: "1", minWidth: "200px", border: "2px solid " + (good ? "var(--green)" : "var(--border)"), background: good ? "var(--green-soft)" : "var(--panel)", borderRadius: "10px", padding: "12px 14px", display: "flex", flexDirection: "column", gap: "4px" } },
-            h("span", { style: { fontSize: "14px", color: "var(--muted)" } }, AFW.time(l.at) + (l.language ? " · " + l.language : "")),
+        // Identical entries in a row (e.g. the same error every few minutes) show as one card with a count.
+        var rows = [];
+        (f.log || []).forEach(function (l) {
+          var p = rows[rows.length - 1];
+          if (p && p.channel === l.channel && p.outcome === l.outcome && (p.summary || "") === (l.summary || "")) { p.times = (p.times || 1) + 1; p.last = l.at; }
+          else rows.push(Object.assign({}, l));
+        });
+        var tries = rows.map(function (l) {
+          var good = /answered|confirmed|replied|closed|resolved/.test(l.outcome), bad = /error|failed|skipped/.test(l.outcome);
+          return h("div", { style: { flex: "1", minWidth: "200px", border: "2px solid " + (good ? "var(--green)" : bad ? "var(--amber, #b45309)" : "var(--border)"), background: good ? "var(--green-soft)" : "var(--panel)", borderRadius: "10px", padding: "12px 14px", display: "flex", flexDirection: "column", gap: "4px" } },
+            h("span", { style: { fontSize: "14px", color: "var(--muted)" } }, AFW.time(l.at) + (l.times ? " – " + AFW.time(l.last) + " · " + l.times + " times" : "") + (l.language ? " · " + l.language : "")),
             h("b", null, l.channel.replace(/_/g, " ")), h("span", { style: { fontSize: "15px" } }, l.summary || l.outcome));
         });
         (f.extra_rules || []).forEach(function (r) { tries.push(h("div", { style: { flex: "1", minWidth: "200px", border: "2px dashed var(--ink2)", background: "var(--ink2-soft)", borderRadius: "10px", padding: "12px 14px" } }, h("span", { style: { fontSize: "14px", color: "var(--muted)" } }, "Rule added by chat"), h("div", { style: { fontWeight: 600 } }, r))); });

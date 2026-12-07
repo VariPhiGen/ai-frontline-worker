@@ -43,8 +43,8 @@
     opts = o || {}; preview = opts.preview || null;
     if (preview) { spec = JSON.parse(JSON.stringify(preview.spec)); sel = null; dirty = false; }
     root.textContent = "Loading workflows…";
-    Promise.all([api("GET", "/api/workflows"), META ? Promise.resolve(META) : api("GET", "/api/lanes"), api("GET", "/api/steps").catch(function () { return []; })]).then(function (x) {
-      list = x[0]; META = x[1]; LIB = {}; (x[2] || []).forEach(function (d) { LIB[d.id] = d; });
+    Promise.all([api("GET", "/api/workflows"), META ? Promise.resolve(META) : api("GET", "/api/lanes"), api("GET", "/api/steps").catch(function () { return []; }), api("GET", "/api/connected").catch(function () { return null; })]).then(function (x) {
+      list = x[0]; META = x[1]; LIB = {}; (x[2] || []).forEach(function (d) { LIB[d.id] = d; }); CONN = x[3];
       if (!spec && list.length) return load(list[0].workflow_id);
       if (!preview && spec && !dirty) return load(spec.workflow_id);
       draw();
@@ -101,11 +101,15 @@
       if (e.on !== "done") { var lb = add("text", { x: mx, y: (y1 + y2) / 2 - 6, "text-anchor": "middle", class: "elab" }); lb.textContent = e.on.replace(/_/g, " "); }
     });
     spec.steps.forEach(function (s) {
-      var p = L.pos[s.id], g = add("g", { class: "wfn" + (sel === s.id ? " sel" : "") + (s.type === "human_review" ? " hr" : "") + (blockedStep(s) ? " blk" : ""), transform: "translate(" + (p.x - 84) + "," + p.y + ")" });
+      var p = L.pos[s.id], g = add("g", { class: "wfn" + (sel === s.id ? " sel" : "") + (s.type === "human_review" ? " hr" : "") + (blockedStep(s) ? " blk" : "") + (missing(s).length ? " off" : ""), transform: "translate(" + (p.x - 84) + "," + p.y + ")" });
       add("rect", { width: 168, height: 56, rx: 12 }, g);
       var t = add("text", { x: 12, y: 23, class: "nm" }, g); t.textContent = trim(s.name || s.id, 20);
       var t2 = add("text", { x: 12, y: 42, class: "ty" }, g); t2.textContent = trim((TYPES[s.type] || s.type) + (s.device ? " · " + s.device : ""), 28);
-      if (needsNet(s)) { var nt = add("text", { x: 156, y: 19, "text-anchor": "end", class: "net" }, g); nt.textContent = "internet"; }
+      if (missing(s).length) {
+        t2.textContent = trim("Not connected: " + missing(s).map(function (x) { return SYS[x] || x; }).join(", "), 28); t2.setAttribute("class", "ty offt");
+        var ti = add("title", {}, g); ti.textContent = "Not connected: " + missing(s).map(function (x) { return SYS[x] || x; }).join(", ");
+      }
+      else if (needsNet(s)) { var nt = add("text", { x: 156, y: 19, "text-anchor": "end", class: "net" }, g); nt.textContent = "internet"; }
       g.addEventListener("click", function () { sel = s.id; draw(); });
     });
     return svg;
@@ -119,6 +123,29 @@
     if (s.needs_internet) return true;
     var d = s.type === "custom" ? LIB[s.step] : null;
     return !!(d && d.kind === "http" && d.http && d.http.url && !localUrl(d.http.url));
+  }
+  // Which outside system a step needs, and whether that system is connected (red when it is not).
+  var CONN = null;
+  var SYS = { vms: "Vision VMS", home_assistant: "Home Assistant", telemetry: "VIOT telemetry", erp: "ERP", training: "Model training", foundry: "VariPhi Foundry",
+    sumi: "SUMI", whatsapp: "WhatsApp", call: "SUMI calls", telegram: "Telegram", email: "email (SUMI)" };
+  function systemsOf(s) {
+    var k = String(s.device || "").split(".")[0];
+    switch (s.type) {
+      case "trigger": return [/telemetry|viot/.test(s.module || (spec.trigger || {}).module || "") ? "telemetry" : "vms"];
+      case "ai_check": return s.check === "foundry" || s.module === "foundry" ? ["foundry", "vms"] : s.check === "training" || s.module === "training" ? ["training"] : [];
+      case "act": return [s.module === "vms" || k === "pa" || k === "gate" ? "vms" : "home_assistant"];
+      case "talk": return [s.channel || "whatsapp"];
+      case "ask": return (s.ladder || []).map(function (r) { return r.channel; }).concat(s.channel ? [s.channel] : []);
+      case "follow_up": return [(s.channels || [s.channel || "whatsapp", "call"]).filter(function (c) { return !CONN || CONN[c] !== false; }).length ? null : (s.channels || [s.channel || "whatsapp"])[0]];
+      case "record": return ["erp"];
+      case "learn": return ["training"];
+      case "read": return s.source === "trigger" || (!s.asset && !s.path && s.field) ? [] : s.path ? [s.module || "erp"] : ["telemetry"];
+      default: return [];
+    }
+  }
+  function missing(s) {
+    if (!CONN) return [];
+    return systemsOf(s).filter(function (x, i, a) { return x && a.indexOf(x) === i && x !== "app" && CONN[x] === false; });
   }
   function trim(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
   function glob(p, v) { return new RegExp("^" + String(p).split("*").map(function (x) { return x.replace(/[.+?^${}()|[\]\\]/g, "\\$&"); }).join(".*") + "$").test(v); }
@@ -160,6 +187,7 @@
         });
       } }, "Try the code"), h("small", { class: "muted" }, "Runs on the platform's own sandbox (no internet) with sample values. Nothing is saved.")) : null,
       needsNet(s) ? h("div", { class: "notice" }, "This node calls an API outside the site network, so it needs the internet. Code nodes and on-site APIs run locally.") : null,
+      missing(s).length ? h("div", { class: "notice bad" }, "Not connected: " + missing(s).map(function (x) { return SYS[x] || x; }).join(", ") + ". When the job runs this step fails and the job goes on its “failed” path. Connect it in Settings → Integrations.") : null,
       blockedStep(s) ? h("div", { class: "notice" }, "This device is blocked for AI: the step will be marked “a person must do this”." + (/conveyor/.test(s.device) ? " Use action stop to let the AI stop it (Settings → Safety)." : "")) : null,
       s.type !== "close" ? h("div", null, h("h3", null, "Then"), nextBox,
         h("button", { class: "btn small", type: "button", onclick: function () { var t = spec.steps.filter(function (x) { return x.id !== s.id && x.type !== "trigger"; })[0]; if (!t) return; spec.edges.push({ from: s.id, to: t.id, on: outcomes(s)[0] }); dirty = true; draw(); } }, "+ Add a next step")) : null,

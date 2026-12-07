@@ -39,6 +39,14 @@
         h("div", { class: "row-h" }, h("div", null, h("h2", null, "Desk"),
           h("div", { class: "sub" }, st.desk.summary.open + " open · " + st.desk.summary.waiting + " waiting on people · " + st.desk.summary.blocked + " need a person · " + st.desk.summary.closed + " closed today")),
           h("div", { class: "btns" }, act("Open Desk", function () { U().show("desk"); })))) : null,
+      admin ? h("div", { class: "panel" },
+        h("div", { class: "row-h" }, h("div", null, h("h2", null, "Add sample jobs"),
+          h("div", { class: "sub" }, "Runs six marked sample alerts through the real workflow so History, Insights, Follow-ups and the Desk fill up. Nothing is sent to people or devices.")),
+          h("div", { class: "btns" }, act("Add sample jobs", function (e) {
+            e.target.disabled = true;
+            api("POST", "/api/samples").then(function (r) { toast(r.added + " sample jobs added · answers arrive over the next few seconds"); refresh(); setTimeout(refresh, 15000); })
+              .catch(function (er) { e.target.disabled = false; toast(er.message, true); });
+          }, "primary")))) : null,
       (st.approvals || []).length || (st.proposals || []).length || (st.desk && (st.desk.blocked.length || st.desk.unpicked.length)) ? h("div", { class: "panel attn" },
         h("h2", null, "Needs you"),
         st.desk ? st.desk.blocked.concat(st.desk.unpicked).map(function (c) {

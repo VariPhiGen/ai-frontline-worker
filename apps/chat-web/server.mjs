@@ -292,6 +292,7 @@ pass("GET", "/approvals"); pass("POST", "/approvals/:id", { adminOnly: true });
 // The desk: cases, questions waiting on people, lessons, handover and stand-up notes.
 pass("GET", "/desk/board"); pass("GET", "/desk/cases"); pass("POST", "/desk/cases"); pass("GET", "/desk/cases/:id"); pass("POST", "/desk/cases/:id/:action");
 pass("GET", "/desk/waits"); pass("POST", "/desk/waits/:id/answer"); pass("GET", "/desk/lessons"); pass("POST", "/desk/lessons/:id", { adminOnly: true });
+pass("POST", "/samples", { adminOnly: true }); pass("GET", "/connected");
 pass("GET", "/desk/notes"); pass("POST", "/desk/report/:kind", { adminOnly: true });
 pass("GET", "/proposals"); pass("GET", "/proposals/:id"); pass("POST", "/proposals/:id", { adminOnly: true }); pass("PUT", "/proposals", { adminOnly: true });
 app.get("/api/proposal-card/:id", async (req, reply) => { try { return await proposalCard(req.params.id, req); } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); } });

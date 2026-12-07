@@ -22,7 +22,9 @@ message / alert / schedule / WhatsApp / API
 ```
 
 - **Alerts** come into `/hooks/alert`, signed with `WEBHOOK_SECRET`. The workflow runner runs the fixed steps directly in code, with no model on the siren path. It asks the model only when a step has to *decide* something, and afterwards for the after-action review.
-- **Follow-ups:** a worker chases a person on WhatsApp, then a call, then email, until the work order is closed. If nobody responds, it escalates. Replies are read by the Brain (or by a Follow-up worker, if you create one).
+- **Follow-ups:** a worker chases a person on WhatsApp, then a call, then email, until the work order is closed. If nobody responds, it escalates. Replies are read by the Brain (or by a Follow-up worker, if you create one). A chase only uses the channels a person can be reached on (no email in People → no email step). If a channel still can't be used or fails, that counts as the try and the next channel follows, so a chase never repeats the same error.
+- **Sample jobs:** Control panel → **Add sample jobs** runs six marked alerts ("Sample: …") through the real workflow, so History, Insights, Follow-ups and the Desk show realistic jobs: cleared, needs help, no answer (chased), and a low-confidence alert. Nothing is sent to people and no device is switched.
+- **Workflow check:** in the workflow view, a step whose system is not connected (VMS, Home Assistant, ERP, model training, Foundry, VIOT, SUMI…) is red and says what is missing. People and the app are built in, so they are always connected.
 - **Learning with a person in charge:** after a job, the Brain saves a lesson and can propose a workflow change. Nothing changes until an admin accepts it (Control panel → Needs you).
 - **Team:** workers hand work to each other (`handoff`). **Team live** shows everything they do.
 

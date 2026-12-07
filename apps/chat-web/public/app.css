@@ -376,3 +376,6 @@ ol.steps{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px;line-hei
 .chat .head{position:sticky;top:-28px;z-index:5;background:var(--page);margin:-28px 0 0;padding:24px 0 12px;border-bottom:1px solid var(--border)}
 .chat #wabout{margin-top:12px}
 .fldw{display:block}.fldw input{width:100%;box-sizing:border-box}
+
+.wfn.off rect{fill:var(--red-soft);stroke:var(--red);stroke-width:2}.wfn.off .nm{fill:var(--red)}.wfn .ty.offt{font-weight:700;fill:var(--red)}
+.notice.bad{border-color:var(--red);background:var(--red-soft);color:var(--red)}
