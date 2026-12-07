@@ -162,6 +162,7 @@ export class SumiAgents {
     await this.save({ worker_id: worker.id, kind: channel, language: lang, agent_id: agentId, agent_name: name, managed: true, status: "draft", prompt, options, by });
     // Fill what SUMI needs before it will publish (a voice, speech to text, a model), then publish when it can;
     // otherwise keep the draft and say what blocks it.
+    if (channel === "call") await this.ensureLine(agentId).catch(() => null);
     const r = await this.ready(agentId, { languages, voice_id, gender: gender || worker.gender, channel });
     if (r.can_publish !== false && !(r.blockers ?? []).length) {
       try { await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}/publish`, { method: "POST", body: { message: `Published by AI Frontline Worker for ${worker.name}` } }); status = "published"; }
@@ -220,6 +221,43 @@ export class SumiAgents {
       if (p?.stt?.provider || p?.stt?.item_id) return p;
     }
     return null;
+  }
+
+  /**
+   * The calling line of a working agent (its channel and caller ID). An agent made through the API can be put on the
+   * workspace's default channel with no caller ID; the carrier then refuses every call (SIP 484/404/486).
+   */
+  async line(exceptId) {
+    const cfg = (await this.ctx.settings.get()).sumi ?? {};
+    const list = await this.ctx.sumi.api("/agents").catch(() => []);
+    const all = (Array.isArray(list) ? list : list.items ?? list.agents ?? []).filter((a) => a.id !== exceptId && (a.type ?? "voice_agent") === "voice_agent");
+    const order = [cfg.agent_id, ...all.map((a) => a.id)].filter((x, i, a) => x && a.indexOf(x) === i);
+    for (const aid of order.slice(0, 12)) {
+      const a = await this.ctx.sumi.api(`/agents/${encodeURIComponent(aid)}`).catch(() => null);
+      const t = a?.config?.telephony, ch = a?.config?.channel;
+      if (t?.caller_id && ch?.id) return { channel_id: ch.id, caller_id: t.caller_id, concurrency: t.concurrency || 5, from: a.display_name ?? aid };
+    }
+    return null;
+  }
+
+  /** Puts a call agent on a working calling line (once per agent), and publishes the change. Returns what it did. */
+  async ensureLine(agentId) {
+    this.lineChecked ??= new Set();
+    if (this.lineChecked.has(agentId)) return null;
+    const a = await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}`).catch(() => null);
+    if (!a || (a.type ?? "voice_agent") !== "voice_agent") return null;
+    const t = a.config?.telephony ?? {}, ch = a.config?.channel ?? {};
+    if (t.caller_id && ch.id && ch.source !== "workspace_default" && t.concurrency !== 0) { this.lineChecked.add(agentId); return null; }
+    const ln = await this.line(agentId);
+    if (!ln) return { agent_id: agentId, fixed: false, note: "No SUMI agent has a caller ID to copy. Set the calling number of this agent in the SUMI console." };
+    await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}`, { method: "PATCH",
+      body: { config: { channel: { id: ln.channel_id }, telephony: { ...t, caller_id: ln.caller_id, concurrency: t.concurrency || ln.concurrency, recording: t.recording ?? true, transcription: t.transcription ?? true } } } });
+    await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}/publish`, { method: "POST", body: {} }).catch(() => {});
+    const after = await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}`).catch(() => null);
+    const ok = after?.config?.telephony?.caller_id === ln.caller_id;
+    if (ok) this.lineChecked.add(agentId);
+    await activity(this.ctx.db, null, "sumi", ok ? `${a.display_name ?? agentId}: calling line set to ${ln.caller_id} (as ${ln.from})` : `${a.display_name ?? agentId}: could not set its calling line; set it in the SUMI console`);
+    return { agent_id: agentId, fixed: ok, caller_id: ln.caller_id, copied_from: ln.from };
   }
 
   /** Voices in SUMI, to pick one for a worker's agent. */

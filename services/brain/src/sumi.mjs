@@ -136,6 +136,8 @@ export class Sumi {
     // The worker's own SUMI agent (in the person's language if it has one), else the shared agent.
     const ag = (await this.ctx.sumiAgents?.resolve(worker, "call", language, choice)) ?? (c.agent_id ? { agent_id: c.agent_id, managed: false } : null);
     if (!ag) throw Object.assign(new Error("No SUMI call agent: make one for this worker (Edit worker → SUMI) or pick the shared agent in Settings → Integrations → SUMI"), { status: 422 });
+    // An agent made by the platform is checked once for a working calling line before its first call.
+    if (ag.managed !== false && ag.agent_id !== c.agent_id) await this.ctx.sumiAgents?.ensureLine(ag.agent_id).catch(() => null);
     const x = { name, message, language, event_id, followup_id, from, phone: number, question, answers, code, purpose, ...(await this.who(worker)) };
     const variables = this.ctx.sumiAgents ? await this.ctx.sumiAgents.variables(ag, x) : fillVariables(await this.variablesOf(ag.agent_id), x);
     const conv = await this.api("/conversations", { method: "POST", body: { agent_id: ag.agent_id, phone_number: number, ...(Object.keys(variables).length ? { variables } : {}) } });
