@@ -36,7 +36,7 @@ const joined = (system) => String(system ?? "").replace(VOLATILE, "\n");
 
 // Tool Search (Claude): used when a worker has more tools than this; the core tools always stay loaded.
 const TOOL_SEARCH_MIN = 15;
-const CORE_TOOLS = /^(case_|memory_|handoff$|page_link$|enterprise_status$|job_get$|send_message$|people_find$|people_contact$|desk_)/;
+const CORE_TOOLS = /^(case_|memory_|handoff$|page_link$|enterprise_status$|job_get$|send_message$|people_|desk_|channel_ensure$|channels_overview$)/;
 let toolSearchOff = process.env.TOOL_SEARCH === "off";
 /** Requests Claude refused in full and answered in plain form (shown to admins in Settings → Model). */
 export const plainRetries = [];

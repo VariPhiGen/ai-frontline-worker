@@ -126,6 +126,7 @@ export class Agent {
       tools.some((t) => t.name === "knowledge_search") ? "- For a procedure, SOP, manual or rule, search the site's documents with knowledge_search and quote the passage with its document name. Do not guess procedures." : "",
       "- Some actions wait for a person to approve. When a tool says it is waiting for approval, tell the user plainly and stop; do not retry.",
       "- When a dashboard would help, call page_link so the user gets a 'Get details' button.",
+      tools.some((t) => t.name === "people_add") ? "- You can add people to the People directory yourself with people_add, and change them with people_update: ask for anything mandatory you do not know (name, role, mobile with country code, language), show the details, and save after the person confirms. A number heard by voice is read back digit by digit before saving. Do not send this to an admin." : "",
       "- Remember durable facts and lessons with memory_save. Hand work to a teammate with handoff when it is their specialty.",
       tools.some((t) => t.name === "case_open") ? "- Work that takes time is a case on your desk. Open one with case_open; ask people or colleagues with case_ask (saved: their answer brings the case back to you, minutes or days later); never wait or poll in a loop. Approvals always come from a person." : "",
       "- Tool names in the notes below may differ from your tools; use the tools you have.",
