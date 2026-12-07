@@ -108,6 +108,23 @@
             m.profiles.length > 1 ? h("button", { class: "btn danger", type: "button", onclick: function () { m.profiles.splice(idx, 1); if (m.default_profile === p.id) m.default_profile = m.profiles[0].id; draw(); } }, "Remove") : null),
           result));
       });
+      // Background work: routine jobs nobody waits on run on a cheaper model.
+      m.background = m.background || { enabled: true, model: "auto", escalate: true };
+      var bgSel = h("select", null, [h("option", { value: "auto" }, "Automatic: Claude Haiku 5.5 when workers run on Claude (recommended)"), h("option", { value: "off" }, "Off: each worker's own model")]
+        .concat([].concat.apply([], m.profiles.map(function (p) {
+          var pre = presets.filter(function (x) { return x.id === p.preset; })[0] || { models: [], labels: {} };
+          return [p.model].concat(pre.models || []).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).map(function (mo) {
+            return h("option", { value: p.id + ":" + mo }, (p.id) + " · " + ((pre.labels || {})[mo] || mo).split(" · ")[0]);
+          });
+        }))));
+      bgSel.value = m.background.enabled === false ? "off" : (m.background.model || "auto");
+      bgSel.onchange = function () { if (bgSel.value === "off") m.background.enabled = false; else { m.background.enabled = true; m.background.model = bgSel.value; } };
+      var esc = h("input", { type: "checkbox", checked: m.background.escalate !== false ? "checked" : null });
+      esc.onchange = function () { m.background.escalate = esc.checked; };
+      wrap.append(h("div", { class: "panel" }, h("h2", null, "Background work"),
+        h("div", { class: "sub" }, "Desk sessions, routines and briefings, follow-up replies and job reviews run on this model. People chatting with a worker always get the worker's own model."),
+        h("div", { class: "fgrid" }, field("Model for background work", bgSel, "Automatic uses Claude Haiku 5.5 (about 20× cheaper than Sonnet). A local model costs nothing per message on sites with a GPU."),
+          h("label", { class: "check" }, esc, h("span", null, "If it fails or gets stuck, try once on the worker's own model")))));
       wrap.append(h("div", { class: "btns" },
         h("button", { class: "btn", type: "button", onclick: function () { m.profiles.push({ id: "p" + (m.profiles.length + 1), preset: "claude", provider: "anthropic", base_url: "https://api.anthropic.com", api_key: "", model: "claude-haiku-5-5" }); draw(); } }, "+ Add another model"),
         h("button", { class: "btn primary", type: "button", onclick: function () {

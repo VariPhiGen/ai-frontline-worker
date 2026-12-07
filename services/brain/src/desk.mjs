@@ -511,7 +511,7 @@ export class Desk {
   }
 
   /** One short working session on a case. It must end by choosing the next step; if it does not, the case is snoozed, then blocked. */
-  async session(caseId) {
+  async session(caseId, { escalate = false } = {}) {
     const c = await this.get(caseId);
     const open = c.waits.filter((x) => x.status === "open");
     const lines = c.log.slice(-20).map((l) => `- ${new Date(l.at).toISOString().slice(0, 16).replace("T", " ")} ${l.by}: ${l.kind} · ${l.text}`).join("\n");
@@ -525,8 +525,13 @@ export class Desk {
       "Do not repeat work already in the history. Approvals must come from a person, never from you or a colleague."
     ].filter(Boolean).join("\n\n");
     const before = c.updated_at;
-    await this.ctx.agent.run({ workerId: c.worker_id, text, channel: "desk", author: "desk", threadId: `case-${c.id}` });
+    const out = await this.ctx.agent.run({ workerId: c.worker_id, text, channel: "desk", author: "desk", threadId: `case-${c.id}`, escalate });
     const after = await this.get(c.id, { lite: true });
+    // The background model did not finish the session: the worker's own model tries once before it counts as stuck.
+    if (after.status === "working" && out?.tier === "background" && !escalate) {
+      await this.log(c.id, "system", "note", "Session on the background model ended without a next step: trying the worker's own model");
+      return this.session(caseId, { escalate: true });
+    }
     if (after.status === "working") {
       const stuck = (after.stuck ?? 0) + 1;
       if (stuck >= 3) {

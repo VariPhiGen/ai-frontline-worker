@@ -47,7 +47,9 @@ export function defaults() {
         model: env.model
       }],
       max_tokens: env.maxTokens,
-      max_steps: env.maxSteps
+      max_steps: env.maxSteps,
+      // Routine work nobody waits on: "auto" = Claude Haiku when workers run on Claude; or "<profile>:<model>".
+      background: { enabled: true, model: "auto", escalate: true }
     },
     channels: {
       open: env.openChannels,
@@ -102,6 +104,9 @@ function merge(a, b) {
   return b === undefined ? a : b;
 }
 
+/** The automatic background model when workers run on Claude. */
+export const BG_CLAUDE = "claude-haiku-5-5";
+
 export class Settings {
   constructor(db) { this.db = db; this.cache = null; }
 
@@ -138,12 +143,29 @@ export class Settings {
   }
 
   /** Model settings for one worker. worker.model may be "" | "<model>" | "<profile>:<model>" | "<profile>:". */
-  async modelFor(worker) {
+  /**
+   * Model settings for one worker. worker.model may be "" | "<model>" | "<profile>:<model>" | "<profile>:".
+   * { background: true } = routine work nobody is waiting on (Desk sessions, routines, follow-up results,
+   * job reviews): it runs on the background model (Settings → Model → Background work) when one is set.
+   */
+  async modelFor(worker, { background = false } = {}) {
     const s = await this.get();
     const profiles = s.model.profiles ?? [];
     let profile = profiles.find((p) => p.id === s.model.default_profile) ?? profiles[0];
     let model = profile?.model;
-    const w = (worker?.model ?? "").trim();
+    let w = (worker?.model ?? "").trim();
+    const bg = s.model.background ?? {};
+    let tier = "chat";
+    if (background && bg.enabled !== false) {
+      const pick = String(bg.model ?? "").trim();
+      if (pick && pick !== "auto") { w = pick; tier = "background"; }
+      else {
+        // Automatic: Claude Haiku on the same Claude profile as the worker; other providers keep the worker's model.
+        const i = w.indexOf(":");
+        const own = (i > 0 ? profiles.find((p) => p.id === w.slice(0, i)) : null) ?? profile;
+        if (own?.provider === "anthropic") { w = `${own.id}:${BG_CLAUDE}`; tier = "background"; }
+      }
+    }
     if (w) {
       const i = w.indexOf(":");
       const maybe = i > 0 ? profiles.find((p) => p.id === w.slice(0, i)) : null;
@@ -153,7 +175,7 @@ export class Settings {
     if (!profile) return { provider: "offline", model: "", label: "Offline" };
     // Small local models get a shorter prompt, fewer tools at a time and a lower temperature.
     const small = profile.small ?? (profile.provider === "openai" && isLocalUrl(profile.base_url));
-    return { provider: profile.provider, baseUrl: profile.base_url, apiKey: profile.api_key, model, profile: profile.id, maxTokens: s.model.max_tokens, maxSteps: s.model.max_steps,
+    return { provider: profile.provider, baseUrl: profile.base_url, apiKey: profile.api_key, model, profile: profile.id, tier, escalate: bg.escalate !== false, maxTokens: s.model.max_tokens, maxSteps: s.model.max_steps,
       small, temperature: profile.temperature ?? null, maxTools: Number(profile.max_tools ?? s.model.max_tools ?? 14) };
   }
 }

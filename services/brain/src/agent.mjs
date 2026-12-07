@@ -130,7 +130,7 @@ export class Agent {
    * Runs one turn. emit(event) streams progress: {type:"text",delta} {type:"tool",...} {type:"approval",...} {type:"card",...}
    * @returns {{ thread_id, text, cards, approvals }}
    */
-  async run({ workerId, text, images = [], threadId, author, channel = "app", externalId, depth = 0, emit = () => {}, title, owner = null }) {
+  async run({ workerId, text, images = [], threadId, author, channel = "app", externalId, depth = 0, emit = () => {}, title, owner = null, escalate = false }) {
     const ctx = this.ctx;
     // Very long messages (pasted logs, attacks on cost) are cut: the model sees the start and a note.
     if (String(text ?? "").length > MAX_INPUT) text = `${String(text).slice(0, MAX_INPUT)}\n[… message cut at ${MAX_INPUT} characters]`;
@@ -148,11 +148,14 @@ export class Agent {
     live?.setWorker(worker.id, "thinking", String(text).slice(0, 90));
     try {
 
-    const model = await ctx.settings.modelFor(worker);
+    // Routine work nobody is waiting on runs on the background model; people get the worker's own model.
+    const background = BACKGROUND.has(channel) && !escalate;
+    let model = await ctx.settings.modelFor(worker, { background });
+    let escalated = false;
     const allTools = ctx.tools.forWorker(worker);
     // Small local models: only the tools this message needs (plus the core ones), so they pick well.
     const tools = model.small ? pickTools(allTools, `${title ?? ""} ${text}`, model.maxTools) : allTools;
-    const provider = ctx.providerFor ? ctx.providerFor(model) : makeProvider(model);
+    let provider = ctx.providerFor ? ctx.providerFor(model) : makeProvider(model);
     // Claude-side extra (web search): only with Claude, internet and when switched on in Settings.
     const settingsNow = await ctx.settings.get();
     const capOpts = settingsNow.capabilities ?? {};
@@ -207,6 +210,14 @@ export class Agent {
         try { res = await ask(container); }
         catch (e) { if (container && /container/i.test(e.message)) { container = null; res = await ask(null); } else throw e; }
       } catch (err) {
+        // The background model failed: try once more on the worker's own model, so nothing is left stuck.
+        if (model.tier === "background" && model.escalate && !escalated) {
+          escalated = true;
+          activity(ctx.db, worker.id, "model", `Background model failed (${String(err.message).slice(0, 120)}); using ${worker.name}'s own model`, { thread_id: threadId }).catch(() => {});
+          model = await ctx.settings.modelFor(worker);
+          provider = ctx.providerFor ? ctx.providerFor(model) : makeProvider(model);
+          step--; continue;
+        }
         let msg = modelTrouble(model, err);
         if ((settingsNow?.guardrails ?? {}).hide_model_names !== false && hideModels(msg).hit) msg = `${worker.name} can't answer right now: the AI service did not respond. An admin can check Settings → Model.`;
         emit({ type: "error", message: msg });
@@ -216,7 +227,7 @@ export class Agent {
       if (!res.content.length) res.content = [{ type: "text", text: "(no answer)" }];
       const usd = paid ? costUsd(model.model, res.usage ?? {}) : 0;
       turnUsd += usd;
-      ctx.usage?.add(worker.id, res.usage, usd).catch(() => {});
+      ctx.usage?.add(model.tier === "background" ? `${worker.id}:background` : worker.id, res.usage, usd).catch(() => {});
       // Guardrails on what the worker says: blocked words and ID numbers.
       const g = settingsNow.guardrails ?? {};
       for (const b of res.content) {
@@ -247,7 +258,7 @@ export class Agent {
       if (step === maxSteps - 1) finalText ||= "I stopped after many steps. Ask me to continue if needed.";
     }
     if (live && channel !== "team" && channel !== "runner" && finalText) live.push({ kind: "reply", worker: worker.id, to: ["whatsapp", "telegram"].includes(channel) ? channel : "people", channel, text: finalText.slice(0, 200) });
-    return { thread_id: threadId, text: finalText, cards, approvals };
+    return { thread_id: threadId, text: finalText, cards, approvals, tier: model.tier, model: model.model };
     } finally { live?.setWorker(worker.id, "done"); }
   }
 
@@ -346,6 +357,9 @@ function liveTitle(tool, input = {}) {
  * pictures and big tool inputs are shortened (the worker can look again with its tools); the
  * current turn keeps its results, each up to a size; and the whole history stays under a budget.
  */
+/** Channels whose work nobody is waiting on: Desk sessions, routines, job steps and reviews, follow-up results. */
+const BACKGROUND = new Set(["desk", "routine", "runner"]);
+
 export function compact(msgs, { budget = 120000, old = 600, now = 20000 } = {}) {
   if (!msgs.length) return msgs;
   let cur = msgs.length - 1;

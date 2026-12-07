@@ -137,6 +137,10 @@ curl https://<domain>/v1/chat/completions -H "Authorization: Bearer <key>" \
 ```
 
 
+## Background model
+
+Settings → Model → **Background work**: routine work nobody is waiting on (Desk sessions, routines and briefings, follow-up replies, job steps and reviews) runs on a cheaper model. **Automatic** (the default) uses Claude Haiku 5.5 whenever workers run on Claude, about 20× cheaper than Sonnet; you can pick any model you have set up (for example a local model, free per message) or switch it off. People chatting with a worker always get the worker's own model. With **try once on the worker's own model** on, a background job whose model fails, or a Desk session that ends without a next step, gets one more try on the worker's own model, so nothing is stuck. Model use shows background spending per worker as its own line.
+
 ## AI spending limits
 
 Settings → Agent → Guardrails:
