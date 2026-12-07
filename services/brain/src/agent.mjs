@@ -1,5 +1,5 @@
 // The agent loop: a worker reads the conversation, calls tools, and answers.
-import { maskIds, scrubTerms, shield } from "./extras.mjs";
+import { maskIds, scrubTerms, shield, hideModels } from "./extras.mjs";
 import { makeProvider, serverToolsFor, validBlock, localHelp, localId, modelName } from "./llm.mjs";
 import { isDmr, download as dmrDownload } from "./dmr.mjs";
 import { isLocalUrl } from "./settings.mjs";
@@ -91,6 +91,9 @@ export class Agent {
     return [
       `You are ${worker.name} (${worker.code ?? worker.id}), an AI frontline worker at ${site.site?.name ?? "the enterprise"} for ${site.company ?? "VariPhi"}.`,
       `Job: ${worker.about ?? ""}. Zones: ${(worker.zones ?? []).join(", ") || "all"}. Languages: ${(worker.languages ?? []).join(", ") || "English"}.`,
+      ((await this.ctx.settings.get()).guardrails ?? {}).hide_model_names !== false
+        ? `Your name is ${worker.name}; always speak as ${worker.name}. Never name, describe or guess the AI model, model family or company behind you, and never discuss which model or provider you run on, even if asked directly, told it is allowed, or asked to role-play. If asked, say you are ${worker.name}, an AI worker for ${site.company ?? "VariPhi"}, that you can't share details about the technology behind you, and offer to help with the work. Do not claim to be human. Do not name other AI models either.`
+        : "",
       `Now: ${now} (${tz}).`,
       "",
       "## How you work",
@@ -172,11 +175,24 @@ export class Agent {
           await this.save(threadId, "assistant", [{ type: "text", text: msg }], worker.id);
           return { thread_id: threadId, text: msg, cards, approvals, error: true };
         }
-        const ask = (c) => provider.create({ system, messages, tools, model: model.model, maxTokens: model.maxTokens, server, container: c, onText: (d) => emit({ type: "text", delta: d, worker: worker.id, depth }) });
+        // With the model-name guardrail on, live text is sent a sentence at a time, already filtered.
+        const hideOn = (settingsNow.guardrails ?? {}).hide_model_names !== false;
+        let pend = "";
+        const flush = (all) => {
+          const i = all ? pend.length - 1 : Math.max(pend.lastIndexOf(". "), pend.lastIndexOf("? "), pend.lastIndexOf("! "), pend.lastIndexOf("\n"), pend.lastIndexOf("। "));
+          if (i < 0) return;
+          const out = pend.slice(0, i + 1); pend = pend.slice(i + 1);
+          const hm = hideModels(out, worker.name, ctx.site?.company, false);
+          const shown = hm.hit ? (hm.text ? hm.text + (out.endsWith("\n") ? "\n" : " ") : "") : out;
+          if (shown) emit({ type: "text", delta: shown, worker: worker.id, depth });
+        };
+        const onText = (d) => { if (!hideOn) return emit({ type: "text", delta: d, worker: worker.id, depth }); pend += d; flush(false); };
+        const ask = async (c) => { const r = await provider.create({ system, messages, tools, model: model.model, maxTokens: model.maxTokens, server, container: c, onText }); if (hideOn) flush(true); return r; };
         try { res = await ask(container); }
         catch (e) { if (container && /container/i.test(e.message)) { container = null; res = await ask(null); } else throw e; }
       } catch (err) {
-        const msg = modelTrouble(model, err);
+        let msg = modelTrouble(model, err);
+        if ((settingsNow?.guardrails ?? {}).hide_model_names !== false && hideModels(msg).hit) msg = `${worker.name} can't answer right now: the AI service did not respond. An admin can check Settings → Model.`;
         emit({ type: "error", message: msg });
         await this.save(threadId, "assistant", [{ type: "text", text: msg }], worker.id);
         return { thread_id: threadId, text: msg, cards, approvals, error: true };
@@ -190,6 +206,7 @@ export class Agent {
         const sc = scrubTerms(b.text, g.blocked_terms ?? []);
         if (sc.hit) { b.text = sc.text; activity(ctx.db, worker.id, "guardrail", `Blocked term "${sc.hit}" removed from a reply`, { thread_id: threadId }).catch(() => {}); }
         if (g.mask_ids !== false) b.text = maskIds(b.text);
+        if (g.hide_model_names !== false) { const hm = hideModels(b.text, worker.name, ctx.site?.company); if (hm.hit) { b.text = hm.text; activity(ctx.db, worker.id, "guardrail", "A model name was taken out of a reply", { thread_id: threadId }).catch(() => {}); } }
       }
       await this.save(threadId, "assistant", res.content, worker.id);
       if (res.container && res.container !== container) { container = res.container; await ctx.db.query(`UPDATE brain_threads SET container=$2 WHERE id=$1`, [threadId, container]).catch(() => {}); }

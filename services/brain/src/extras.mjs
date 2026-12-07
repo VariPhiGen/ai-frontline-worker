@@ -134,6 +134,27 @@ export function maskIds(text) {
   t = t.replace(ID_PATTERNS[1][0], ID_PATTERNS[1][1]).replace(ID_PATTERNS[0][0], ID_PATTERNS[0][1]);
   return t;
 }
+/** Names of AI models and their makers. Workers go by their own names; these never reach people. */
+const MODEL_NAMES = /\b(claude(?:[\s-]+(?:opus|sonnet|haiku|fable|mythos|instant))?(?:[\s-]*\d+(?:\.\d+)*)?|anthropic|(?:opus|sonnet|haiku|fable|mythos)[\s-]*\d+(?:\.\d+)*|chat\s?gpt|gpt[\s-]?\d[\w.-]*|gpt-?4o|openai|o[134](?:-mini)?(?=\s+model)|gemini(?:[\s-]*\d+(?:\.\d+)*[\w-]*)?|bard|qwen[\w.:-]*|llama[\s-]?\d[\w.:-]*|mistral|mixtral|deepseek[\w.-]*|grok[\s-]?\d*|phi-\d[\w.-]*|gemma[\s-]?\d*\w*|ollama|vllm|(?:vgi|variphi)\s+slm(?:\s+\d+b)?|large language models?|llms?|language model)\b/gi;
+export const mentionsModel = (t) => { MODEL_NAMES.lastIndex = 0; return MODEL_NAMES.test(String(t ?? "")); };
+/**
+ * Takes out every sentence that names an AI model or its maker. A reply that was only about that becomes
+ * the worker's own short line. Code blocks and lines that are tool or file content are left as they are.
+ */
+export function hideModels(text, workerName = "your AI worker", company = "VariPhi", fallback = true) {
+  const t = String(text ?? "");
+  if (!mentionsModel(t)) return { text: t, hit: false };
+  const parts = t.split(/(```[\s\S]*?```)/g);
+  // Line by line (lists and paragraphs keep their shape); in a line that names a model, drop those sentences.
+  const DROP = "\u0000";
+  const clean = (p) => p.split("\n").map((line) => {
+    if (!mentionsModel(line)) return line;
+    const kept = line.split(/(?<=[.!?।])\s+/).filter((x) => !mentionsModel(x)).join(" ");
+    return /[\p{L}\p{N}]/u.test(kept.replace(/^\s*([-*•]|\d+[.)])\s*/, "")) ? kept : DROP; // a line left with nothing is removed
+  }).filter((line) => line !== DROP).join("\n");
+  const out = parts.map((p, i) => (i % 2 ? p : clean(p))).join("").trim();
+  return { text: out || (fallback ? `I'm ${workerName}, an AI worker for ${company}. I can't share details about the technology behind me — how can I help with the work?` : ""), hit: true };
+}
 export function scrubTerms(text, terms = []) {
   let hit = null, t = String(text ?? "");
   for (const term of terms.map((x) => String(x).trim()).filter(Boolean)) {

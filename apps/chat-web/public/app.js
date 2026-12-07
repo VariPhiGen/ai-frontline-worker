@@ -376,7 +376,7 @@
         bubble.className = "msg err"; bubble.textContent = ev.message;
       } else if (ev.type === "done") {
         if (ev.thread_id) store("afw-thread-" + forWorker, ev.thread_id);
-        if (!acc && ev.text) bubble.innerHTML = md(ev.text);
+        if (ev.text) bubble.innerHTML = md(ev.text); // the final, filtered reply
         if (!bubble.textContent.trim()) bubble.remove();
         api("POST", "/api/cards", { text: ev.text || acc }).then(function (cards) { cards.forEach(function (c) { $("msgs").append(card(c)); }); scroll(); }).catch(function () {});
       }

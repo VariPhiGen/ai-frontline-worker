@@ -137,6 +137,10 @@ curl https://<domain>/v1/chat/completions -H "Authorization: Bearer <key>" \
 ```
 
 
+## Workers never name the model behind them
+
+On by default (Settings → Agent → Guardrails → **Workers never name the AI model behind them**). Every worker goes by its own name. Its instructions tell it never to name, describe or guess the model or the company behind it; if asked, it says it is that worker, an AI worker for your company, that it can't share details of the technology behind it, and offers to help. It never claims to be human. As a backstop, any sentence that names an AI model or its maker is taken out of chat replies (also while they stream), WhatsApp, Telegram and SUMI messages and error messages, and each removal is logged in the activity log. Admins still see and choose models in Settings → Model.
+
 ## Make workers capable agents (Settings → Agent, Skills, Custom steps)
 
 **Code and reports run on the platform, with any model.** The model only reads and writes text. Everything that runs code runs on the platform's own **sandbox service** (`services/sandbox`), on your server, with no internet:

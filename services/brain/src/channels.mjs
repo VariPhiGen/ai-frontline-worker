@@ -1,5 +1,5 @@
 // Outside channels: WhatsApp (Meta Cloud API), Telegram, and Sumi for calls / local-language voice / email.
-import { maskIds, scrubTerms } from "./extras.mjs";
+import { maskIds, scrubTerms, hideModels } from "./extras.mjs";
 import { allows } from "./people.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mod } from "./clients.mjs";
@@ -36,6 +36,7 @@ export class Channels {
     const sc = scrubTerms(text, g.blocked_terms ?? []);
     if (sc.hit) { text = sc.text; await activity(this.ctx.db, worker ?? null, "guardrail", `Blocked term "${sc.hit}" removed from a ${channel} message`); }
     if (g.mask_ids !== false) text = maskIds(text);
+    if (g.hide_model_names !== false) { const hm = hideModels(text, from?.name ?? "your AI worker"); if (hm.hit) { text = hm.text; await activity(this.ctx.db, worker ?? null, "guardrail", `A model name was taken out of a ${channel} message`); } }
     const who = String(person?.name ?? to ?? "").toLowerCase();
     const limit = Number(g.max_messages_per_person_hour ?? 10);
     if (limit > 0 && who) {

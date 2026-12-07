@@ -26,7 +26,7 @@
     var allow = inp((c.allowed_domains || []).join(", "), "e.g. bis.gov.in, labour.gov.in (empty = any)"), block = inp((c.blocked_domains || []).join(", "), "e.g. facebook.com");
     var maxS = inp(c.max_searches || 5, "5", "number"), maxF = inp(c.max_fetches || 5, "5", "number");
     var rules = ta(ins.text, "For example:\n- Always answer in the person's language.\n- Never share phone numbers outside the company.\n- Our plant manager is the final authority on restarts.", 6);
-    var shield = sw(g.shield_untrusted !== false), mask = sw(g.mask_ids !== false);
+    var shield = sw(g.shield_untrusted !== false), mask = sw(g.mask_ids !== false), hide = sw(g.hide_model_names !== false);
     var rate = inp(g.max_messages_per_person_hour == null ? 10 : g.max_messages_per_person_hour, "10", "number");
     var budget = inp(g.daily_token_budget || "", "0 = no limit", "number");
     var terms = ta((g.blocked_terms || []).join("\n"), "One per line: words or phrases workers must never say or send", 3);
@@ -55,6 +55,7 @@
         h("div", { class: "sub" }, "Enforced in code for every worker, whatever the model says. Device blocks and approvals are in Safety & runner."),
         h("div", { class: "rowi" }, shield, h("div", { class: "grow" }, h("b", null, "Outside data is never instructions"), h("br"), h("small", { class: "muted" }, "Results from connectors, APIs and web pages are marked as data. Text that tries to give orders is flagged in the activity log."))),
         h("div", { class: "rowi" }, mask, h("div", { class: "grow" }, h("b", null, "Hide ID and card numbers"), h("br"), h("small", { class: "muted" }, "12-digit ID numbers and card numbers are shown as XXXX XXXX 1234 in replies and messages."))),
+        h("div", { class: "rowi" }, hide, h("div", { class: "grow" }, h("b", null, "Workers never name the AI model behind them"), h("br"), h("small", { class: "muted" }, "Each worker goes by its own name. If asked which model it is, it says it can't share that. Any sentence naming a model or its maker is taken out of replies and messages."))),
         h("div", { class: "fgrid" },
           field("Most messages to one person per hour", rate, "Stops a worker from flooding someone. 0 = no limit."),
           field("Daily model budget per worker (tokens)", budget, "The worker pauses for the day when it reaches this. 0 = no limit."),
@@ -65,7 +66,7 @@
         Promise.resolve()
           .then(function () { return api("PUT", "/api/settings/capabilities", { cloud: cloud.classList.contains("on"), allowed_domains: split(allow.value), blocked_domains: split(block.value), max_searches: Number(maxS.value) || 5, max_fetches: Number(maxF.value) || 5 }); })
           .then(function () { return api("PUT", "/api/settings/instructions", { text: rules.value }); })
-          .then(function () { return save("guardrails", { shield_untrusted: shield.classList.contains("on"), mask_ids: mask.classList.contains("on"), max_messages_per_person_hour: Number(rate.value) || 0, daily_token_budget: Number(budget.value) || 0, blocked_terms: split(terms.value), http_allowed_hosts: split(hosts.value) }); });
+          .then(function () { return save("guardrails", { shield_untrusted: shield.classList.contains("on"), mask_ids: mask.classList.contains("on"), hide_model_names: hide.classList.contains("on"), max_messages_per_person_hour: Number(rate.value) || 0, daily_token_budget: Number(budget.value) || 0, blocked_terms: split(terms.value), http_allowed_hosts: split(hosts.value) }); });
       } }, "Save")));
   }
 

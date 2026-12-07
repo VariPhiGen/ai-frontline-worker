@@ -82,7 +82,7 @@ export function defaults() {
     // Claude-side capabilities. Switch off for sites that must not send data outside (on-prem).
     capabilities: { cloud: env.offlineOnly ? false : true, allowed_domains: [], blocked_domains: [], max_searches: 5, max_fetches: 5 },
     // Built-in guardrails, enforced in code for every worker.
-    guardrails: { shield_untrusted: true, max_messages_per_person_hour: 10, blocked_terms: [], mask_ids: true, daily_token_budget: 0, http_allowed_hosts: [] },
+    guardrails: { shield_untrusted: true, max_messages_per_person_hour: 10, blocked_terms: [], mask_ids: true, hide_model_names: true, daily_token_budget: 0, http_allowed_hosts: [] },
     // Instructions every worker follows, on top of its own.
     instructions: { text: "" },
     // Skills workers can load when a task needs them (name, description, instructions).

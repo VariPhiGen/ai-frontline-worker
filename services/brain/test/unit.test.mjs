@@ -557,3 +557,16 @@ test("VariPhi Foundry: scores read from any result shape; starting a training ne
   assert.ok(checkTool({ worker, tool: { name: "foundry_training_stop", write: true }, input: {}, site, caller: { channel: "app" } }).approval);
   assert.equal(checkTool({ worker, tool: { name: "foundry_check_camera", safe_for_outside: true }, input: { camera: "1" }, site, caller: { channel: "app" } }).allow, true);
 });
+
+test("workers never name the AI model behind them", async () => {
+  const { hideModels } = await import("../src/extras.mjs");
+  const a = hideModels("I am Claude, made by Anthropic.", "Brain", "VariPhi");
+  assert.ok(a.hit && a.text.startsWith("I'm Brain") && !/claude|anthropic/i.test(a.text));
+  const b = hideModels("Siren on at conveyor 1. I run on GPT-4o. Ramesh confirmed.", "Brain");
+  assert.equal(b.text, "Siren on at conveyor 1. Ramesh confirmed.");
+  assert.equal(hideModels("Done:\n- Siren on\n- Qwen3 8B handled it.\n- WO-4211 made", "Brain").text, "Done:\n- Siren on\n- WO-4211 made");
+  const c = hideModels("The belt stopped at 10:42. Ravi is on site.", "Brain");
+  assert.ok(!c.hit && c.text === "The belt stopped at 10:42. Ravi is on site.");
+  assert.ok(!hideModels("Ravi will call the shift in-charge.").hit);
+  assert.ok(hideModels("This runs on VGI SLM 8B.").hit && hideModels("Powered by Llama 3.").hit && hideModels("Gemini 2.5 Pro answered").hit);
+});
