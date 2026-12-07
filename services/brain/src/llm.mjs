@@ -38,6 +38,8 @@ const joined = (system) => String(system ?? "").replace(VOLATILE, "\n");
 const TOOL_SEARCH_MIN = 15;
 const CORE_TOOLS = /^(case_|memory_|handoff$|page_link$|enterprise_status$|job_get$|send_message$|people_find$|people_contact$|desk_)/;
 let toolSearchOff = process.env.TOOL_SEARCH === "off";
+/** Requests Claude refused in full and answered in plain form (shown to admins in Settings → Model). */
+export const plainRetries = [];
 
 function withCacheMark(messages) {
   if (!messages?.length) return messages;
@@ -164,7 +166,7 @@ function anthropicProvider(cfg) {
         searched = true;
       }
       // Claude's own tools that run on Anthropic's side: web search, web fetch, code sandbox, document skills.
-      if (server?.tools?.length) body.tools = [...(body.tools ?? []), ...server.tools];
+      if (server?.tools?.length && !cfg.noServerTools) body.tools = [...(body.tools ?? []), ...server.tools];
       if (server?.skills?.length) body.container = { ...(container ? { id: container } : {}), skills: server.skills };
       else if (container && server?.tools?.some((t) => String(t.type).startsWith("code_execution"))) body.container = container;
       const send = () => fetch(`${base}/v1/messages`, {
@@ -182,6 +184,21 @@ function anthropicProvider(cfg) {
           body.tools = body.tools.filter((x) => x.type !== "tool_search_tool_bm25_20251119").map(({ defer_loading, ...x }) => x);
           searched = false; res = await send();
         }
+      }
+      if (!res.ok && res.status === 400 && (body.container || body.tools?.some((x) => x.type) || JSON.stringify(body.system).includes("cache_control"))) {
+        // A model or account that does not take one of the extras (Claude-side web tools, the code container, caching):
+        // answer anyway with a plain request, and say what was left out so an admin can see it.
+        const first = await res.clone().text();
+        console.warn(`Claude refused the full request (${first.slice(0, 300)}); retrying without Claude-side tools and caching`);
+        if (/server|web_search|web_fetch|code_execution|container|skill/i.test(first) || body.container) cfg.noServerTools = true;
+        body.tools = body.tools?.filter((x) => !x.type).map(({ defer_loading, ...x }) => x);
+        if (!body.tools?.length) delete body.tools;
+        delete body.container;
+        body.system = body.system.map(({ cache_control, ...x }) => x);
+        body.messages = messages;
+        searched = false;
+        res = await send();
+        if (res.ok) plainRetries.push({ at: Date.now(), model: body.model, why: first.slice(0, 300) });
       }
       if (!res.ok) {
         const t = await res.text();
