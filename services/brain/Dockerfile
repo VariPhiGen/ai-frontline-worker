@@ -5,6 +5,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
+COPY playbooks ./playbooks
+COPY eval ./eval
 USER node
 EXPOSE 8070
 CMD ["node", "src/server.mjs"]

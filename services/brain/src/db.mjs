@@ -277,6 +277,18 @@ CREATE TABLE IF NOT EXISTS desk_lessons (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS desk_reports (key text PRIMARY KEY, at timestamptz NOT NULL DEFAULT now());
+-- Voice: cloud speech use (local engines are free) and PA announcement clips.
+CREATE TABLE IF NOT EXISTS voice_usage (id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), engine text NOT NULL, kind text NOT NULL, units double precision, inr double precision);
+CREATE INDEX IF NOT EXISTS voice_usage_at ON voice_usage (at);
+CREATE TABLE IF NOT EXISTS voice_clips (id text PRIMARY KEY, type text, audio bytea, text text, created_at timestamptz NOT NULL DEFAULT now());
+-- Quality test set: each run of the 30 tasks, with right-first-time and cost per task.
+CREATE TABLE IF NOT EXISTS eval_runs (id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), by_who text, model text, status text NOT NULL DEFAULT 'running',
+  passed int, total int, usd double precision, results jsonb NOT NULL DEFAULT '[]');
+-- Knowledge: SOPs and manuals, split into passages, searched with Postgres full-text (no AI, no embeddings).
+CREATE TABLE IF NOT EXISTS kb_docs (id bigserial PRIMARY KEY, title text NOT NULL, source text, tags text[] NOT NULL DEFAULT '{}', chars int, added_by text, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS kb_chunks (id bigserial PRIMARY KEY, doc_id bigint NOT NULL REFERENCES kb_docs(id) ON DELETE CASCADE, n int NOT NULL, heading text, text text NOT NULL,
+  tsv tsvector GENERATED ALWAYS AS (to_tsvector('simple', coalesce(heading,'') || ' ' || text)) STORED);
+CREATE INDEX IF NOT EXISTS kb_chunks_tsv ON kb_chunks USING gin (tsv);
 CREATE TABLE IF NOT EXISTS desk_notes (id bigserial PRIMARY KEY, kind text NOT NULL, text text NOT NULL, sent_to text, at timestamptz NOT NULL DEFAULT now());
 -- VariPhi Foundry trainings already noted (finished or failed), so each is told once.
 CREATE TABLE IF NOT EXISTS foundry_seen (id text PRIMARY KEY, status text, told boolean NOT NULL DEFAULT true, seen_at timestamptz NOT NULL DEFAULT now());

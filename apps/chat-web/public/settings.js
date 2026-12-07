@@ -6,7 +6,7 @@
   var toast = function (m, b) { return U().toast(m, b); };
   var root = document.getElementById("settings");
   var tab = "model", S = null;
-  var TABS = [["model", "Model"], ["agent", "Agent"], ["skills", "Skills"], ["steps", "Custom steps"], ["safety", "Safety & runner"], ["desk", "Desk"], ["integrations", "Integrations"], ["knowledge", "Enterprise knowledge"], ["users", "Users"]];
+  var TABS = [["model", "Model"], ["agent", "Agent"], ["skills", "Skills"], ["steps", "Custom steps"], ["safety", "Safety & runner"], ["desk", "Desk"], ["integrations", "Integrations"], ["voice", "Voice"], ["playbooks", "Playbooks"], ["knowledge", "Enterprise knowledge"], ["quality", "Quality test"], ["users", "Users"]];
 
   function field(label, input, hint) { return h("label", { class: "fld" }, h("span", null, label), input, hint ? h("small", null, hint) : null); }
   function inp(value, ph, type) { return h("input", { type: type || "text", value: value == null ? "" : value, placeholder: ph || "" }); }
@@ -23,6 +23,7 @@
     root.append(h("div", null, h("h1", null, "Settings"), h("p", { class: "lead" }, "Saved on the server. Keys are stored encrypted and only shown masked.")),
       h("div", { class: "tabs" }, TABS.map(function (t) { return h("button", { class: "tab" + (tab === t[0] ? " on" : ""), onclick: function () { tab = t[0]; render(); } }, t[1]); })),
       ({ model: model, channels: channels, safety: safety, desk: desk, integrations: integrations, knowledge: knowledge, users: users,
+        voice: function () { return window.AFWExtras.voice(S, save); }, playbooks: function () { return window.AFWExtras.playbooks(S, save); }, quality: function () { return window.AFWExtras.quality(); },
         agent: function () { return window.AFWAgentSettings.agent(S, save); }, skills: function () { return window.AFWAgentSettings.skills(); }, steps: function () { return window.AFWAgentSettings.steps(); } })[tab]());
   }
 
@@ -791,7 +792,7 @@
       });
     }
     load();
-    return h("div", { class: "stack" }, h("div", { class: "panel" }, h("h2", null, "What every worker knows"),
+    return h("div", { class: "stack" }, window.AFWExtras.documents(), h("div", { class: "panel" }, h("h2", null, "What every worker knows"),
       h("div", { class: "sub" }, "Assets, people, SOPs and lessons. Workers recall these when they are relevant."),
       h("form", { class: "inline-add", onsubmit: function (e) { e.preventDefault(); if (!text.value.trim()) return; api("POST", "/api/memories", { worker_id: "*", kind: kind.value, text: text.value.trim() }).then(function () { text.value = ""; load(); }); } }, kind, text, h("button", { class: "btn primary", type: "submit" }, "Add")),
       rows));

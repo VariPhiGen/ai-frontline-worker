@@ -1,5 +1,9 @@
 // Worker engine HTTP API: chat (SSE), settings, approvals, routines, memory, channels, webhooks,
 // an OpenAI-compatible endpoint and an MCP server so outside apps and agents can talk to the workers.
+import { readdirSync, readFileSync } from "node:fs";
+import { Voice, speaker } from "./voice.mjs";
+import { Knowledge } from "./knowledge.mjs";
+import { Evaluator, TASKS } from "./eval.mjs";
 import { Skills, CustomSteps, Usage } from "./extras.mjs";
 import { runCode, fileResponse, health as sandboxHealth, sessionOf } from "./sandbox.mjs";
 import { isLocalUrl } from "./settings.mjs";
@@ -75,6 +79,9 @@ export async function buildApp(opts = {}) {
   ctx.live = new Live(ctx);
   ctx.models = new Models(ctx);
   ctx.people = new People(ctx);
+  ctx.voice = new Voice(ctx);
+  ctx.knowledge = new Knowledge(ctx);
+  ctx.evals = new Evaluator(ctx);
   ctx.appUrl = env.chatPublicUrl;
   await ctx.tools.load();
   await ctx.users.seed();
@@ -84,6 +91,8 @@ export async function buildApp(opts = {}) {
 
   const app = Fastify({ logger: opts.logger ?? { level: process.env.LOG_LEVEL ?? "info" }, bodyLimit: 8 * 1024 * 1024 });
   app.decorate("ctx", ctx);
+  // Voice notes and recordings arrive as raw audio.
+  app.addContentTypeParser(/^(audio\/.*|video\/webm|application\/(octet-stream|pdf|vnd\.openxmlformats))/, { parseAs: "buffer", bodyLimit: 25 * 1024 * 1024 }, (_req, body, done) => done(null, body));
   app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
     req.rawBody = body;
     if (body === "" || body == null) return done(null, undefined);
@@ -738,6 +747,81 @@ export async function buildApp(opts = {}) {
     return { ok: true };
   });
 
+  // ── Playbooks: ready-made rule-driven workflows for common Desk cases (AI only for the unusual step) ──
+  const PB_DIR = new URL("../playbooks/", import.meta.url);
+  const playbooks = () => readdirSync(PB_DIR).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(new URL(f, PB_DIR), "utf8")));
+  app.get("/api/playbooks", R, async () => {
+    const installed = new Map((await el("/api/workflows").catch(() => [])).map((w) => [w.workflow_id, w.version]));
+    const taken = new Map();
+    for (const w of await el("/api/workflows").catch(() => [])) {
+      const spec = await el(`/api/workflows/${encodeURIComponent(w.workflow_id)}`).catch(() => null);
+      if (spec?.trigger?.alert) taken.set(`${spec.trigger.module}:${spec.trigger.alert}`, w.workflow_id);
+    }
+    return playbooks().map((p) => {
+      const other = taken.get(`${p.trigger.module}:${p.trigger.alert}`);
+      return { id: p.workflow_id, name: p.name, about: p.playbook?.about, trigger: p.trigger, steps: p.steps.length,
+        ai_steps: p.steps.filter((x) => x.type === "decide" && !x.rule && x.module !== "erp").length, installed: installed.has(p.workflow_id),
+        conflict: other && other !== p.workflow_id ? other : null };
+    });
+  });
+  app.post("/api/playbooks/:id/install", A, async (req, reply) => {
+    const p = playbooks().find((x) => x.workflow_id === req.params.id);
+    if (!p) return reply.code(404).send({ error: "no such playbook" });
+    const { playbook, ...spec } = p;
+    return el("/api/workflows", "POST", { spec, note: `Playbook: ${p.name}`, by: who(req).user });
+  });
+
+  // ── Quality test set ───────────────────────────────────
+  app.get("/api/quality/tasks", R, async () => TASKS());
+  app.get("/api/quality/runs", R, async () => ctx.evals.list());
+  app.get("/api/quality/runs/:id", R, async (req, reply) => (await ctx.evals.get(req.params.id)) ?? reply.code(404).send({ error: "not found" }));
+  app.post("/api/quality/runs", A, async (req) => ctx.evals.start({ by: who(req).user, worker: req.body?.worker, only: req.body?.only }));
+
+  // ── Knowledge (SOPs, manuals) ──────────────────────────
+  app.get("/api/knowledge", R, async () => ctx.knowledge.list());
+  app.get("/api/knowledge/search", R, async (req) => ctx.knowledge.search(req.query.q, { limit: req.query.limit }));
+  app.post("/api/knowledge", A, async (req) => ctx.knowledge.add({ ...req.body, by: who(req).user }));
+  // A file as the body; its name in x-filename (PDF, Word, text, Markdown).
+  app.post("/api/knowledge/file", A, async (req, reply) => {
+    if (!Buffer.isBuffer(req.body)) return reply.code(422).send({ error: "send the file as the request body" });
+    const name = decodeURIComponent(String(req.headers["x-filename"] ?? "document.txt"));
+    const text = await ctx.knowledge.extract(name, req.body);
+    return ctx.knowledge.add({ title: req.query.title || name.replace(/\.[^.]+$/, ""), text, source: name, by: who(req).user });
+  });
+  app.delete("/api/knowledge/:id", A, async (req) => ctx.knowledge.remove(req.params.id));
+
+  // ── Voice ──────────────────────────────────────────────
+  app.get("/api/voice/status", R, async () => ctx.voice.status());
+  // Audio in → what was heard, then a fixed command answered without AI, or { pass: true } for the worker.
+  app.post("/api/voice/turn", W, async (req, reply) => {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) return reply.code(422).send({ error: "send the recording as the request body (audio/webm, audio/ogg, audio/wav…)" });
+    const heard = await ctx.voice.transcribe(req.body, { language: req.query.language, mime: req.headers["content-type"] });
+    if (!heard.text) return { heard: "", ...heard, reply: "I could not hear that clearly. Please try again, closer to the mic." };
+    const u = who(req).user;
+    const c = await ctx.voice.command(heard.text, { key: speaker("app", u), by: u, worker: req.query.worker });
+    return { heard: heard.text, language: heard.language, engine: heard.engine, seconds: heard.seconds, ...(c.handled ? { command: true, reply: c.reply, confirm: !!c.confirm } : { pass: true }) };
+  });
+  app.post("/api/voice/command", W, async (req) => {
+    const u = who(req).user;
+    const c = await ctx.voice.command(req.body?.text ?? "", { key: speaker("app", u), by: u, worker: req.body?.worker });
+    return c.handled ? { command: true, reply: c.reply, confirm: !!c.confirm } : { pass: true };
+  });
+  app.post("/api/voice/transcribe", W, async (req, reply) => {
+    if (!Buffer.isBuffer(req.body)) return reply.code(422).send({ error: "send audio as the body" });
+    return ctx.voice.transcribe(req.body, { language: req.query.language, engine: req.query.engine, mime: req.headers["content-type"] });
+  });
+  app.post("/api/voice/speak", W, async (req, reply) => {
+    const o = await ctx.voice.speak(req.body?.text, { language: req.body?.language, format: req.body?.format === "ogg" ? "ogg" : "wav", purpose: req.body?.purpose === "pa" ? "pa" : "reply" });
+    return reply.type(o.type || "audio/wav").header("x-voice-engine", o.engine).send(o.audio);
+  });
+  app.post("/api/voice/announce", A, async (req) => ctx.voice.announce({ ...req.body, worker: null }));
+  // PA systems fetch announcement audio here (unguessable id, kept 7 days).
+  app.get("/voice/clips/:id", async (req, reply) => {
+    const c = await ctx.voice.clip(req.params.id);
+    if (!c) return reply.code(404).send({ error: "not found" });
+    return reply.type(c.type || "audio/wav").send(c.audio);
+  });
+
   // Telegram
   app.post("/channels/telegram", async (req, reply) => {
     const c = (await ctx.settings.get()).channels.telegram;
@@ -753,6 +837,13 @@ export async function buildApp(opts = {}) {
       return { ok: true };
     }
     const m = req.body?.message;
+    const note = m?.voice ?? m?.audio;
+    if (note?.file_id && m.chat?.id) {
+      const name = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ") || m.from?.username;
+      ctx.channels.voiceNote({ channel: "telegram", externalId: m.chat.id, name, fetchAudio: () => ctx.channels.telegramFile(note.file_id), mime: note.mime_type || "audio/ogg" })
+        .catch((e) => app.log.warn(`telegram voice: ${e.message}`));
+      return { ok: true };
+    }
     if (m?.text && m.chat?.id) {
       const name = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ") || m.from?.username;
       ctx.channels.inbound({ channel: "telegram", externalId: m.chat.id, name, text: m.text, reply: (t) => ctx.channels.send({ channel: "telegram", to: String(m.chat.id), text: t }) })
@@ -773,7 +864,12 @@ export async function buildApp(opts = {}) {
     if (!ctx.channels.verifyWhatsApp(req.rawBody, req.headers["x-hub-signature-256"], c.app_secret)) return reply.code(401).send({ error: "bad signature" });
     for (const m of Channels.whatsappMessages(req.body)) {
       const replyFn = (t) => ctx.channels.send({ channel: "whatsapp", to: m.from, text: t });
-      if (!m.text) { replyFn("Please send your message as text for now.").catch(() => {}); continue; }
+      if (m.type === "audio" && m.audio_id) {
+        ctx.channels.voiceNote({ channel: "whatsapp", externalId: m.from, name: m.name, fetchAudio: () => ctx.channels.whatsappMedia(m.audio_id), mime: m.mime || "audio/ogg" })
+          .catch((e) => app.log.warn(`whatsapp voice: ${e.message}`));
+        continue;
+      }
+      if (!m.text) { replyFn("Please send text or a voice note.").catch(() => {}); continue; }
       ctx.channels.inbound({ channel: "whatsapp", externalId: m.from, name: m.name, text: m.text, payload: m.payload, reply: replyFn }).catch((e) => app.log.warn(`whatsapp: ${e.message}`));
     }
     return { ok: true };

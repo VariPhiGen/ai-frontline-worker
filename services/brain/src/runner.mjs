@@ -299,11 +299,17 @@ export class Runner {
         const min = s.min_confidence ?? 0.8;
         let score = t.confidence, by = "vms";
         // Second opinion from the model-training module (the deployed model scores the alert).
-        if ((s.check === "foundry" || s.module === "foundry") && s.model && t.camera && (await this.ctx.foundry?.ready()) && (await this.ctx.vms?.ready())) {
+        // Site default (Settings → Integrations → Second opinion): the Foundry model for this alert type, no LLM.
+        const so = (await this.ctx.settings.get()).second_opinion ?? {};
+        const soModel = so.engine === "foundry" && !s.check && !s.module ? (so.models?.[t.alert] ?? so.foundry_model ?? "") : "";
+        const fModel = s.model ?? soModel;
+        if ((s.check === "foundry" || s.module === "foundry" || soModel) && fModel && t.camera && (await this.ctx.foundry?.ready()) && (await this.ctx.vms?.ready())) {
           // Second opinion from a site model in VariPhi Foundry, on a live still of the alert's camera.
-          const img = await this.ctx.vms.snapshot(t.camera);
-          const r = await this.ctx.foundry.detect(s.model, { ...img, name: `camera-${t.camera}.jpg` }, { cls: s.class ?? t.alert, confidence: 0.1 });
-          score = r.score; by = "foundry";
+          try {
+            const img = await this.ctx.vms.snapshot(t.camera);
+            const r = await this.ctx.foundry.detect(fModel, { ...img, name: `camera-${t.camera}.jpg` }, { cls: s.class ?? so.classes?.[t.alert] ?? t.alert, confidence: 0.1 });
+            if (typeof r.score === "number") { score = r.score; by = "foundry"; }
+          } catch (e) { await activity(this.ctx.db, memo.worker ?? "brain", "job", `${id}: Foundry second opinion failed (${e.message}); used the camera's score`, { event_id: id }).catch(() => {}); }
         } else if (s.module === "training" || s.check === "training") {
           const r = await mod(site, "training", "/check", "POST", { event_id: id, model: s.model ?? t.alert, camera: t.camera, snapshot_id: t.snapshot_id, alert: t.alert });
           score = Number(r.score); by = "training";
@@ -343,6 +349,11 @@ export class Runner {
         const safety = (await this.ctx.effectiveSite()).safety;
         if (anyMatch(safety.blocked_devices, device) && !(isStop(s) && anyMatch(safety.allow_stop, device))) { const e = new Error("blocked"); e.status = 403; throw e; }
         const kind = device.split(".")[0];
+        // Spoken announcement through the platform's voice (Settings → Voice → PA), when no VMS PA is connected.
+        if (s.module === "voice" || (kind === "pa" && !moduleConnected(site, "vms"))) {
+          const r = await this.ctx.voice.announce({ text: s.text ?? "Please move to a safe area", language: s.language, zone, worker: memo.worker });
+          return { device: device || "voice.pa", actor: "system:voice", result: `PA “${s.text ?? ""}” · ${r.played ? "played" : r.note}` };
+        }
         if (s.module === "vms" || ["pa", "gate"].includes(kind)) {
           if (kind === "pa") await mod(site, "vms", "/pa/announce", "POST", { device, text: s.text ?? "Please move to a safe area", language: s.language ?? "hi" });
           else if (kind === "gate") await mod(site, "vms", "/gate", "POST", { device, action: s.action ?? "close" });
@@ -489,6 +500,19 @@ export class Runner {
     const options = s.options ?? ["yes", "no"];
     const { site } = this.ctx;
     // Facts first.
+    // Rule: the same alert in the same zone at least N times in the last D days → options[0] ("repeat"), else options[1].
+    if (s.rule === "repeat") {
+      const days = Number(s.days ?? 7), atLeast = Number(s.at_least ?? 3), t = memo.trigger;
+      const runs = await el(`/api/runs?${new URLSearchParams({ ...(t.zone ? { zone: t.zone } : {}), limit: "500" })}`).catch(() => []);
+      const since = Date.now() - days * 86400000;
+      const n = (Array.isArray(runs) ? runs : []).filter((r) => (r.trigger?.alert ?? r.alert ?? r.workflow_id) && (r.trigger?.alert === t.alert || r.alert === t.alert || (s.workflow_id && r.workflow_id === s.workflow_id)) && new Date(r.opened_at).getTime() >= since).length;
+      return { outcome: n >= atLeast ? options[0] : options[1], actor: "system:rule", result: `${n} in ${days} days${t.zone ? ` in ${t.zone}` : ""} (repeat at ${atLeast})` };
+    }
+    // Rule: a reading against a limit → options[0] when above, options[1] otherwise.
+    if (s.rule === "above" && s.from) {
+      const v = Number(memo.steps?.[s.from]?.value ?? memo.trigger?.value);
+      if (Number.isFinite(v)) return { outcome: v > Number(s.limit) ? options[0] : options[1], actor: "system:rule", result: `${v} ${v > Number(s.limit) ? ">" : "≤"} ${s.limit}` };
+    }
     if (s.module === "erp" && options.includes("valid")) {
       const permits = await mod(site, "erp", `/permits?zone=${encodeURIComponent(memo.trigger.zone ?? "")}`).catch(() => []);
       const now = Date.now();

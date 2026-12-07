@@ -80,6 +80,19 @@ export function defaults() {
     viot: { enabled: true, url: env.viotUrl ?? "", auth: "login", username: env.viotUser ?? "", password: env.viotPassword ?? "", token: "", alarms_to_jobs: true },
     // SUMI (VariPhi voice and messaging agent, Convophi PartnerAPI).
     sumi: { enabled: true, base_url: "https://api.platform.convophi.com/api/external/v1", api_key: env.sumiApiKey ?? "", workspace_id: "", agent_id: "", agent_name: "", omni_agent_id: "", country_code: "91", webhook_id: "", webhook_url: "", secret: "" },
+    // Voice: speech to text on the platform's own voice service (free) or Sarvam (cloud, Indian languages).
+    voice: {
+      enabled: true,
+      stt: { engine: "whisper", language: "auto", model: "", sarvam_model: "saaras:v3", fallback: "whisper" },
+      tts: { engine: "local", voice: "", sarvam_model: "bulbul:v4-flash", speaker: "", transliterate: true },
+      sarvam: { api_key: env.sarvamKey ?? "" },
+      readback: true, voice_replies: false, daily_inr_limit: 100,
+      pa: { engine: "sarvam", language: "hi", sarvam_model: "bulbul:v3", speaker: "", url: "", token: "" }
+    },
+    // Knowledge (SOPs, manuals): searched only when a worker needs a procedure.
+    knowledge: { enabled: true, max_results: 4 },
+    // Second opinions on camera alerts from Foundry site models instead of a general vision model.
+    second_opinion: { engine: "off", foundry_model: "", min_confidence: 0.5, models: {} },
     inboxes: [],
     // Claude-side capabilities. Switch off for sites that must not send data outside (on-prem).
     capabilities: { cloud: env.offlineOnly ? false : true, allowed_domains: [], blocked_domains: [], max_searches: 5, max_fetches: 5 },
@@ -128,7 +141,7 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms", "viot", "foundry", "desk"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms", "viot", "foundry", "desk", "voice", "knowledge", "second_opinion"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
     if (section === "model") for (const pr of next.profiles ?? []) for (const k of Object.keys(pr)) if (k.startsWith("_")) delete pr[k]; // screen-only fields

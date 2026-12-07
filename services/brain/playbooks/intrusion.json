@@ -1,0 +1,151 @@
+{
+  "workflow_id": "pb-intrusion",
+  "version": 1,
+  "name": "Unauthorised entry",
+  "trigger": {
+    "module": "vms",
+    "alert": "intrusion"
+  },
+  "playbook": {
+    "about": "Someone entered a restricted area.",
+    "ai_step": null
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "Alert"
+    },
+    {
+      "id": "verify",
+      "type": "ai_check",
+      "module": "vms",
+      "name": "Second opinion (site model)",
+      "check": "foundry",
+      "min_confidence": 0.6
+    },
+    {
+      "id": "announce",
+      "type": "act",
+      "module": "voice",
+      "name": "PA warning",
+      "device": "pa.announce",
+      "text": "Yeh restricted area hai. Kripya turant bahar jaayein. This is a restricted area, please leave.",
+      "language": "hi"
+    },
+    {
+      "id": "ask",
+      "type": "ask",
+      "name": "Ask security",
+      "to": "security_guard",
+      "question": "Someone entered a restricted area. Please check.",
+      "answers": [
+        "cleared",
+        "authorised",
+        "need_help"
+      ],
+      "ladder": [
+        {
+          "channel": "call",
+          "wait_s": 180
+        }
+      ],
+      "deadline_s": 900
+    },
+    {
+      "id": "escalate",
+      "type": "talk",
+      "name": "Call the security head",
+      "to": "security_head",
+      "channel": "call",
+      "text": "Unauthorised entry; the guard needs help or did not answer."
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Security record",
+      "action": "work_order"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "snapshot"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "verify",
+      "on": "done"
+    },
+    {
+      "from": "verify",
+      "to": "announce",
+      "on": "pass"
+    },
+    {
+      "from": "verify",
+      "to": "close",
+      "on": "low_confidence"
+    },
+    {
+      "from": "verify",
+      "to": "announce",
+      "on": "failed"
+    },
+    {
+      "from": "announce",
+      "to": "ask",
+      "on": "done"
+    },
+    {
+      "from": "ask",
+      "to": "record",
+      "on": "cleared"
+    },
+    {
+      "from": "ask",
+      "to": "close",
+      "on": "authorised"
+    },
+    {
+      "from": "ask",
+      "to": "escalate",
+      "on": "need_help"
+    },
+    {
+      "from": "ask",
+      "to": "escalate",
+      "on": "timeout"
+    },
+    {
+      "from": "escalate",
+      "to": "record",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "announce",
+      "to": "ask",
+      "on": "failed"
+    },
+    {
+      "from": "escalate",
+      "to": "record",
+      "on": "failed"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "failed"
+    }
+  ]
+}

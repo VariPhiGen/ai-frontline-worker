@@ -115,6 +115,9 @@ services:
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
       SANDBOX_URL: http://sandbox:8100
       SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+      VOICE_URL: ${VOICE_URL:-http://voice:8110}
+      VOICE_TOKEN: ${VOICE_TOKEN:-}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
     networks: [default, sandbox]
     volumes:
       - ./config:/config:ro
@@ -156,6 +159,25 @@ services:
     pids_limit: 256
     mem_limit: ${SANDBOX_MEM_LIMIT:-3g}
     cpus: ${SANDBOX_CPUS:-2}
+
+  # Voice: speech to text (Whisper; IndicConformer with WITH_INDIC=1) and local spoken replies (Piper).
+  # Free and on the platform's own server. Models download on first use (about 1.6 GB for large-v3-turbo).
+  # Smaller/faster on CPU: WHISPER_MODEL=small. GPU: see docker-compose.appliance.yml.
+  voice:
+    build:
+      context: ./services/voice
+      args:
+        WITH_INDIC: ${VOICE_WITH_INDIC:-0}
+    restart: unless-stopped
+    environment:
+      VOICE_TOKEN: ${VOICE_TOKEN:-}
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo}
+      VOICE_DEVICE: ${VOICE_DEVICE:-auto}
+      HF_TOKEN: ${HF_TOKEN:-}
+      PIPER_VOICES: ${PIPER_VOICES:-}
+    volumes:
+      - voice-models:/models
+    mem_limit: ${VOICE_MEM_LIMIT:-4g}
 
   chat-web:
     build: ./apps/chat-web
@@ -230,3 +252,4 @@ volumes:
   db-data:
   caddy-data:
   llm-models:
+  voice-models:

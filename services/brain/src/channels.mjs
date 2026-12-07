@@ -4,6 +4,7 @@ import { allows } from "./people.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mod } from "./clients.mjs";
 import { activity } from "./db.mjs";
+import { speaker } from "./voice.mjs";
 
 const chunks = (t, n) => { const out = []; for (let i = 0; i < t.length; i += n) out.push(t.slice(i, i + n)); return out.length ? out : [""]; };
 const WA = (c) => (c.api_base || process.env.WHATSAPP_API_BASE || "https://graph.facebook.com").replace(/\/+$/, "");
@@ -171,7 +172,7 @@ export class Channels {
   }
 
   /** One message from outside. Returns the reply text (already sent back). */
-  async inbound({ channel, externalId, name, text, reply, payload }) {
+  async inbound({ channel, externalId, name, text, reply, payload, voice = false, language }) {
     // An answer to a question a worker asked (button, code, or a plain "ok" from the person asked) settles it first.
     const answered = await this.ctx.desk?.reply({ channel, externalId, name, text, payload }).catch(() => null);
     if (answered) { await reply(answered); return answered; }
@@ -185,6 +186,14 @@ export class Channels {
     }
     const t = String(text ?? "").trim();
     let m;
+    // Fixed commands ("status of conveyor 2", "acknowledge EV-0012", "who is on shift", "read my alerts")
+    // are answered by rules, no AI. Spoken ones always; typed ones when Settings → Voice allows it.
+    const vc = (await this.ctx.settings.get()).voice ?? {};
+    if (this.ctx.voice && vc.enabled !== false && (voice || vc.commands_in_text)) {
+      const by = (await this.ctx.desk?.whoIs(channel, externalId).catch(() => null))?.name ?? name ?? String(externalId);
+      const cmd = await this.ctx.voice.command(t, { key: speaker(channel, externalId), by }).catch(() => ({ handled: false }));
+      if (cmd.handled) { await reply(cmd.reply, { spoken: voice, language }); return cmd.reply; }
+    }
     if (/^\/start\b/.test(t)) { await reply(`Hello ${name ?? ""}. You are talking to the ${who.worker_id} worker. Ask anything, e.g. "open jobs today". Use /use <worker> to switch.`); return null; }
     if ((m = t.match(/^\/use\s+(\S+)/))) {
       await this.ctx.agent.worker(m[1]).then(async (w) => {
@@ -194,13 +203,84 @@ export class Channels {
       return null;
     }
     const out = await this.ctx.agent.run({
-      workerId: who.worker_id || def || "brain", text: t, channel, externalId: String(externalId), author: name ?? String(externalId),
+      workerId: who.worker_id || def || "brain", text: voice ? `(voice) ${t}` : t, channel, externalId: String(externalId), author: name ?? String(externalId),
       threadId: `${channel}-${externalId}-${who.worker_id || def || "brain"}`.replace(/[^\w-]/g, "_")
     });
     const cards = out.cards.filter((x) => x.type === "details").map((x) => `${x.title}: ${this.ctx.detailsUrl(x)}`);
     const text2 = [out.text, ...cards].filter(Boolean).join("\n\n");
-    await reply(text2);
+    await reply(text2, { spoken: voice, language });
     return text2;
+  }
+
+  // ── Voice notes ─────────────────────────────────────────
+  /** A WhatsApp or Telegram voice note: transcribe it, show what was heard, then treat it like a typed message. */
+  async voiceNote({ channel, externalId, name, fetchAudio, mime }) {
+    const sendText = (t) => this.send({ channel, to: String(externalId), text: t });
+    const vc = (await this.ctx.settings.get()).voice ?? {};
+    if (vc.enabled === false || !this.ctx.voice) return sendText("Voice notes are switched off here. Please type your message.");
+    const person = await this.ctx.desk?.whoIs(channel, externalId).catch(() => null);
+    let heard;
+    try {
+      const audio = await fetchAudio();
+      heard = await this.ctx.voice.transcribe(audio, { mime, language: vc.stt?.language && vc.stt.language !== "auto" ? vc.stt.language : person?.language || undefined });
+    } catch (e) {
+      await activity(this.ctx.db, null, "voice", `Could not read a ${channel} voice note from ${name ?? externalId}: ${e.message}`);
+      return sendText("Sorry, I could not process that voice note. Please type your message.");
+    }
+    if (!heard.text) return sendText("I could not hear that clearly. Please try again or type it.");
+    const reply = async (t, { spoken } = {}) => {
+      await sendText(`🎙️ "${heard.text}"\n\n${t}`);
+      if (spoken && vc.voice_replies) await this.voiceReply(channel, externalId, t, heard.language).catch((e) => activity(this.ctx.db, null, "voice", `Spoken reply not sent: ${e.message}`));
+    };
+    // Answers to a waiting question ("clear hai", "need help") settle it like a button tap.
+    return this.inbound({ channel, externalId, name, text: heard.text, voice: true, language: heard.language, reply });
+  }
+
+  async voiceReply(channel, externalId, text, language) {
+    const short = String(text).split(/\n\n/)[0].slice(0, 600);
+    const o = await this.ctx.voice.speak(short, { language: language || "en", format: "ogg" });
+    const c = await this.cfg();
+    if (channel === "telegram") {
+      const fd = new FormData();
+      fd.append("chat_id", String(externalId));
+      fd.append("voice", new Blob([o.audio], { type: "audio/ogg" }), "reply.ogg");
+      const r = await fetch(`${TG()}/bot${c.telegram.token}/sendVoice`, { method: "POST", body: fd, signal: AbortSignal.timeout(30000) });
+      const d = await r.json().catch(() => ({}));
+      if (!d.ok) throw new Error(`Telegram sendVoice: ${d.description ?? r.status}`);
+      return;
+    }
+    const w = c.whatsapp;
+    const fd = new FormData();
+    fd.append("messaging_product", "whatsapp");
+    fd.append("type", "audio/ogg");
+    fd.append("file", new Blob([o.audio], { type: "audio/ogg" }), "reply.ogg");
+    const up = await fetch(`${WA(w)}/${w.graph_version || "v23.0"}/${w.phone_id}/media`, { method: "POST", headers: { authorization: `Bearer ${w.token}` }, body: fd, signal: AbortSignal.timeout(30000) });
+    const u = await up.json().catch(() => ({}));
+    if (!up.ok || !u.id) throw new Error(`WhatsApp upload: ${u.error?.message ?? up.status}`);
+    const r = await fetch(`${WA(w)}/${w.graph_version || "v23.0"}/${w.phone_id}/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${w.token}` },
+      body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: String(externalId).replace(/[^\d]/g, ""), type: "audio", audio: { id: u.id } }), signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`WhatsApp audio: ${r.status}`);
+  }
+
+  /** Downloads a Telegram file (voice note) by its file_id. */
+  async telegramFile(fileId) {
+    const c = await this.cfg();
+    const f = await this.telegram("getFile", { file_id: fileId });
+    if ((f.file_size ?? 0) > 20 * 1024 * 1024) throw new Error("voice note too large");
+    const r = await fetch(`${TG()}/file/bot${c.telegram.token}/${f.file_path}`, { signal: AbortSignal.timeout(30000) });
+    if (!r.ok) throw new Error(`Telegram file ${r.status}`);
+    return Buffer.from(await r.arrayBuffer());
+  }
+
+  /** Downloads WhatsApp media (voice note) by its media id: look up the URL, then fetch it with the token. */
+  async whatsappMedia(mediaId) {
+    const w = (await this.cfg()).whatsapp;
+    const meta = await fetch(`${WA(w)}/${w.graph_version || "v23.0"}/${mediaId}`, { headers: { authorization: `Bearer ${w.token}` }, signal: AbortSignal.timeout(15000) }).then((r) => r.json());
+    if (!meta?.url) throw new Error(`WhatsApp media: ${meta?.error?.message ?? "no url"}`);
+    if ((meta.file_size ?? 0) > 20 * 1024 * 1024) throw new Error("voice note too large");
+    const r = await fetch(meta.url, { headers: { authorization: `Bearer ${w.token}` }, signal: AbortSignal.timeout(30000) });
+    if (!r.ok) throw new Error(`WhatsApp media download ${r.status}`);
+    return Buffer.from(await r.arrayBuffer());
   }
 
   verifyWhatsApp(rawBody, header, appSecret) {
@@ -218,7 +298,7 @@ export class Channels {
         const v = ch.value ?? {};
         const names = Object.fromEntries((v.contacts ?? []).map((c) => [c.wa_id, c.profile?.name]));
         for (const m of v.messages ?? []) {
-          out.push({ from: m.from, name: names[m.from], type: m.type, text: m.type === "text" ? m.text?.body : m.type === "button" ? m.button?.text : m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? null, id: m.id,
+          out.push({ from: m.from, name: names[m.from], type: m.type, audio_id: m.audio?.id ?? null, mime: m.audio?.mime_type ?? null, text: m.type === "text" ? m.text?.body : m.type === "button" ? m.button?.text : m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? null, id: m.id,
             payload: m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id ?? m.button?.payload ?? null });
         }
       }

@@ -1,0 +1,180 @@
+{
+  "workflow_id": "pb-permit-expiring",
+  "version": 1,
+  "name": "Permit expiring",
+  "trigger": {
+    "module": "erp",
+    "alert": "permit_expiring"
+  },
+  "playbook": {
+    "about": "A work permit is about to expire while work is still going on.",
+    "ai_step": "judge"
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "erp",
+      "name": "Alert"
+    },
+    {
+      "id": "check",
+      "type": "decide",
+      "module": "erp",
+      "name": "Permit still valid?",
+      "options": [
+        "valid",
+        "expired"
+      ]
+    },
+    {
+      "id": "ask",
+      "type": "ask",
+      "name": "Ask the permit holder",
+      "to": "permit_holder",
+      "question": "Your work permit expires soon. Has it been renewed, or will work stop?",
+      "answers": [
+        "renewed",
+        "stopping_work"
+      ],
+      "ladder": [
+        {
+          "channel": "whatsapp",
+          "wait_s": 600
+        },
+        {
+          "channel": "call",
+          "wait_s": 600
+        }
+      ],
+      "deadline_s": 1800
+    },
+    {
+      "id": "escalate",
+      "type": "ask",
+      "name": "Ask the supervisor",
+      "to": "supervisor",
+      "question": "The permit holder did not answer about an expiring permit. Stop the work?",
+      "answers": [
+        "stop_work",
+        "extended"
+      ],
+      "ladder": [
+        {
+          "channel": "call",
+          "wait_s": 600
+        }
+      ],
+      "deadline_s": 1800
+    },
+    {
+      "id": "judge",
+      "type": "decide",
+      "name": "What next (AI)",
+      "question": "Nobody answered about the expiring permit. Should the work be stopped now or can it wait for the next shift?",
+      "options": [
+        "stop_now",
+        "next_shift"
+      ]
+    },
+    {
+      "id": "tell",
+      "type": "talk",
+      "name": "Tell the ops head",
+      "to": "ops_head",
+      "channel": "whatsapp",
+      "text": "Work permit expired with no answer from the holder or supervisor. Please stop the work in this zone."
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Note on the permit",
+      "action": "work_order"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "answer"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "check",
+      "on": "done"
+    },
+    {
+      "from": "check",
+      "to": "close",
+      "on": "valid"
+    },
+    {
+      "from": "check",
+      "to": "ask",
+      "on": "expired"
+    },
+    {
+      "from": "ask",
+      "to": "close",
+      "on": "renewed"
+    },
+    {
+      "from": "ask",
+      "to": "record",
+      "on": "stopping_work"
+    },
+    {
+      "from": "ask",
+      "to": "escalate",
+      "on": "timeout"
+    },
+    {
+      "from": "escalate",
+      "to": "record",
+      "on": "stop_work"
+    },
+    {
+      "from": "escalate",
+      "to": "close",
+      "on": "extended"
+    },
+    {
+      "from": "escalate",
+      "to": "judge",
+      "on": "timeout"
+    },
+    {
+      "from": "judge",
+      "to": "tell",
+      "on": "stop_now"
+    },
+    {
+      "from": "judge",
+      "to": "record",
+      "on": "next_shift"
+    },
+    {
+      "from": "tell",
+      "to": "record",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "tell",
+      "to": "record",
+      "on": "failed"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "failed"
+    }
+  ]
+}

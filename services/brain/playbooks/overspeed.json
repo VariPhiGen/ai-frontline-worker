@@ -1,0 +1,92 @@
+{
+  "workflow_id": "pb-overspeed",
+  "version": 1,
+  "name": "Vehicle overspeeding",
+  "trigger": {
+    "module": "vms",
+    "alert": "overspeed"
+  },
+  "playbook": {
+    "about": "A vehicle crossed the speed limit inside the premises.",
+    "ai_step": null
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "Alert"
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Violation record",
+      "action": "work_order"
+    },
+    {
+      "id": "repeat",
+      "type": "decide",
+      "name": "Repeat this week?",
+      "rule": "repeat",
+      "days": 7,
+      "at_least": 2,
+      "options": [
+        "repeat",
+        "first"
+      ]
+    },
+    {
+      "id": "tell",
+      "type": "talk",
+      "name": "Tell security",
+      "to": "security_head",
+      "channel": "whatsapp",
+      "text": "A vehicle overspeeding again this week. Please stop it at the gate and brief the driver."
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "snapshot"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "record",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "repeat",
+      "on": "done"
+    },
+    {
+      "from": "repeat",
+      "to": "tell",
+      "on": "repeat"
+    },
+    {
+      "from": "repeat",
+      "to": "close",
+      "on": "first"
+    },
+    {
+      "from": "tell",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "repeat",
+      "on": "failed"
+    },
+    {
+      "from": "tell",
+      "to": "close",
+      "on": "failed"
+    }
+  ]
+}

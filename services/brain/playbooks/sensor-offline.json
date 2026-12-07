@@ -1,0 +1,120 @@
+{
+  "workflow_id": "pb-sensor-offline",
+  "version": 1,
+  "name": "Sensor offline",
+  "trigger": {
+    "module": "telemetry",
+    "alert": "sensor_offline"
+  },
+  "playbook": {
+    "about": "A sensor stopped sending readings.",
+    "ai_step": null
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "telemetry",
+      "name": "Alert"
+    },
+    {
+      "id": "ask",
+      "type": "ask",
+      "name": "Ask the technician",
+      "to": "technician",
+      "question": "A sensor has stopped sending readings. Can you check it?",
+      "answers": [
+        "fixed",
+        "needs_part",
+        "planned_shutdown"
+      ],
+      "ladder": [
+        {
+          "channel": "whatsapp",
+          "wait_s": 900
+        },
+        {
+          "channel": "call",
+          "wait_s": 600
+        }
+      ],
+      "deadline_s": 7200
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Work order for the part",
+      "action": "work_order"
+    },
+    {
+      "id": "chase",
+      "type": "follow_up",
+      "module": "sumi",
+      "name": "Chase maintenance",
+      "to": "maintenance_head",
+      "channels": [
+        "whatsapp",
+        "call"
+      ],
+      "max_tries": 3,
+      "cadence_s": 3600,
+      "until": "work_order_closed",
+      "tell_after_max": "ops_head"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "answer"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "ask",
+      "on": "done"
+    },
+    {
+      "from": "ask",
+      "to": "close",
+      "on": "fixed"
+    },
+    {
+      "from": "ask",
+      "to": "close",
+      "on": "planned_shutdown"
+    },
+    {
+      "from": "ask",
+      "to": "record",
+      "on": "needs_part"
+    },
+    {
+      "from": "ask",
+      "to": "chase",
+      "on": "timeout"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "chase",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "failed"
+    },
+    {
+      "from": "chase",
+      "to": "close",
+      "on": "failed"
+    }
+  ]
+}

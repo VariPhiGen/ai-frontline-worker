@@ -17,10 +17,10 @@ const MAX_RESULT = 12000;
 
 /** Tool groups each kind of worker gets when its "tools" list is empty. */
 export const KIND_TOOLS = {
-  brain: ["code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors", "foundry"],
+  brain: ["voice", "code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors", "foundry"],
   manager: ["code", "reports", "web", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines", "foundry"],
   follow_up: ["code", "reports", "enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
-  watch: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups", "foundry"],
+  watch: ["voice", "code", "reports", "enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups", "foundry"],
   inspector: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "training", "foundry"]
 };
 // Older saves used other names. "sandbox" and "documents" were Claude-side; they now mean the platform's own.
@@ -31,7 +31,7 @@ const RENAMED = { ["pl" + "ant"]: "enterprise", ["pl" + "ant_status"]: "enterpri
 export const CAPS = {
   web: "Web search and reading web pages (Claude + internet only)"
 };
-export const ALWAYS = ["enterprise", "memory", "team", "routines", "directory", "skills", "desk"];
+export const ALWAYS = ["enterprise", "memory", "team", "routines", "directory", "skills", "desk", "knowledge"];
 
 export const GROUPS = {
   enterprise: "Enterprise status, jobs and dashboards",
@@ -53,7 +53,9 @@ export const GROUPS = {
   steps: "Custom workflow steps (list; propose new ones)",
   http: "Call web APIs (allowed hosts only)",
   code: "Run Python on the platform sandbox (data, charts, files)",
-  reports: "Make Excel, Word, PDF and PowerPoint reports"
+  reports: "Make Excel, Word, PDF and PowerPoint reports",
+  knowledge: "Search the site's SOPs and manuals",
+  voice: "Spoken PA announcements in the site's language"
 };
 
 // ── Built-in tools ────────────────────────────────────────
@@ -395,6 +397,21 @@ function builtins(ctx) {
         FROM sumi_conversations WHERE ($1::text IS NULL OR person ILIKE '%'||$1||'%') ORDER BY created_at DESC LIMIT $2`, [i.person ?? null, Math.min(Number(i.limit ?? 10), 50)])).rows
     },
 
+    // Knowledge: the site's SOPs and manuals (Postgres full-text search, no AI)
+    {
+      name: "knowledge_search", group: "knowledge", title: "Search SOPs and manuals", safe_for_outside: true,
+      description: "Searches the site's own documents (SOPs, manuals, permits, safety rules) and returns the best passages with document names. Use it whenever a procedure or rule is needed; quote what it returns.",
+      input_schema: S({ q: str("what to look for, e.g. 'conveyor lockout procedure'"), limit: { type: "integer", description: "passages, default 4" } }, ["q"]),
+      run: async (i) => ctx.knowledge.search(i.q, { limit: i.limit })
+    },
+    // Voice
+    {
+      name: "voice_announce", group: "voice", title: "PA announcement", write: true,
+      description: "Makes a spoken announcement in the site's language (for example a danger-zone warning) and sends it to the PA system for a zone. Keep it to one or two short sentences.",
+      input_schema: S({ text: str("what to say"), language: str("e.g. hi, en, ta; default the site's PA language"), zone: str("zone id") }, ["text"]),
+      run: async (i, c) => ctx.voice.announce({ ...i, worker: c.worker.id })
+    },
+
     // People directory
     {
       name: "people_find", group: "directory", title: "Find people", safe_for_outside: true,
@@ -569,8 +586,10 @@ function foundryTools(ctx) {
       async () => ({ inference: await f().api("/inference/models").catch(() => null), registry: await f().api("/models").catch(() => null), trained: arr(await f().api("/trained-models").catch(() => []), "models", "items").slice(0, 30) }), { safe_for_outside: true }),
     T("foundry_load_model", "Load a model", "Loads a model for checking images: a completed training (training_id) or a pretrained one (weights, e.g. yolo11n).", S({ training_id: str("completed training"), weights: str("pretrained weights") }),
       async (i) => f().api("/inference/models/load", { method: "POST", body: i.training_id ? { source: "trained", training_id: i.training_id } : { source: "pretrained", weights: i.weights ?? "yolo11n" } }), { write: true }),
-    T("foundry_check_camera", "Check a camera with a model", "Takes a live still from a VMS camera and runs a Foundry model on it: what it detects, and the best score for a class (for example person, helmet, forklift).", S({ camera: str("camera id or slug"), model: str("model name (loaded)"), class: str("class to look for"), confidence: { type: "number" } }, ["camera", "model"]),
-      async (i) => { const r = await f().detect(i.model, await still(i.camera), { cls: i.class, confidence: i.confidence ?? 0.25 }); return { camera: i.camera, model: r.model, via: r.via, best_score: r.score, looking_for: i.class ?? "any", detections: r.detections, classes_seen: r.classes, job_id: r.job_id, note: r.note }; }, { safe_for_outside: true }),
+    T("foundry_check_camera", "Check a camera with a model", "Takes a live still from a VMS camera and runs a Foundry model on it: what it detects, and the best score for a class (for example person, helmet, forklift).", S({ camera: str("camera id or slug"), model: str("model name (loaded); default: the site's model for that class (Settings → Second opinion)"), class: str("class to look for"), confidence: { type: "number" } }, ["camera"]),
+      async (i) => { const so = (await ctx.settings.get()).second_opinion ?? {}; i.model ||= so.models?.[i.class] ?? so.foundry_model;
+        if (!i.model) throw Object.assign(new Error("Which Foundry model? Name one, or set the site default in Settings → Integrations → Second opinion."), { status: 422 });
+        const r = await f().detect(i.model, await still(i.camera), { cls: i.class, confidence: i.confidence ?? 0.25 }); return { camera: i.camera, model: r.model, via: r.via, best_score: r.score, looking_for: i.class ?? "any", detections: r.detections, classes_seen: r.classes, job_id: r.job_id, note: r.note }; }, { safe_for_outside: true }),
     T("foundry_read_plate", "Read a number plate", "Reads number-plate text with a Foundry OCR model, from a VMS camera still (a plate crop works best).", S({ camera: str("camera id or slug"), model_id: str("OCR model; default the first one") }, ["camera"]),
       async (i) => { const models = arr(await f().api("/ocr/models"), "models", "items"); const id = i.model_id ?? (models[0]?.id ?? models[0]?.model_id ?? models[0]?.name);
         if (!id) throw new Error("Foundry has no OCR model yet"); const img = await still(i.camera); const form = new FormData(); form.append("files", new Blob([img.bytes], { type: img.type }), img.name);
@@ -921,7 +940,9 @@ const HINTS = {
   code: ["calculate", "sum", "average", "total", "percent", "chart", "graph", "analyse", "analyze", "csv", "data", "python", "compare", "trend", "file"],
   skills: ["sop", "skill", "handover", "investigation", "how to"], steps: ["custom step", "module", "node"], http: ["api", "http", "webhook", "url"],
   team: ["ask", "teammate", "hand over", "handoff"], workers: ["worker", "create worker", "new worker"], memory: ["remember", "recall", "forget", "know"],
-  enterprise: ["job", "alert", "status", "today", "open", "incident", "history", "dashboard"]
+  enterprise: ["job", "alert", "status", "today", "open", "incident", "history", "dashboard"],
+  knowledge: ["sop", "procedure", "manual", "how to", "how do", "rule", "policy", "permit", "lockout", "loto", "checklist", "standard"],
+  voice: ["announce", "announcement", "pa", "speaker", "siren", "loudspeaker"]
 };
 export function pickTools(tools, text, max = 14) {
   if (tools.length <= max) return tools;

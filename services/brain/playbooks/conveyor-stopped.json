@@ -1,0 +1,156 @@
+{
+  "workflow_id": "pb-conveyor-stopped",
+  "version": 1,
+  "name": "Conveyor stopped",
+  "trigger": {
+    "module": "telemetry",
+    "alert": "conveyor_stopped"
+  },
+  "playbook": {
+    "about": "A conveyor stopped unexpectedly.",
+    "ai_step": null
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "telemetry",
+      "name": "Alert"
+    },
+    {
+      "id": "ask",
+      "type": "ask",
+      "name": "Ask why",
+      "to": "shift_in_charge",
+      "question": "The conveyor stopped. Why?",
+      "answers": [
+        "planned",
+        "breakdown",
+        "safety_stop"
+      ],
+      "ladder": [
+        {
+          "channel": "whatsapp",
+          "wait_s": 300
+        },
+        {
+          "channel": "call",
+          "wait_s": 300
+        }
+      ],
+      "deadline_s": 1800
+    },
+    {
+      "id": "assign",
+      "type": "assign",
+      "module": "people",
+      "name": "Give to maintenance",
+      "to": "maintenance",
+      "task": "Conveyor breakdown"
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Breakdown work order",
+      "action": "work_order"
+    },
+    {
+      "id": "tell",
+      "type": "talk",
+      "name": "Tell the supervisor",
+      "to": "supervisor",
+      "channel": "call",
+      "text": "The conveyor was stopped for safety. Please go and check before it restarts."
+    },
+    {
+      "id": "chase",
+      "type": "follow_up",
+      "module": "sumi",
+      "name": "Chase",
+      "to": "supervisor",
+      "channels": [
+        "whatsapp",
+        "call"
+      ],
+      "max_tries": 3,
+      "cadence_s": 900,
+      "until": "acknowledged",
+      "tell_after_max": "ops_head"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "answer"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "ask",
+      "on": "done"
+    },
+    {
+      "from": "ask",
+      "to": "close",
+      "on": "planned"
+    },
+    {
+      "from": "ask",
+      "to": "assign",
+      "on": "breakdown"
+    },
+    {
+      "from": "ask",
+      "to": "tell",
+      "on": "safety_stop"
+    },
+    {
+      "from": "ask",
+      "to": "chase",
+      "on": "timeout"
+    },
+    {
+      "from": "assign",
+      "to": "record",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "tell",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "chase",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "assign",
+      "to": "record",
+      "on": "failed"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "failed"
+    },
+    {
+      "from": "tell",
+      "to": "close",
+      "on": "failed"
+    },
+    {
+      "from": "chase",
+      "to": "close",
+      "on": "failed"
+    }
+  ]
+}

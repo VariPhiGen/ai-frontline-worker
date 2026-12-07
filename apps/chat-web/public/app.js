@@ -316,11 +316,12 @@
   };
   $("attached").onclick = function () { attached = null; $("attached").hidden = true; $("file").value = ""; };
 
-  function send(text) {
+  function send(text, opts) {
     text = String(text || "").trim();
     if ((!text && !attached) || busy || !current) return;
+    var spoken = !!(opts && opts.voice);
     var forWorker = current.id;
-    var userMsg = h("div", { class: "msg user" }, (attached ? "📷 " : "") + text);
+    var userMsg = h("div", { class: "msg user" }, (attached ? "📷 " : "") + (spoken ? "🎙️ " : "") + text);
     $("msgs").append(userMsg);
     (text.match(/PR-\d{4}/g) || []).forEach(function (id) { if (!shownProposals[id] && !/^I (approved|rejected) /.test(text)) { shownProposals[id] = true; addProposal(id, userMsg); } });
     $("input").value = ""; grow();
@@ -328,7 +329,8 @@
     var trail = h("div", { class: "trail" }), bubble = h("div", { class: "msg bot" }), typing = h("div", { class: "typing" }, current.name + " is working…");
     $("msgs").append(trail, bubble, typing); scroll();
     var acc = "", chips = {};
-    var body = { text: text || "What is in this photo?", thread_id: store("afw-thread-" + forWorker) || undefined };
+    // Spoken messages are marked so the worker reads back before any action (speech can be misheard).
+    var body = { text: spoken ? "(voice) " + text : text || "What is in this photo?", thread_id: store("afw-thread-" + forWorker) || undefined };
     if (attached) body.images = [{ media_type: attached.media_type, data: attached.data }];
     attached = null; $("attached").hidden = true; $("file").value = "";
     fetch("/api/chat/" + encodeURIComponent(forWorker), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
@@ -378,6 +380,7 @@
         if (ev.thread_id) store("afw-thread-" + forWorker, ev.thread_id);
         if (ev.text) bubble.innerHTML = md(ev.text); // the final, filtered reply
         if (!bubble.textContent.trim()) bubble.remove();
+        else if (window.AFWVoice) window.AFWVoice.replied(ev.text || acc);
         api("POST", "/api/cards", { text: ev.text || acc }).then(function (cards) { cards.forEach(function (c) { $("msgs").append(card(c)); }); scroll(); }).catch(function () {});
       }
     }
@@ -399,7 +402,7 @@
   }
   setTimeout(watchPresence, 500);
 
-  window.AFWUI = { prefill: function (t) { var i = $("input"); i.value = t; grow(); i.focus(); i.setSelectionRange(t.length, t.length); }, addProposal: addProposal, h: h, md: md, api: api, toast: toast, details: details, send: send, cfg: function () { return cfg; }, reloadWorkers: reloadWorkers, show: show, pick: pick, approvalCard: approvalCard, engineRefresh: engineRefresh };
+  window.AFWUI = { prefill: function (t) { var i = $("input"); i.value = t; grow(); i.focus(); i.setSelectionRange(t.length, t.length); }, addProposal: addProposal, h: h, md: md, api: api, toast: toast, details: details, send: send, cfg: function () { return cfg; }, reloadWorkers: reloadWorkers, show: show, pick: pick, approvalCard: approvalCard, engineRefresh: engineRefresh, current: function () { return current && current.id; } };
   $("wedit").onclick = function () { if (current) window.AFWWorkers.openForm(current); };
   $("wnew").onclick = function () { if (!current) return; store("afw-thread-" + current.id, null); pick(current.id); };
   $("nav-control").onclick = function () { show("control"); };

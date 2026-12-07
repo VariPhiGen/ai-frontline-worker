@@ -150,6 +150,38 @@ Settings → Model → **Background work**: routine work nobody is waiting on (D
 - **Fact-first routines.** Scheduled routines must get every fact with tools and may not invent ids or numbers.
 - **Counters** in Settings → Agent → Model use: today's cost against the limit, AI calls (background share), share of input billed at the cached rate, background jobs moved to the worker's own model, and Desk cases closed by rule.
 
+## Voice (Settings → Voice)
+
+People can talk to workers instead of typing: the 🎙️ button in the chat, or a voice note on WhatsApp or Telegram.
+
+- **Speech to text runs on this server for free** (the `voice` service): Whisper large-v3-turbo by default (`WHISPER_MODEL=small` is faster on a CPU). For Tamil, Telugu, Odia and other Indian languages, build it with `VOICE_WITH_INDIC=1` and choose IndicConformer, or choose Sarvam (cloud, ₹30 per audio hour). If Sarvam fails, or the day's rupee limit is reached, Whisper answers, so voice keeps working.
+- **Commands with no AI**: "status of conveyor 2", "acknowledge EV-0012", "who is on shift", "read my alerts", also in Hinglish and Hindi ("conveyor do ka status", "shift pe kaun hai", "alerts batao"). Anything else goes to the worker as text, marked as spoken.
+- **Read-back**: before an action ("acknowledge EV-…"), the platform repeats what it understood and waits for "yes" / "haan". Workers do the same for spoken requests. Voice never starts equipment.
+- **Answers by voice note**: a shift in-charge can answer a waiting question ("clear hai", "need help") with a WhatsApp voice note; it settles the question like a button.
+- **Spoken replies**: 🔈 in the chat reads replies aloud (local voice, or Sarvam Bulbul). Voice-note replies on WhatsApp and Telegram are optional.
+- **PA announcements**: workers (`voice_announce`) and playbooks speak in the site's language; romanised Hindi is converted to Devanagari for Sarvam Bulbul. The audio goes to the PA system address set in Settings → Voice and is kept 7 days at a link.
+- Sarvam use is metered in rupees next to the model costs, with its own daily limit.
+
+## Playbooks (Settings → Playbooks)
+
+Ten ready-made workflows for the most common Desk cases: permit expiring, machine guard missing, PPE (repeat offenders), sensor offline, camera offline, fire or smoke, overspeeding, high temperature, conveyor stopped, unauthorised entry. They ask, wait, escalate and record by rules. Only two have an AI step, used when nobody answers and a judgement is needed. Repeat offences ("3 times this week in this zone") and limits ("above 95") are decided by rules. Install one, then adjust it in Workflows. A playbook can't be installed over a workflow that already handles the same alert.
+
+## Second opinion on camera alerts
+
+Settings → Playbooks → Second opinion: choose a VariPhi Foundry model (one default, or one per alert type). Before people are called, the AI check step runs that model on a live still from the alert's camera, instead of a general AI vision model. Workers also use it first when asked what a camera shows (`foundry_check_camera`).
+
+## SOPs and manuals (Settings → Enterprise knowledge)
+
+Add PDF, Word, text or Markdown files. They are split into passages and searched by keywords on this server (no AI, no embeddings). Workers call `knowledge_search` only when they need a procedure or rule, and quote the passage with the document name.
+
+## Quality test (Settings → Quality test)
+
+30 real tasks (questions, Desk work, follow-ups, briefings, SOPs, guardrails, voice commands) answered by the Brain worker on today's data. Actions are skipped, so nothing is sent or changed. Each task is scored right-first-time by fixed checks (used the right tools, no invented job ids, no model names, no unsafe action) with its cost. Run it after changing the model or instructions and compare with the last run.
+
+## Site appliance
+
+One GPU server per large site runs the local model, Whisper and IndicConformer, for air-gapped plants and no per-message cost. See ONPREM.md → Site appliance.
+
 ## AI spending limits
 
 Settings → Agent → Guardrails:

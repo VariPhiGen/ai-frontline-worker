@@ -1,0 +1,168 @@
+{
+  "workflow_id": "pb-high-temperature",
+  "version": 1,
+  "name": "High temperature",
+  "trigger": {
+    "module": "telemetry",
+    "alert": "high_temperature"
+  },
+  "playbook": {
+    "about": "A machine reading is above its limit.",
+    "ai_step": "judge"
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "telemetry",
+      "name": "Alert"
+    },
+    {
+      "id": "read",
+      "type": "read",
+      "source": "trigger",
+      "field": "value",
+      "name": "Reading"
+    },
+    {
+      "id": "level",
+      "type": "decide",
+      "name": "Above the trip limit?",
+      "rule": "above",
+      "from": "read",
+      "limit": 95,
+      "options": [
+        "critical",
+        "warning"
+      ]
+    },
+    {
+      "id": "ask",
+      "type": "ask",
+      "name": "Ask the shift in-charge",
+      "to": "shift_in_charge",
+      "question": "A machine is running hot (critical). Reduce load or stop?",
+      "answers": [
+        "load_reduced",
+        "stopped",
+        "normal_now"
+      ],
+      "ladder": [
+        {
+          "channel": "call",
+          "wait_s": 300
+        }
+      ],
+      "deadline_s": 900
+    },
+    {
+      "id": "tell",
+      "type": "talk",
+      "name": "Warn the technician",
+      "to": "technician",
+      "channel": "whatsapp",
+      "text": "A machine is warmer than normal. Please check cooling and lubrication on your next round."
+    },
+    {
+      "id": "judge",
+      "type": "decide",
+      "name": "What next (AI)",
+      "question": "Critical temperature and nobody answered. Should maintenance be called out now?",
+      "options": [
+        "call_out",
+        "watch"
+      ]
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Work order",
+      "action": "work_order"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "answer"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "read",
+      "on": "done"
+    },
+    {
+      "from": "read",
+      "to": "level",
+      "on": "done"
+    },
+    {
+      "from": "read",
+      "to": "ask",
+      "on": "failed"
+    },
+    {
+      "from": "level",
+      "to": "ask",
+      "on": "critical"
+    },
+    {
+      "from": "level",
+      "to": "tell",
+      "on": "warning"
+    },
+    {
+      "from": "tell",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "ask",
+      "to": "record",
+      "on": "load_reduced"
+    },
+    {
+      "from": "ask",
+      "to": "record",
+      "on": "stopped"
+    },
+    {
+      "from": "ask",
+      "to": "close",
+      "on": "normal_now"
+    },
+    {
+      "from": "ask",
+      "to": "judge",
+      "on": "timeout"
+    },
+    {
+      "from": "judge",
+      "to": "record",
+      "on": "call_out"
+    },
+    {
+      "from": "judge",
+      "to": "close",
+      "on": "watch"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "tell",
+      "to": "close",
+      "on": "failed"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "failed"
+    }
+  ]
+}

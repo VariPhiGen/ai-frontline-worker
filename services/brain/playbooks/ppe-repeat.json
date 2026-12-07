@@ -1,0 +1,134 @@
+{
+  "workflow_id": "pb-ppe-repeat",
+  "version": 1,
+  "name": "PPE missing (repeat offenders)",
+  "trigger": {
+    "module": "vms",
+    "alert": "no_helmet"
+  },
+  "playbook": {
+    "about": "No helmet or vest. First time: a spoken reminder. Repeated in the same zone: the supervisor is told and a record is made.",
+    "ai_step": null
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "Alert"
+    },
+    {
+      "id": "verify",
+      "type": "ai_check",
+      "module": "vms",
+      "name": "Second opinion (site model)",
+      "check": "foundry",
+      "min_confidence": 0.6
+    },
+    {
+      "id": "announce",
+      "type": "act",
+      "module": "voice",
+      "name": "PA reminder",
+      "device": "pa.announce",
+      "text": "Kripya helmet pehniye. Please wear your helmet.",
+      "language": "hi"
+    },
+    {
+      "id": "repeat",
+      "type": "decide",
+      "name": "Repeated this week?",
+      "rule": "repeat",
+      "days": 7,
+      "at_least": 3,
+      "options": [
+        "repeat",
+        "first"
+      ]
+    },
+    {
+      "id": "tell",
+      "type": "talk",
+      "name": "Tell the supervisor",
+      "to": "supervisor",
+      "channel": "whatsapp",
+      "text": "PPE missing again in this zone (3 or more times this week). Please brief the team."
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Safety record",
+      "action": "work_order"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "snapshot"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "verify",
+      "on": "done"
+    },
+    {
+      "from": "verify",
+      "to": "announce",
+      "on": "pass"
+    },
+    {
+      "from": "verify",
+      "to": "close",
+      "on": "low_confidence"
+    },
+    {
+      "from": "verify",
+      "to": "announce",
+      "on": "failed"
+    },
+    {
+      "from": "announce",
+      "to": "repeat",
+      "on": "done"
+    },
+    {
+      "from": "repeat",
+      "to": "tell",
+      "on": "repeat"
+    },
+    {
+      "from": "repeat",
+      "to": "close",
+      "on": "first"
+    },
+    {
+      "from": "tell",
+      "to": "record",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "announce",
+      "to": "repeat",
+      "on": "failed"
+    },
+    {
+      "from": "tell",
+      "to": "record",
+      "on": "failed"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "failed"
+    }
+  ]
+}

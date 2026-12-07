@@ -296,6 +296,29 @@ pass("POST", "/samples", { adminOnly: true });
 pass("GET", "/sumi/agents", { adminOnly: true }); pass("GET", "/sumi/voices", { adminOnly: true }); pass("GET", "/sumi/workers"); pass("GET", "/workers/:id/sumi");
 pass("POST", "/workers/:id/sumi/create", { adminOnly: true }); pass("PUT", "/workers/:id/sumi/link", { adminOnly: true });
 pass("DELETE", "/workers/:id/sumi/:kind/:language", { adminOnly: true }); pass("POST", "/workers/:id/sumi/preview"); pass("GET", "/connected"); pass("GET", "/usage/stats");
+// Voice, playbooks, quality test, documents.
+pass("GET", "/voice/status"); pass("POST", "/voice/command"); pass("POST", "/voice/announce", { adminOnly: true });
+pass("GET", "/playbooks"); pass("POST", "/playbooks/:id/install", { adminOnly: true });
+pass("GET", "/quality/tasks"); pass("GET", "/quality/runs"); pass("GET", "/quality/runs/:id"); pass("POST", "/quality/runs", { adminOnly: true });
+pass("GET", "/knowledge"); pass("GET", "/knowledge/search"); pass("POST", "/knowledge", { adminOnly: true }); pass("DELETE", "/knowledge/:id", { adminOnly: true });
+// Raw bodies: audio in (voice turn), audio out (speech), files in (documents).
+app.addContentTypeParser(/^(audio\/.*|video\/webm|application\/octet-stream)/, { parseAs: "buffer", bodyLimit: 25 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+const rawPass = (method, path, { adminOnly = false, timeout = 120000 } = {}) => app.route({
+  method, url: `/api${path}`, preHandler: adminOnly ? admin : undefined,
+  handler: async (req, reply) => {
+    const qs = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+    const isBuf = Buffer.isBuffer(req.body);
+    try {
+      const r = await fetch(`${BRAIN_URL}/api${path}${qs}`, { method, signal: AbortSignal.timeout(timeout),
+        headers: { ...headersFor(req), "content-type": isBuf ? (req.headers["content-type"] || "application/octet-stream") : "application/json", ...(req.headers["x-filename"] ? { "x-filename": req.headers["x-filename"] } : {}) },
+        body: isBuf ? req.body : JSON.stringify(req.body ?? {}) });
+      const type = r.headers.get("content-type") || "application/octet-stream";
+      const buf = Buffer.from(await r.arrayBuffer());
+      return reply.code(r.status).type(type).send(buf);
+    } catch (e) { return reply.code(502).send({ error: e.message }); }
+  }
+});
+rawPass("POST", "/voice/turn"); rawPass("POST", "/voice/speak"); rawPass("POST", "/voice/transcribe"); rawPass("POST", "/knowledge/file", { adminOnly: true });
 pass("GET", "/desk/notes"); pass("POST", "/desk/report/:kind", { adminOnly: true });
 pass("GET", "/proposals"); pass("GET", "/proposals/:id"); pass("POST", "/proposals/:id", { adminOnly: true }); pass("PUT", "/proposals", { adminOnly: true });
 app.get("/api/proposal-card/:id", async (req, reply) => { try { return await proposalCard(req.params.id, req); } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); } });

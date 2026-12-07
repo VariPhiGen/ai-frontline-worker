@@ -21,6 +21,8 @@
 | Model | Local: Ollama (`--profile llm`) or any OpenAI-compatible server on site | Claude and other cloud models need internet |
 | VMS, Home Assistant, ERP, People, training | Yours, on site | Depends on each module |
 | Sumi calls | On site with a local SIP/GSM gateway | Cloud telephony needs internet |
+| Voice: speech to text (Whisper, IndicConformer) and spoken replies (Piper) | Yes, the `voice` service | Only once, to download the models |
+| Sarvam speech (optional) | — | Always (cloud) |
 | WhatsApp, Telegram | — | Always (they are cloud services) |
 
 On a site with no internet, choose **Settings → Model → Local model**, then under *Runs on* pick **Ollama container on this server** (Linux) or **Docker Desktop on this computer**. Workers keep every local tool: Python, files, reports and all workflow nodes. Only nodes that call an API outside the site network, and Claude's web search, need the internet; with `AIRGAP=1` the workflow check refuses such nodes. Also give the Follow-up Agent channels that stay on site: calls through a local gateway, job cards in the People module, the PA and beacons.
@@ -55,6 +57,19 @@ The siren, PA and messages don't wait for the model, because the workflow runner
 - Tool use (calling enterprise systems) needs a model that supports function calling. VariPhi SLM (all sizes) does.
 - Small-model mode turns on by itself for a model server on the site network: fewer tools per message, shorter instructions, temperature 0.2, and tool calls written as text are still run. See the user guide.
 - Pull models with `./scripts/pull-model.sh qwen3:8b` (or put them in the offline bundle with `LLM_MODELS`).
+
+## Site appliance (one GPU server per large site)
+
+For an air-gapped plant, or to bring the cost per message to zero, run the local model and voice on one GPU server:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.appliance.yml --profile llm up -d --build
+```
+
+- Needs an NVIDIA GPU and the NVIDIA Container Toolkit. 16 GB holds an 8B model plus Whisper large-v3-turbo; 24 GB adds IndicConformer comfortably.
+- The voice service runs Whisper on the GPU (`VOICE_DEVICE=cuda`) and installs IndicConformer (`VOICE_WITH_INDIC=1`, needs `HF_TOKEN` once to download the gated model).
+- `AIRGAP=1` keeps web search off. Choose **Local model** in Settings → Model and **Whisper** or **IndicConformer** in Settings → Voice.
+- Voice models download into the `voice-models` volume on first use. For a site with no internet, start the stack once on a machine with internet, say one voice command, then copy the volume with the offline bundle.
 
 ## Fonts
 

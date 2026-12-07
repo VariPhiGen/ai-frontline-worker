@@ -1,0 +1,177 @@
+{
+  "workflow_id": "pb-guard-missing",
+  "version": 1,
+  "name": "Machine guard missing",
+  "trigger": {
+    "module": "vms",
+    "alert": "guard_missing"
+  },
+  "playbook": {
+    "about": "A camera sees a conveyor or machine running without its guard.",
+    "ai_step": null
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "Alert"
+    },
+    {
+      "id": "verify",
+      "type": "ai_check",
+      "module": "vms",
+      "name": "Second opinion (site model)",
+      "check": "foundry",
+      "min_confidence": 0.6
+    },
+    {
+      "id": "ask",
+      "type": "ask",
+      "name": "Ask the shift in-charge",
+      "to": "shift_in_charge",
+      "question": "The guard looks missing on this machine. Please check: fixed, or need maintenance?",
+      "answers": [
+        "fixed",
+        "need_maintenance",
+        "false_alarm"
+      ],
+      "ladder": [
+        {
+          "channel": "whatsapp",
+          "wait_s": 300
+        },
+        {
+          "channel": "call",
+          "wait_s": 300
+        }
+      ],
+      "deadline_s": 1800
+    },
+    {
+      "id": "assign",
+      "type": "assign",
+      "module": "people",
+      "name": "Give to maintenance",
+      "to": "maintenance",
+      "task": "Refit the machine guard"
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Work order",
+      "action": "work_order"
+    },
+    {
+      "id": "chase",
+      "type": "follow_up",
+      "module": "sumi",
+      "name": "Chase the supervisor",
+      "to": "supervisor",
+      "channels": [
+        "whatsapp",
+        "call"
+      ],
+      "max_tries": 3,
+      "cadence_s": 900,
+      "until": "work_order_closed",
+      "tell_after_max": "ops_head"
+    },
+    {
+      "id": "learn",
+      "type": "learn",
+      "module": "training",
+      "name": "Send the clip for retraining"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "snapshot"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "verify",
+      "on": "done"
+    },
+    {
+      "from": "verify",
+      "to": "ask",
+      "on": "pass"
+    },
+    {
+      "from": "verify",
+      "to": "close",
+      "on": "low_confidence"
+    },
+    {
+      "from": "verify",
+      "to": "ask",
+      "on": "failed"
+    },
+    {
+      "from": "ask",
+      "to": "close",
+      "on": "fixed"
+    },
+    {
+      "from": "ask",
+      "to": "assign",
+      "on": "need_maintenance"
+    },
+    {
+      "from": "ask",
+      "to": "learn",
+      "on": "false_alarm"
+    },
+    {
+      "from": "ask",
+      "to": "chase",
+      "on": "timeout"
+    },
+    {
+      "from": "assign",
+      "to": "record",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "chase",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "learn",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "assign",
+      "to": "record",
+      "on": "failed"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "failed"
+    },
+    {
+      "from": "chase",
+      "to": "close",
+      "on": "failed"
+    },
+    {
+      "from": "learn",
+      "to": "close",
+      "on": "failed"
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "workflow_id": "pb-camera-offline",
+  "version": 1,
+  "name": "Camera offline",
+  "trigger": {
+    "module": "vms",
+    "alert": "camera_offline"
+  },
+  "playbook": {
+    "about": "A safety camera is down, so a zone is not watched.",
+    "ai_step": null
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "Alert"
+    },
+    {
+      "id": "tell",
+      "type": "talk",
+      "name": "Tell the shift in-charge",
+      "to": "shift_in_charge",
+      "channel": "whatsapp",
+      "text": "A safety camera is offline; this zone is not being watched. Please keep an eye on it until it is back."
+    },
+    {
+      "id": "ask",
+      "type": "ask",
+      "name": "Ask IT",
+      "to": "it_support",
+      "question": "A safety camera is offline. Can you restore it?",
+      "answers": [
+        "restored",
+        "needs_visit"
+      ],
+      "ladder": [
+        {
+          "channel": "whatsapp",
+          "wait_s": 900
+        },
+        {
+          "channel": "call",
+          "wait_s": 900
+        }
+      ],
+      "deadline_s": 7200
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Work order",
+      "action": "work_order"
+    },
+    {
+      "id": "chase",
+      "type": "follow_up",
+      "module": "sumi",
+      "name": "Chase IT",
+      "to": "it_support",
+      "channels": [
+        "whatsapp",
+        "call",
+        "email"
+      ],
+      "max_tries": 3,
+      "cadence_s": 3600,
+      "until": "work_order_closed",
+      "tell_after_max": "ops_head"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "answer"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "tell",
+      "on": "done"
+    },
+    {
+      "from": "tell",
+      "to": "ask",
+      "on": "done"
+    },
+    {
+      "from": "ask",
+      "to": "close",
+      "on": "restored"
+    },
+    {
+      "from": "ask",
+      "to": "record",
+      "on": "needs_visit"
+    },
+    {
+      "from": "ask",
+      "to": "chase",
+      "on": "timeout"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "chase",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "tell",
+      "to": "ask",
+      "on": "failed"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "failed"
+    },
+    {
+      "from": "chase",
+      "to": "close",
+      "on": "failed"
+    }
+  ]
+}

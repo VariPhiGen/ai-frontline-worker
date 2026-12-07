@@ -1,0 +1,29 @@
+# Site appliance: one GPU server per large site runs the local model, speech to text and the voice
+# service, so the platform works air-gapped with no per-message cost.
+#   docker compose -f docker-compose.yml -f docker-compose.appliance.yml --profile llm up -d --build
+# Needs an NVIDIA GPU (16 GB+ for an 8B model plus Whisper) and the NVIDIA Container Toolkit.
+# Then: Settings → Model → "Local model (Ollama on this server)"; Settings → Voice → Whisper / IndicConformer.
+services:
+  llm:
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
+  voice:
+    build:
+      args:
+        WITH_CUDA: "1"
+        WITH_INDIC: ${VOICE_WITH_INDIC:-1}
+    environment:
+      VOICE_DEVICE: cuda
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo}
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
+  brain:
+    environment:
+      # Keep everything on site: no web search, no cloud speech.
+      AIRGAP: ${AIRGAP:-1}

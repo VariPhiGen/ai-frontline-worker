@@ -1,0 +1,194 @@
+{
+  "workflow_id": "pb-fire-smoke",
+  "version": 1,
+  "name": "Fire or smoke",
+  "trigger": {
+    "module": "vms",
+    "alert": "fire_smoke"
+  },
+  "playbook": {
+    "about": "A camera sees fire or smoke.",
+    "ai_step": null
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "Alert"
+    },
+    {
+      "id": "verify",
+      "type": "ai_check",
+      "module": "vms",
+      "name": "Second opinion (site model)",
+      "check": "foundry",
+      "min_confidence": 0.5
+    },
+    {
+      "id": "siren",
+      "type": "act",
+      "module": "home_assistant",
+      "name": "Siren",
+      "device": "siren.alarm",
+      "duration_s": 120
+    },
+    {
+      "id": "announce",
+      "type": "act",
+      "module": "voice",
+      "name": "PA: evacuate",
+      "device": "pa.announce",
+      "text": "Aag ka alarm. Turant bahar niklein. Fire alarm, please leave the area now.",
+      "language": "hi"
+    },
+    {
+      "id": "call",
+      "type": "talk",
+      "name": "Call the ops head",
+      "to": "ops_head",
+      "channel": "call",
+      "text": "Fire or smoke seen on camera. Siren is on and the area is being evacuated."
+    },
+    {
+      "id": "ack",
+      "type": "wait_human",
+      "module": "people",
+      "name": "Wait for acknowledgement",
+      "timeout_s": 120
+    },
+    {
+      "id": "chase",
+      "type": "follow_up",
+      "module": "sumi",
+      "name": "Keep calling",
+      "to": "safety_officer",
+      "channels": [
+        "call",
+        "whatsapp"
+      ],
+      "max_tries": 5,
+      "cadence_s": 180,
+      "until": "acknowledged",
+      "tell_after_max": "plant_head"
+    },
+    {
+      "id": "review",
+      "type": "human_review",
+      "name": "Is it real?",
+      "question": "Fire or smoke: real?",
+      "timeout_s": 300
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Incident record",
+      "action": "work_order"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "snapshot"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "verify",
+      "on": "done"
+    },
+    {
+      "from": "verify",
+      "to": "siren",
+      "on": "pass"
+    },
+    {
+      "from": "verify",
+      "to": "review",
+      "on": "low_confidence"
+    },
+    {
+      "from": "verify",
+      "to": "siren",
+      "on": "failed"
+    },
+    {
+      "from": "review",
+      "to": "siren",
+      "on": "confirmed"
+    },
+    {
+      "from": "review",
+      "to": "close",
+      "on": "rejected"
+    },
+    {
+      "from": "review",
+      "to": "siren",
+      "on": "timeout"
+    },
+    {
+      "from": "siren",
+      "to": "announce",
+      "on": "done"
+    },
+    {
+      "from": "announce",
+      "to": "call",
+      "on": "done"
+    },
+    {
+      "from": "call",
+      "to": "ack",
+      "on": "done"
+    },
+    {
+      "from": "ack",
+      "to": "record",
+      "on": "acknowledged"
+    },
+    {
+      "from": "ack",
+      "to": "chase",
+      "on": "timeout"
+    },
+    {
+      "from": "chase",
+      "to": "record",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    },
+    {
+      "from": "siren",
+      "to": "announce",
+      "on": "failed"
+    },
+    {
+      "from": "announce",
+      "to": "call",
+      "on": "failed"
+    },
+    {
+      "from": "call",
+      "to": "ack",
+      "on": "failed"
+    },
+    {
+      "from": "chase",
+      "to": "record",
+      "on": "failed"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "failed"
+    }
+  ]
+}
