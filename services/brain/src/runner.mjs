@@ -370,8 +370,8 @@ export class Runner {
         // Nobody with this role yet: say so plainly and let the workflow carry on.
         if (p.missing) return { actor: "ai:brain", result: `Nobody is set as ${p.name} in People yet · add them so workers can reach them` };
         const text = `${s.text ?? memo.trigger.text ?? "Safety alert"} (${id})`;
-        await this.ctx.channels.send({ channel, to: p.name, text, language: s.language ?? p.language, event_id: id, as: memo.worker, agent: s.sumi_agent });
-        return { actor: "ai:brain", result: `${channel === "call" ? "Called" : "Sent to"} ${p.name} · ${String(p.role ?? s.to).replace(/_/g, " ")} · ${channel}` };
+        const sent = await this.ctx.channels.send({ channel, to: p.name, text, language: s.language ?? p.language, event_id: id, as: memo.worker, agent: s.sumi_agent, endpoint: s.endpoint, purpose: s.purpose, zone });
+        return { actor: "ai:brain", result: `${channel === "call" ? "Called" : "Sent to"} ${p.name} · ${String(p.role ?? s.to).replace(/_/g, " ")} · ${channel}${sent?.endpoint ? ` via ${sent.endpoint}` : ""}` };
       }
       case "assign": {
         const p = await this.person(s.to ?? "supervisor", zone, memo);

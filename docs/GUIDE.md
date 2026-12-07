@@ -150,17 +150,18 @@ Settings → Model → **Background work**: routine work nobody is waiting on (D
 - **Fact-first routines.** Scheduled routines must get every fact with tools and may not invent ids or numbers.
 - **Counters** in Settings → Agent → Model use: today's cost against the limit, AI calls (background share), share of input billed at the cached rate, background jobs moved to the worker's own model, and Desk cases closed by rule.
 
-## SUMI agents per worker (Edit worker → SUMI)
+## Channels and integrations (set up once, automatically)
 
-A worker can have one SUMI agent per channel: **Phone calls**, **WhatsApp**, **SMS**, **Email** and **RCS** (and one per language if you want). Under *Make an agent for this worker* choose:
+Integrations are connected once in **Settings → Integrations** (SUMI, the WhatsApp number, the Telegram bot, the platform voice). Each brings **endpoints**: a SUMI call agent, WhatsApp agent or omni agent, a WhatsApp number, a bot, the PA voice. Nobody fills routing tables:
 
-- **Channel** and **Language** (Any = the worker's languages).
-- **Name people see or hear** (defaults to the worker's name).
-- For calls: **Voice gender** and **Voice** (filtered to the language; or let SUMI pick).
-- **Opening line**, **What it does** and **Extra instructions** (optional).
-- **Also answer when people call or message first** (inbound).
+- **Connecting an integration** makes a default route for every channel it can carry.
+- **A workflow that needs a channel nothing carries yet** (for example WhatsApp in Hindi) says so when it is proposed. When a person approves it, the platform makes the agent through the integration (for SUMI: one shared agent per channel and language, which speaks as whichever worker sends), routes the channel to it, and puts it on the workflow node. It is a one-time step; the workflow keeps using it.
+- **From chat:** "set up SMS in Hindi" → the worker's `channel_ensure` tool (a person approves) does the same.
+- **Settings → Channels and routing** shows each channel as Ready (and through what) or Not set up, with a **Set up** button. Routing rules (a different agent for one worker, zone or language) are under *Advanced*; the most specific rule wins and a refusing endpoint falls back to the next, with the reason logged.
+- **Edit worker → Identity and reach**: the name people see or hear, how it introduces itself, voice gender and signature, sent with every call and message, plus a read-only list of what carries its calls and messages.
+- **Workflow nodes** (Message, Ask): pick the channel; *Send through* is "Default route" unless one step needs a particular endpoint.
 
-The panel says what the channel needs in SUMI first (a calling number, a connected WhatsApp Business number, a DLT sender for SMS, a verified email sender, an RCS brand). Before publishing, the platform gives a call agent a voice in its language and the speech settings of an agent that already works in the workspace. Calls go through the worker's call agent; WhatsApp, SMS, email and RCS through the worker's agent for that channel, else through the omni agent in Settings → Integrations → SUMI.
+New integrations plug in as connectors (endpoints, send, and optionally make agents), so workers, workflows and these screens do not change.
 
 ## Voice (Settings → Voice)
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { match, normalize, audioSeconds } from "../src/voice.mjs";
+import { match, normalize } from "../src/voice.mjs";
 import { chunk, terms } from "../src/knowledge.mjs";
 import { score } from "../src/eval.mjs";
 
@@ -30,12 +30,6 @@ test("normalize turns spoken numbers into digits only after asset words", () => 
   assert.equal(normalize("Conveyor too is fine"), "conveyor 2 is fine");
   assert.equal(normalize("I want to go"), "i want to go");
   assert.equal(normalize("crane ३"), "crane 3");
-});
-
-test("audio length from a WAV header, estimate for compressed audio", () => {
-  const b = Buffer.alloc(44 + 32000); b.write("RIFF", 0, "ascii"); b.writeUInt32LE(32000, 28);
-  assert.equal(audioSeconds(b, "audio/wav"), 1);
-  assert.equal(audioSeconds(Buffer.alloc(8000), "audio/ogg"), 2);
 });
 
 test("documents split by headings and paragraphs; search terms", () => {

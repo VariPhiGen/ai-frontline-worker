@@ -6,7 +6,7 @@
   var toast = function (m, b) { return U().toast(m, b); };
   var root = document.getElementById("settings");
   var tab = "model", S = null;
-  var TABS = [["model", "Model"], ["agent", "Agent"], ["skills", "Skills"], ["steps", "Custom steps"], ["safety", "Safety & runner"], ["desk", "Desk"], ["integrations", "Integrations"], ["voice", "Voice"], ["playbooks", "Playbooks"], ["knowledge", "Enterprise knowledge"], ["quality", "Quality test"], ["users", "Users"]];
+  var TABS = [["model", "Model"], ["agent", "Agent"], ["skills", "Skills"], ["steps", "Custom steps"], ["safety", "Safety & runner"], ["desk", "Desk"], ["integrations", "Integrations"], ["channels", "Channels and routing"], ["voice", "Voice"], ["playbooks", "Playbooks"], ["knowledge", "Enterprise knowledge"], ["quality", "Quality test"], ["users", "Users"]];
 
   function field(label, input, hint) { return h("label", { class: "fld" }, h("span", null, label), input, hint ? h("small", null, hint) : null); }
   function inp(value, ph, type) { return h("input", { type: type || "text", value: value == null ? "" : value, placeholder: ph || "" }); }
@@ -23,7 +23,7 @@
     root.append(h("div", null, h("h1", null, "Settings"), h("p", { class: "lead" }, "Saved on the server. Keys are stored encrypted and only shown masked.")),
       h("div", { class: "tabs" }, TABS.map(function (t) { return h("button", { class: "tab" + (tab === t[0] ? " on" : ""), onclick: function () { tab = t[0]; render(); } }, t[1]); })),
       ({ model: model, channels: channels, safety: safety, desk: desk, integrations: integrations, knowledge: knowledge, users: users,
-        voice: function () { return window.AFWExtras.voice(S, save); }, playbooks: function () { return window.AFWExtras.playbooks(S, save); }, quality: function () { return window.AFWExtras.quality(); },
+        channels: function () { return window.AFWExtras.channels(); }, voice: function () { return window.AFWExtras.voice(S, save); }, playbooks: function () { return window.AFWExtras.playbooks(S, save); }, quality: function () { return window.AFWExtras.quality(); },
         agent: function () { return window.AFWAgentSettings.agent(S, save); }, skills: function () { return window.AFWAgentSettings.skills(); }, steps: function () { return window.AFWAgentSettings.steps(); } })[tab]());
   }
 
@@ -497,15 +497,7 @@
           SU && SU.results !== "webhook" ? h("button", { class: "copy", type: "button", onclick: function () {
             api("POST", "/api/integrations/sumi/webhook", {}).then(function (r) { toast("SUMI sends results to " + r.url); }).catch(function (e) { toast(e.message, true); });
           } }, "Use webhook") : null),
-        h("div", { class: "panel subtle" }, h("b", null, "Agents for workers"),
-          h("small", { class: "muted" }, " Connect once; every worker uses it. Workers without their own agent call through the shared agent. Make the shared agent here (after Save), or a worker's own in Edit worker → SUMI."),
-          h("button", { class: "btn", type: "button", onclick: function (e) {
-            var b = e.target; b.disabled = true; b.textContent = "Making… (up to 30 s)";
-            api("POST", "/api/workers/*/sumi/create", { language: "*" }).then(function (r) {
-              toast(r.status === "published" ? "Shared agent ready: " + r.name : "Saved as a draft in SUMI: " + (r.note || "not published yet"), r.status !== "published");
-              agentSel.append(h("option", { value: r.agent_id, "data-name": r.name, selected: "selected" }, r.name)); b.textContent = "Make the shared agent again"; b.disabled = false;
-            }).catch(function (er) { toast(er.message, true); b.disabled = false; b.textContent = "Make the shared agent"; });
-          } }, "Make the shared agent")),
+        h("div", { class: "panel subtle" }, h("b", null, "Agents"), h("small", { class: "muted" }, " Connect once; every worker uses it. Agents for each channel are made automatically when a workflow needs one, or from Settings → Channels and routing.")),
         h("div", { class: "panel subtle" }, h("b", null, "Try a call"), h("div", { class: "fgrid" }, field("Call", to)),
           h("button", { class: "btn", type: "button", onclick: function () {
             if (!to.value.trim()) return toast("Who should SUMI call?", true);

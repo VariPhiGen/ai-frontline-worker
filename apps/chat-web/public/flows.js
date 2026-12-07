@@ -17,10 +17,10 @@
     ai_check: [["min_confidence", "Pass at score ≥", "0.9", "number"], ["adaptive", "Learn the threshold from people's reviews", "", "check"], ["spot_check_pct", "Spot-check % of automatic ones", "10", "number"], ["check", "Second opinion from", "foundry (a site model in VariPhi Foundry) / training"], ["model", "Model (name in Foundry, or model id)", "person-in-zone"], ["class", "Class to look for (Foundry)", "person"]],
     human_review: [["question", "Question for the person", "Is there really a person in the zone?"], ["notify", "Tell this role to review", "shift_in_charge"], ["timeout_s", "Wait up to (seconds)", "600", "number"]],
     act: [["device", "Device", "e.g. siren.conveyor_2, pa.zone_1, conveyor.belt_1"], ["service", "Action", "turn_on / turn_off / stop"], ["duration_s", "For (seconds)", "60", "number"], ["text", "PA text", "Please step out of the zone"], ["language", "Language", "hi"]],
-    talk: [["to", "To (role or name)", "shift_in_charge"], ["channel", "Channel", "whatsapp / call / email / telegram"], ["language", "Language", "hi"], ["text", "Message", "What to say"], ["sumi_agent", "SUMI agent", "own (default) · shared · or an agent id agt_…"]],
+    talk: [["to", "To (role or name)", "shift_in_charge"], ["channel", "Channel", "", "channel"], ["language", "Language", "hi"], ["text", "Message", "What to say"], ["purpose", "Purpose (routing)", "safety / ask / chase (optional)"], ["endpoint", "Send through", "", "endpoint"]],
     assign: [["to", "To (role)", "supervisor"], ["task", "Task", "Check the area and close the job"]],
     wait_human: [["to", "Ask (role or name)", "shift_in_charge"], ["timeout_s", "Wait up to (seconds)", "300", "number"]],
-    ask: [["to", "Ask (role or name)", "shift_in_charge"], ["question", "Question", "Person in the danger zone. Is the area clear?"], ["answers", "Answers (comma-separated)", "approve, decline"], ["ladder", "Ladder (JSON)", "[{\"channel\":\"whatsapp\",\"wait_s\":120},{\"channel\":\"call\",\"wait_s\":180}]", "json"], ["deadline_s", "Give up after (seconds)", "1800", "number"], ["kind", "Kind", "approval / answer"], ["sumi_agent", "SUMI agent for calls", "own (default) · shared · or an agent id agt_…"]],
+    ask: [["to", "Ask (role or name)", "shift_in_charge"], ["question", "Question", "Person in the danger zone. Is the area clear?"], ["answers", "Answers (comma-separated)", "approve, decline"], ["ladder", "Ladder (JSON)", "[{\"channel\":\"whatsapp\",\"wait_s\":120},{\"channel\":\"call\",\"wait_s\":180}]", "json"], ["deadline_s", "Give up after (seconds)", "1800", "number"], ["kind", "Kind", "approval / answer"], ["endpoint", "Send through", "", "endpoint"]],
     decide: [["question", "Question", "Does the person have a valid permit?"], ["options", "Answers (comma-separated)", "yes, no"]],
     follow_up: [["to", "Chase (role)", "supervisor"], ["channels", "Channels in order", "whatsapp, call, email"], ["max_tries", "Tries", "3", "number"], ["cadence_s", "Every (seconds)", "600", "number"], ["until", "Until", "work_order_closed"], ["tell_after_max", "Then tell (role)", "ops_head"]],
     record: [["title", "Work order title", "Conveyor danger zone"], ["kind", "Kind", "safety"]],
@@ -43,8 +43,8 @@
     opts = o || {}; preview = opts.preview || null;
     if (preview) { spec = JSON.parse(JSON.stringify(preview.spec)); sel = null; dirty = false; }
     root.textContent = "Loading workflows…";
-    Promise.all([api("GET", "/api/workflows"), META ? Promise.resolve(META) : api("GET", "/api/lanes"), api("GET", "/api/steps").catch(function () { return []; }), api("GET", "/api/connected").catch(function () { return null; })]).then(function (x) {
-      list = x[0]; META = x[1]; LIB = {}; (x[2] || []).forEach(function (d) { LIB[d.id] = d; }); CONN = x[3];
+    Promise.all([api("GET", "/api/workflows"), META ? Promise.resolve(META) : api("GET", "/api/lanes"), api("GET", "/api/steps").catch(function () { return []; }), api("GET", "/api/connected").catch(function () { return null; }), api("GET", "/api/channels/overview").catch(function () { return null; })]).then(function (x) {
+      list = x[0]; META = x[1]; LIB = {}; (x[2] || []).forEach(function (d) { LIB[d.id] = d; }); CONN = x[3]; ROUTING = x[4];
       if (!spec && list.length) return load(list[0].workflow_id);
       if (!preview && spec && !dirty) return load(spec.workflow_id);
       draw();
@@ -125,7 +125,7 @@
     return !!(d && d.kind === "http" && d.http && d.http.url && !localUrl(d.http.url));
   }
   // Which outside system a step needs, and whether that system is connected (red when it is not).
-  var CONN = null;
+  var CONN = null, ROUTING = null;
   var SYS = { vms: "Vision VMS", home_assistant: "Home Assistant", telemetry: "VIOT telemetry", erp: "ERP", training: "Model training", foundry: "VariPhi Foundry",
     sumi: "SUMI", whatsapp: "WhatsApp", call: "SUMI calls", telegram: "Telegram", email: "email (SUMI)" };
   function systemsOf(s) {
@@ -176,7 +176,7 @@
     return h("div", { class: "wfed" },
       h("h3", null, "Step"),
       fld("Name", bind(s, "name")), fld("Type", typeSel), fld("Module", modSel),
-      (FIELDS[s.type] || []).map(function (f) { return f[3] === "check" ? h("label", { class: "check" }, chk(s, f[0]), h("span", null, f[1])) : fld(f[1], bind(s, f[0], f[2], f[3])); }),
+      (FIELDS[s.type] || []).map(function (f) { return f[3] === "check" ? h("label", { class: "check" }, chk(s, f[0]), h("span", null, f[1])) : f[3] === "channel" ? fld(f[1], pickChannel(s)) : f[3] === "endpoint" ? fld(f[1], pickEndpoint(s), "Default route = Settings → Channels and routing decides, with fallbacks.") : fld(f[1], bind(s, f[0], f[2], f[3])); }),
       s.type === "code" ? h("div", { class: "codetest" }, h("button", { class: "btn small", type: "button", onclick: function (e) {
         var out = e.target.parentNode.querySelector("small");
         var sample = {}; spec.steps.forEach(function (x) { if (x.id !== s.id) sample[x.id] = { value: x.type === "read" ? 50 : x.type === "ai_check" ? 0.9 : null, outcome: "done", result: null }; });
@@ -194,6 +194,22 @@
       s.type !== "trigger" ? h("button", { class: "btn danger small", type: "button", onclick: function () {
         spec.steps = spec.steps.filter(function (x) { return x !== s; }); spec.edges = spec.edges.filter(function (e) { return e.from !== s.id && e.to !== s.id; }); sel = null; dirty = true; draw();
       } }, "Delete step") : null);
+  }
+  // Channels and endpoints come from Settings → Channels and routing, so every integration appears here by itself.
+  function pickChannel(s) {
+    var chans = (ROUTING && ROUTING.channels) || { whatsapp: "WhatsApp", call: "Phone call", telegram: "Telegram", sms: "SMS", email: "Email", pa: "PA announcement" };
+    var el = h("select", null, Object.keys(chans).map(function (k) { return h("option", { value: k, selected: (s.channel || "whatsapp") === k ? "selected" : null }, chans[k]); }));
+    el.onchange = function () { s.channel = el.value; if (s.endpoint && !endpointFits(s.endpoint, el.value)) delete s.endpoint; dirty = true; status("Unsaved changes"); draw(); };
+    return el;
+  }
+  function endpointFits(id, ch) { var e = ((ROUTING && ROUTING.endpoints) || []).filter(function (x) { return x.id === id; })[0]; return !e || !ch || e.channels.indexOf(ch) >= 0; }
+  function pickEndpoint(s) {
+    var ch = s.type === "talk" ? (s.channel || "whatsapp") : null;
+    var eps = ((ROUTING && ROUTING.endpoints) || []).filter(function (e) { return e.status !== "gone" && (!ch || e.channels.indexOf(ch) >= 0); });
+    var el = h("select", null, [h("option", { value: "" }, "Default route")].concat(eps.map(function (e) { return h("option", { value: e.id, selected: s.endpoint === e.id ? "selected" : null }, e.name + " · " + e.channels.join(", ")); })));
+    if (s.endpoint && !eps.some(function (e) { return e.id === s.endpoint; })) el.append(h("option", { value: s.endpoint, selected: "selected" }, s.endpoint));
+    el.onchange = function () { if (el.value) s.endpoint = el.value; else delete s.endpoint; delete s.sumi_agent; dirty = true; status("Unsaved changes"); };
+    return el;
   }
   function fld(l, el, hint) { return h("label", { class: "fld" }, h("span", null, l), el, hint ? h("small", null, hint) : null); }
   function bind(o, k, ph, type) {

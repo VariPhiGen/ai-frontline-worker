@@ -47,6 +47,10 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - **Quality test:** 30 real tasks run as a test with nothing sent or changed, scored right-first-time with cost per task, so cheaper never quietly becomes worse.
 - **Workers never name the model behind them;** they speak only as themselves.
 
+**Integrations: connect once, channels set up automatically**
+- Each integration (SUMI, WhatsApp, Telegram, platform voice, more to come) is connected once and brings its endpoints. Routes are made automatically; a workflow that needs a channel nothing carries yet gets its agent made through the integration when a person approves it.
+- One router for every call and message: the most specific rule wins (worker, zone, purpose, language), and a refusing endpoint falls back to the next with the reason logged. Workers only carry an identity, sent as data, so one shared agent speaks as every worker.
+
 **Built in from VariPhi**
 - **VariPhi Vision VMS:** cameras, live stills the worker can look at, AI events, alerts (acknowledge, resolve, keep evidence), smart search of recorded video (people, vehicles, number plates, or a sentence), PTZ presets, sirens and lights, evidence exports. New VMS alerts start jobs.
 - **VariPhi Foundry:** your own AI models. Workers check a camera with a site model, read number plates, follow trainings (finished and failed ones land on the Desk), see why a model misses, export models, and start a training when a person approves. Workflow AI checks can score alerts with a Foundry model.
@@ -138,6 +142,8 @@ A new install has no systems connected, one example workflow (*Safety alert*) an
 
 | Control | Where |
 |---|---|
+| Integrations (connect once) and channels: Ready / Set up, advanced routing rules | Settings → Integrations; Settings → Channels and routing |
+| How a worker presents itself (name, intro, voice, signature) | Edit worker → Identity and reach |
 | Model per worker, background model, spending limits | Settings → Model; Settings → Agent → Model use (cost, cached share, rule closes) |
 | Voice engine (Whisper or IndicConformer), speech model, language, read-back, voice-note replies, PA system | Settings → Voice |
 | Playbooks and camera second opinions (Foundry model per alert type) | Settings → Playbooks |

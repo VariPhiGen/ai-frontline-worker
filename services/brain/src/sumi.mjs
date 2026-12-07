@@ -49,7 +49,9 @@ export class Sumi {
   async who(workerId) {
     const site = (await this.ctx.effectiveSite?.().catch(() => null)) ?? this.ctx.site;
     const w = workerId ? await this.ctx.agent?.worker(workerId).catch(() => null) : null;
-    return { worker_name: w?.name ?? "AI Frontline Worker", site_name: site?.site?.name ?? "" };
+    // The worker's identity (Edit worker → Identity) is what people see or hear, on every channel.
+    const id = workerId ? (await this.ctx.db.query(`SELECT * FROM worker_identity WHERE worker_id=$1`, [workerId]).catch(() => ({ rows: [] }))).rows[0] : null;
+    return { worker_name: id?.persona || w?.name || "AI Frontline Worker", site_name: site?.site?.name ?? "" };
   }
 
   async api(path, { method = "GET", body, idem, cfg } = {}) {
@@ -141,34 +143,28 @@ export class Sumi {
     return { id: conv.id, status: conv.status ?? "dispatched" };
   }
 
-  /** WhatsApp or email through the SUMI omni agent (it picks the channel the case needs). */
-  async message({ channel, phone, email, name, message, language, event_id, followup_id, worker, wait_id, agent: choice }) {
+  /**
+   * WhatsApp, SMS, email or RCS through the endpoint the router chose: one of SUMI's channel agents
+   * (a conversation started by that agent) or its omni agent (a case; SUMI picks the channel).
+   */
+  async message({ channel, phone, email, name, message, language, event_id, followup_id, worker, wait_id, via }) {
     const c = await this.cfg();
-    // The worker's own agent for this channel (WhatsApp, SMS, email, RCS), when it has one.
-    const own = await this.ctx.sumiAgents?.resolve(worker, channel, language, choice && !String(choice).startsWith("agt_") ? choice : "own", { fallback: false }).catch(() => null);
-    if (own?.agent_id) {
-      const to = channel === "email" ? email : e164(phone, c.country_code || "91");
-      if (!to) throw Object.assign(new Error(`${name ?? "This person"} has no ${channel === "email" ? "email" : "phone number"} for SUMI`), { status: 422 });
-      const x = { name, message, language, event_id, followup_id, phone: to, ...(await this.who(worker)) };
-      try {
-        const variables = await this.ctx.sumiAgents.variables(own, x);
-        const conv = await this.api("/conversations", { method: "POST", body: { agent_id: own.agent_id, phone_number: to, ...(channel === "email" ? { email: to } : {}), ...(Object.keys(variables).length ? { variables } : {}) } });
-        await this.track(conv.id, { channel, person: name ?? to, followup_id, event_id, worker, message, wait_id, agent_id: own.agent_id });
-        return { id: conv.id, status: conv.status ?? "dispatched", via: own.agent_id };
-      } catch (e) {
-        if (!c.omni_agent_id || e.status === 401 || e.status === 403) throw e;
-        await activity(this.ctx.db, worker ?? null, "sumi", `SUMI did not start a ${channel} conversation from ${own.agent_name ?? own.agent_id} (${e.message}); sent through the omni agent instead`);
-      }
+    if (!via?.agent_id) throw Object.assign(new Error("SUMI message needs an endpoint (Settings → Channels and routing)"), { status: 422 });
+    const to = channel === "email" ? email : e164(phone, c.country_code || "91");
+    if (!to) throw Object.assign(new Error(`${name ?? "This person"} has no ${channel === "email" ? "email" : "phone number"} for SUMI`), { status: 422 });
+    const x = { name, message, language, event_id, followup_id, phone: to, ...(await this.who(worker)) };
+    if (via.kind === "agent") {
+      const row = (await this.ctx.db.query(`SELECT * FROM sumi_agents WHERE agent_id=$1 LIMIT 1`, [via.agent_id]).catch(() => ({ rows: [] }))).rows[0];
+      const variables = await this.ctx.sumiAgents.variables(row ?? { agent_id: via.agent_id, managed: true }, x);
+      const conv = await this.api("/conversations", { method: "POST", body: { agent_id: via.agent_id, phone_number: to, ...(channel === "email" ? { email: to } : {}), ...(Object.keys(variables).length ? { variables } : {}) } });
+      await this.track(conv.id, { channel, person: name ?? to, followup_id, event_id, worker, message, wait_id, agent_id: via.agent_id });
+      return { id: conv.id, status: conv.status ?? "dispatched" };
     }
-    const ag = await this.ctx.sumiAgents?.resolve(worker, "omni", language, choice && choice.startsWith?.("agt_") ? "own" : choice).catch(() => null);
-    if (ag?.agent_id) c.omni_agent_id = ag.agent_id;
-    if (!c.omni_agent_id) throw Object.assign(new Error(`SUMI ${channel} needs an omni agent: pick one in Settings → Integrations → SUMI`), { status: 422 });
-    const customer = channel === "email" ? (email ? { email } : null) : (e164(phone, c.country_code || "91") ? { phone: e164(phone, c.country_code || "91") } : null);
-    if (!customer) throw Object.assign(new Error(`${name ?? "This person"} has no ${channel === "email" ? "email" : "phone number"} for SUMI`), { status: 422 });
-    const r = await this.api(`/omni-agents/${encodeURIComponent(c.omni_agent_id)}/cases`, { method: "POST",
+    const customer = channel === "email" ? { email: to } : { phone: to };
+    const r = await this.api(`/omni-agents/${encodeURIComponent(via.agent_id)}/cases`, { method: "POST",
       body: { customer, variables: { name: name ?? "", message, language: language ?? "", ...(await this.who(worker)) }, payload: { channel, message, event_id, followup_id }, ...(followup_id ? { case_key: `${followup_id}-${Date.now()}` } : {}) } });
     const id = r.id ?? r.case_id;
-    await this.track(id, { channel, person: name ?? customer.phone ?? customer.email, followup_id, event_id, worker, message, omni: true, wait_id });
+    await this.track(id, { channel, person: name ?? to, followup_id, event_id, worker, message, omni: true, wait_id });
     return { id, status: r.status ?? "open" };
   }
 

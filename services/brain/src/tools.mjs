@@ -17,8 +17,8 @@ const MAX_RESULT = 12000;
 
 /** Tool groups each kind of worker gets when its "tools" list is empty. */
 export const KIND_TOOLS = {
-  brain: ["voice", "code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors", "foundry"],
-  manager: ["code", "reports", "web", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines", "foundry"],
+  brain: ["integrations", "voice", "code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors", "foundry"],
+  manager: ["integrations", "code", "reports", "web", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines", "foundry"],
   follow_up: ["code", "reports", "enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
   watch: ["voice", "code", "reports", "enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups", "foundry"],
   inspector: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "training", "foundry"]
@@ -55,6 +55,7 @@ export const GROUPS = {
   code: "Run Python on the platform sandbox (data, charts, files)",
   reports: "Make Excel, Word, PDF and PowerPoint reports",
   knowledge: "Search the site's SOPs and manuals",
+  integrations: "Set up channels and routing (which integration carries calls and messages)",
   voice: "Spoken PA announcements in the site's language"
 };
 
@@ -284,7 +285,9 @@ function builtins(ctx) {
       name: "workflow_check", group: "workflows", title: "Check a workflow", safe_for_outside: true,
       description: "Checks a draft workflow spec without saving: structure, unreachable steps, wrong outcomes, missing fields, devices only a person may switch, unknown roles. Fix every error, then propose it.",
       input_schema: S({ spec: { type: "object" } }, ["spec"]),
-      run: async (i) => { const r = await ctx.kit.check(i.spec); return { ok: r.ok, errors: r.errors, warnings: r.warnings, version: r.version, new_workflow: r.new_workflow }; }
+      run: async (i) => { const r = await ctx.kit.check(i.spec); const need = await ctx.router?.needs(r.spec ?? i.spec).catch(() => []) ?? [];
+        return { ok: r.ok, errors: r.errors, warnings: r.warnings, version: r.version, new_workflow: r.new_workflow,
+          channels: need.length ? need.map((n) => n.can_make ? `${n.channel}${n.language ? ` (${n.language})` : ""}: no agent yet; one will be made in ${n.by} when the change is approved` : `${n.channel}: no integration can carry it; tell the person to connect one`) : undefined }; }
     },
     {
       name: "proposal_get", group: "workflows", title: "Read a proposed change", safe_for_outside: true,
@@ -403,6 +406,48 @@ function builtins(ctx) {
       description: "Searches the site's own documents (SOPs, manuals, permits, safety rules) and returns the best passages with document names. Use it whenever a procedure or rule is needed; quote what it returns.",
       input_schema: S({ q: str("what to look for, e.g. 'conveyor lockout procedure'"), limit: { type: "integer", description: "passages, default 4" } }, ["q"]),
       run: async (i) => ctx.knowledge.search(i.q, { limit: i.limit })
+    },
+    // Channels and routing (set up by chat)
+    {
+      name: "channels_overview", group: "integrations", title: "Channels and routing",
+      description: "Shows connected integrations, their endpoints (SUMI agents and omni agent, WhatsApp number, Telegram bot, PA voice) and the routing table: which endpoints carry each channel, language, purpose, zone or worker, in order. Call channels_sync first if an integration was just connected.",
+      input_schema: S({}),
+      run: async () => { const o = await ctx.router.overview(); return { connectors: o.connectors, endpoints: o.endpoints.map((e) => ({ id: e.id, name: e.name, channels: e.channels, status: e.status, health: e.health })), routes: o.routes.map((r) => ({ id: r.id, channel: r.channel, language: r.language, purpose: r.purpose, zone: r.zone, worker: r.worker, endpoints: r.endpoints, enabled: r.enabled })) }; }
+    },
+    {
+      name: "channels_sync", group: "integrations", title: "Refresh endpoints",
+      description: "Reads the endpoints every connected integration offers (for SUMI: its agents and omni agent) into the channel list.",
+      input_schema: S({}), run: async () => (await ctx.router.sync()).map((e) => ({ id: e.id, name: e.name, channels: e.channels, status: e.status }))
+    },
+    {
+      name: "channel_route_set", group: "integrations", title: "Set a route", write: true,
+      description: "Adds or changes a routing rule: for a channel (call, whatsapp, telegram, sms, email, rcs, pa), optionally only a language, purpose (safety, ask, approval, chase…), zone or worker, the endpoints to try in order (first choice, then fallbacks). Leave the optional fields empty for the site default. Endpoint ids come from channels_overview. Needs a person's approval.",
+      input_schema: S({ channel: str("call | whatsapp | telegram | sms | email | rcs | pa"), endpoints: { type: "array", items: { type: "string" }, description: "endpoint ids in order" },
+        language: str("e.g. hi (optional)"), purpose: str("optional"), zone: str("optional"), worker: str("worker id (optional)"), id: { type: "integer", description: "route id to change (optional)" }, enabled: { type: "boolean" } }, ["channel", "endpoints"]),
+      run: async (i, c) => ctx.router.setRoute(i, c.author ?? c.worker?.id)
+    },
+    {
+      name: "channel_route_delete", group: "integrations", title: "Remove a route", write: true,
+      description: "Removes a routing rule by id. Needs a person's approval.", input_schema: S({ id: { type: "integer" } }, ["id"]),
+      run: async (i) => ctx.router.deleteRoute(i.id)
+    },
+    {
+      name: "channel_explain", group: "integrations", title: "Which endpoint would be used",
+      description: "Says which endpoint a call or message would go through, and the fallbacks, for a channel, language, purpose, zone and worker. Sends nothing.",
+      input_schema: S({ channel: str("call | whatsapp | telegram | sms | email | rcs | pa"), language: str("optional"), purpose: str("optional"), zone: str("optional"), worker: str("optional") }, ["channel"]),
+      run: async (i) => ctx.router.explain(i)
+    },
+    {
+      name: "channel_ensure", group: "integrations", title: "Set up a channel", write: true,
+      description: "Makes sure calls or messages on a channel (call, whatsapp, sms, email, rcs, pa) can go out, optionally in one language: uses an agent that already serves it, otherwise makes one through the connected integration (SUMI) and routes the channel to it. Nobody fills routes by hand. Workflow changes do this by themselves when approved, so use it only when asked to set up a channel. Needs a person's approval.",
+      input_schema: S({ channel: str("call | whatsapp | sms | email | rcs | pa"), language: str("e.g. hi (optional)") }, ["channel"]),
+      run: async (i, c) => ctx.router.ensure({ channel: i.channel, language: i.language, by: c.author })
+    },
+    {
+      name: "channel_agent_make", group: "integrations", title: "Make a shared SUMI agent", write: true,
+      description: "Makes one shared agent in SUMI for a channel (call, whatsapp, sms, email, rcs) and language from the platform's template; it speaks as whichever worker sends (the worker's name and persona are filled on every call or message). Returns its endpoint id for channel_route_set. Needs a person's approval.",
+      input_schema: S({ channel: str("call | whatsapp | sms | email | rcs"), language: str("e.g. hi, or * for the worker's languages"), persona: str("optional name it presents"), gender: str("female | male (calls)") }, ["channel"]),
+      run: async (i, c) => { const r = await ctx.router.connectors.sumi.provision({ channel: i.channel, language: i.language ?? "*", persona: i.persona, gender: i.gender, by: c.author }); await ctx.router.sync(); return { ...r, endpoint: `sumi:${r.agent_id}` }; }
     },
     // Voice
     {
@@ -942,7 +987,8 @@ const HINTS = {
   team: ["ask", "teammate", "hand over", "handoff"], workers: ["worker", "create worker", "new worker"], memory: ["remember", "recall", "forget", "know"],
   enterprise: ["job", "alert", "status", "today", "open", "incident", "history", "dashboard"],
   knowledge: ["sop", "procedure", "manual", "how to", "how do", "rule", "policy", "permit", "lockout", "loto", "checklist", "standard"],
-  voice: ["announce", "announcement", "pa", "speaker", "siren", "loudspeaker"]
+  voice: ["announce", "announcement", "pa", "speaker", "siren", "loudspeaker"],
+  integrations: ["route", "routing", "channel", "integration", "endpoint", "sumi agent", "fallback", "connector"]
 };
 export function pickTools(tools, text, max = 14) {
   if (tools.length <= max) return tools;

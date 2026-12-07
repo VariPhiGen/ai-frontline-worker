@@ -188,6 +188,9 @@ export class Proposals {
       const c = await this.ctx.kit.check(spec);
       if (!c.ok) throw err(422, `This workflow would not run yet: ${c.errors.join("; ")}`);
       spec = c.spec; warnings = c.warnings; workflow_id = spec.workflow_id;
+      // Channels its steps need that nothing carries yet: made on approval through the integration (e.g. a SUMI agent).
+      const need = await this.ctx.router?.needs(spec).catch(() => []) ?? [];
+      for (const n of need) warnings.push(n.can_make ? `on approval, a ${n.by} agent for ${n.channel}${n.language ? ` (${n.language})` : ""} will be made, as none exists yet` : `nothing can carry ${n.channel} yet: connect an integration for it`);
       if (warnings.length) detail = [detail, "Note: " + warnings.join("; ")].filter(Boolean).join("\n");
     }
     const id = await nextId(this.ctx.db, "brain_proposals", "PR");
@@ -214,14 +217,23 @@ export class Proposals {
     if (!p) throw err(404, `proposal ${id} not found`);
     if (p.status !== "open") throw err(409, `${id} is already ${p.status}`);
     let status = decision === "accept" ? "accepted" : "rejected", saved = null;
+    let channels = [];
     if (status === "accepted" && p.spec) {
       const { el } = await import("./clients.mjs");
-      saved = await el("/api/workflows", "POST", { spec: p.spec, note: `${p.id}: ${p.title}`, by });
+      // Make whatever the new steps need to reach people (an agent per channel), and put it on the steps.
+      const spec = typeof p.spec === "string" ? JSON.parse(p.spec) : p.spec;
+      for (const n of (await this.ctx.router?.needs(spec).catch(() => [])) ?? []) {
+        const r = await this.ctx.router.ensure({ channel: n.channel, language: n.language, by }).catch((e) => ({ endpoint: null, note: e.message }));
+        channels.push({ channel: n.channel, language: n.language, ...r });
+        if (r.endpoint) for (const s of spec.steps) if (s.type === "talk" && (s.channel || "whatsapp") === n.channel && !s.endpoint) s.endpoint = r.endpoint;
+        await activity(this.ctx.db, p.worker_id, "channels", r.endpoint ? `${p.id}: ${n.channel}${n.language ? ` (${n.language})` : ""} goes through ${r.name ?? r.endpoint}${r.created ? " (made now)" : ""}` : `${p.id}: ${n.channel}: ${r.note}`);
+      }
+      saved = await el("/api/workflows", "POST", { spec, note: `${p.id}: ${p.title}`, by });
       status = "applied";
     }
     await this.ctx.db.query(`UPDATE brain_proposals SET status=$2, decided_by=$3, decided_at=now() WHERE id=$1`, [id, status, by]);
     if (status !== "rejected") await this.ctx.db.query(`INSERT INTO brain_memories (worker_id, kind, text, source, created_by) VALUES ('*','lesson',$1,'proposal',$2)`, [`${p.title}: ${p.detail}`.slice(0, 2000), by]);
     await activity(this.ctx.db, p.worker_id, "proposal", `${id} ${status} by ${by}`, { id });
-    return { id, status, saved };
+    return { id, status, saved, channels };
   }
 }

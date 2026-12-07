@@ -277,9 +277,7 @@ CREATE TABLE IF NOT EXISTS desk_lessons (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS desk_reports (key text PRIMARY KEY, at timestamptz NOT NULL DEFAULT now());
--- Voice: cloud speech use (local engines are free) and PA announcement clips.
-CREATE TABLE IF NOT EXISTS voice_usage (id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), engine text NOT NULL, kind text NOT NULL, units double precision, inr double precision);
-CREATE INDEX IF NOT EXISTS voice_usage_at ON voice_usage (at);
+-- Voice: PA announcement clips (kept 7 days).
 CREATE TABLE IF NOT EXISTS voice_clips (id text PRIMARY KEY, type text, audio bytea, text text, created_at timestamptz NOT NULL DEFAULT now());
 -- Quality test set: each run of the 30 tasks, with right-first-time and cost per task.
 CREATE TABLE IF NOT EXISTS eval_runs (id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), by_who text, model text, status text NOT NULL DEFAULT 'running',
@@ -339,6 +337,17 @@ CREATE TABLE IF NOT EXISTS sumi_agents (
   PRIMARY KEY (worker_id, kind, language)
 );
 ALTER TABLE sumi_agents ADD COLUMN IF NOT EXISTS options jsonb;
+-- Channels and routing: endpoints from connected integrations, one routing table, every delivery attempt.
+CREATE TABLE IF NOT EXISTS channel_endpoints (id text PRIMARY KEY, connector text NOT NULL, vendor_id text, name text, channels text[] NOT NULL DEFAULT '{}',
+  languages text[] NOT NULL DEFAULT '{}', kind text, status text NOT NULL DEFAULT 'live', health text, health_at timestamptz, health_note text, synced_at timestamptz);
+CREATE TABLE IF NOT EXISTS channel_routes (id bigserial PRIMARY KEY, channel text NOT NULL, language text, purpose text, zone text, worker text,
+  endpoints text[] NOT NULL DEFAULT '{}', priority int NOT NULL DEFAULT 0, enabled boolean NOT NULL DEFAULT true, note text, updated_by text, updated_at timestamptz NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS channel_routes_key ON channel_routes (channel, (coalesce(language,'')), (coalesce(purpose,'')), (coalesce(zone,'')), (coalesce(worker,'')));
+CREATE TABLE IF NOT EXISTS channel_deliveries (id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), channel text, endpoint text, worker text, person text, event_id text,
+  status text, vendor_ref text, reason text);
+CREATE INDEX IF NOT EXISTS channel_deliveries_at ON channel_deliveries (at);
+-- How a worker presents itself on every channel (sent to the endpoint as data).
+CREATE TABLE IF NOT EXISTS worker_identity (worker_id text PRIMARY KEY, persona text, about text, voice_gender text, voice text, signature text, updated_by text, updated_at timestamptz NOT NULL DEFAULT now());
 
 CREATE TABLE IF NOT EXISTS brain_proposals (
   id text PRIMARY KEY,

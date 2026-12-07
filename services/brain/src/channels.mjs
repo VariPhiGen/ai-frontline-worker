@@ -2,11 +2,9 @@
 import { maskIds, scrubTerms, hideModels } from "./extras.mjs";
 import { allows } from "./people.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { mod } from "./clients.mjs";
 import { activity } from "./db.mjs";
 import { speaker } from "./voice.mjs";
 
-const chunks = (t, n) => { const out = []; for (let i = 0; i < t.length; i += n) out.push(t.slice(i, i + n)); return out.length ? out : [""]; };
 const WA = (c) => (c.api_base || process.env.WHATSAPP_API_BASE || "https://graph.facebook.com").replace(/\/+$/, "");
 const TG = () => (process.env.TELEGRAM_API_BASE || "https://api.telegram.org").replace(/\/+$/, "");
 const plain = (t) => String(t).replace(/\*\*(.+?)\*\*/g, "$1").replace(/`{3}[\s\S]*?`{3}/g, (m) => m.replace(/`/g, "")).replace(/`/g, "");
@@ -26,8 +24,7 @@ export class Channels {
   }
 
   // ── Sending ─────────────────────────────────────────────
-  async send({ channel, to, text, language, event_id, followup_id, from, as, wait_id, agent }) {
-    const c = await this.cfg();
+  async send({ channel, to, text, language, event_id, followup_id, from, as, wait_id, agent, endpoint, purpose, zone, question, answers, code }) {
     text = plain(text);
     // A name from the People directory: use that person's own number, chat id or email.
     const person = to && !/^[-+\d\s]+$/.test(String(to)) ? await this.ctx.people?.get(to).catch(() => null) : null;
@@ -49,55 +46,12 @@ export class Channels {
       await activity(this.ctx.db, worker ?? null, "sent", `${channel} to ${person?.name ?? to}`, { to: person?.name ?? String(to), channel });
     }
     if (person && !allows(person, worker)) throw Object.assign(new Error(`${person.name} is not reachable by this worker. Change it in People → Who can reach them.`), { status: 403 });
-    if (person) {
-      language ??= person.language ?? undefined;
-      if (channel === "telegram" && person.telegram) to = person.telegram;
-      else if (channel === "whatsapp" && c.whatsapp.token && c.whatsapp.phone_id && (person.whatsapp || person.phone)) to = person.whatsapp || person.phone;
-      else if (["whatsapp", "call", "email"].includes(channel) && (await this.ctx.sumi?.ready())) {
-        // SUMI built in: a call by the SUMI agent, or WhatsApp / email through its omni agent.
-        const x = { name: person.name, phone: channel === "whatsapp" ? (person.whatsapp || person.phone) : (person.phone || person.whatsapp), email: person.email,
-          message: text, language: language ?? "hi", event_id, followup_id, worker, from: from?.name, wait_id, agent };
-        const r = channel === "call" ? await this.ctx.sumi.call(x) : await this.ctx.sumi.message({ ...x, channel });
-        return { sent: true, via: `sumi:${channel}`, to: person.name, conversation_id: r.id };
-      }
-      else if (["whatsapp", "call", "email"].includes(channel)) {
-        const path = channel === "email" ? "/email" : `/${channel}`;
-        if (channel === "email" && !person.email) throw new Error(`${person.name} has no email in People`);
-        const body = channel === "email" ? { to: person.email, subject: `From ${from?.name ?? "AI Frontline Worker"}`, message: text, followup_id }
-          : { to: person.name, phone: channel === "whatsapp" ? (person.whatsapp || person.phone) : (person.phone || person.whatsapp), language: language ?? "hi", message: text, event_id, followup_id, worker };
-        const r = await mod(this.ctx.site, "sumi", path, "POST", body);
-        return { sent: true, via: `sumi:${channel}`, to: person.name, conversation_id: r.conversation_id ?? r.id };
-      }
-    }
-    if (channel === "telegram") {
-      if (!c.telegram.token) throw new Error("Telegram is not set up (Settings → Integrations)");
-      const chatId = await this.resolve("telegram", to);
-      for (const part of chunks(text, 3900)) await this.telegram("sendMessage", { chat_id: chatId, text: part });
-      return { sent: true, via: "telegram", to: chatId };
-    }
-    if (channel === "whatsapp" && c.whatsapp.token && c.whatsapp.phone_id) {
-      const number = await this.resolve("whatsapp", to).catch(() => null);
-      if (number && /^\+?\d{8,15}$/.test(number.replace(/[\s-]/g, ""))) {
-        const ids = [];
-        for (const part of chunks(text, 4000)) ids.push(await this.whatsapp(number.replace(/[^\d]/g, ""), part));
-        return { sent: true, via: "whatsapp", to: number, message_ids: ids };
-      }
-    }
-    if (["whatsapp", "call", "email"].includes(channel) && (await this.ctx.sumi?.ready())) {
-      const email = channel === "email" ? String(to) : undefined;
-      const x = { name: /^[-+\d\s]+$/.test(String(to)) ? undefined : String(to), phone: /^[-+\d\s]+$/.test(String(to)) ? String(to) : undefined, email,
-        message: text, language: language ?? "hi", event_id, followup_id, worker, from: from?.name };
-      if (!x.phone && !x.email) throw Object.assign(new Error(`${to} is not in People and is not a phone number. Add them in People, or give a number (+91…).`), { status: 422 });
-      const r = channel === "call" ? await this.ctx.sumi.call(x) : await this.ctx.sumi.message({ ...x, channel });
-      return { sent: true, via: `sumi:${channel}`, to, conversation_id: r.id };
-    }
-    if (["whatsapp", "call", "email"].includes(channel)) {
-      const path = channel === "email" ? "/email" : `/${channel}`;
-      const body = channel === "email" ? { to, subject: `From ${from?.name ?? "AI Frontline Worker"}`, message: text } : { to, language: language ?? "hi", message: text, event_id, followup_id, worker };
-      const r = await mod(this.ctx.site, "sumi", path, "POST", body);
-      return { sent: true, via: `sumi:${channel}`, to, conversation_id: r.conversation_id ?? r.id };
-    }
-    throw new Error(`unknown channel ${channel}`);
+    // Channels and routing: the route for this channel picks the endpoint (SUMI agent, WhatsApp number, bot…),
+    // trying the next one if it refuses. Integrations are connected once; routes are made automatically.
+    const ep = endpoint || (agent && !["own", "shared", "auto"].includes(agent) ? `sumi:${agent}` : undefined);
+    const r = await this.ctx.router.deliver({ channel, to, person, text, language: language ?? person?.language, event_id, followup_id, worker, from, wait_id, purpose, zone, endpoint: ep, shared: agent === "shared", question, answers, code });
+    if (r) return r;
+    throw Object.assign(new Error(`Nothing carries ${channel} yet. Ask a worker to set it up, or use Set up in Settings → Channels and routing.`), { status: 422 });
   }
 
   /** A question with answer buttons (WhatsApp reply buttons, Telegram inline buttons). Each button carries the question's code. */

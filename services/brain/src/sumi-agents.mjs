@@ -137,7 +137,8 @@ export class SumiAgents {
     const languages = lang !== "*" ? [lang] : (worker.languages?.length ? worker.languages : ["hi", "en"]);
     const name = `${worker.name} · ${ch.label}${lang !== "*" ? ` · ${langName(lang)}` : ""} · ${site.site?.name ?? "AFW"}`.slice(0, 80);
     const options = { persona: persona || undefined, gender: gender || undefined, greeting: greeting || undefined, purpose: purpose || undefined, instructions: instructions || undefined, inbound: inbound ?? undefined, voice_id: voice_id || undefined };
-    const prompt = agentPrompt(worker, site, lang, { channel, persona, purpose, instructions });
+    // A shared agent speaks as whichever worker sends: its name is filled on every call or message.
+    const prompt = agentPrompt(worker, site, lang, { channel, persona: persona || (worker.id === "*" ? "{{worker_name}}" : undefined), purpose, instructions });
     const b = this.createBody({ name, persona: persona || worker.name, prompt, languages, voice_id, channel, greeting, inbound });
     if (gender) b.config = { ...(b.config ?? {}), persona_gender: gender };
     const old = (await this.db.query(`SELECT * FROM sumi_agents WHERE worker_id=$1 AND kind=$2 AND language=$3`, [worker.id, channel, lang])).rows[0];
@@ -168,6 +169,7 @@ export class SumiAgents {
     } else note = (r.blockers ?? []).map((x) => `${x.message ?? x.code}${x.fix ? ` (${x.fix})` : ""}`).join("; ") || "SUMI says it is not ready to publish";
     this.ctx.sumi.agentVars.delete(agentId);
     await this.db.query(`UPDATE sumi_agents SET status=$4, note=$5, updated_at=now() WHERE worker_id=$1 AND kind=$6 AND language=$2 AND agent_id=$3`, [worker.id, lang, agentId, status, note, channel]);
+    if (status === "published") await this.ctx.router?.workerAgent({ worker: worker.id, kind: channel, language: lang, agent_id: agentId, name }).catch(() => {});
     await activity(this.db, worker.id === "*" ? null : worker.id, "sumi", `${status === "published" ? "SUMI agent ready" : "SUMI agent saved as a draft"}: ${name}${note ? ` (${note})` : ""}`, { agent_id: agentId });
     return { worker_id: worker.id, channel, agent_id: agentId, name, language: lang, status, note, needs: status === "published" ? null : ch.needs };
   }
@@ -232,12 +234,14 @@ export class SumiAgents {
     if (!["omni", ...Object.keys(CHANNELS)].includes(kind)) throw Object.assign(new Error(`kind is one of omni, ${Object.keys(CHANNELS).join(", ")}`), { status: 400 });
     if (workerId !== "*") await this.ctx.agent.worker(workerId);
     await this.save({ worker_id: workerId, kind, language: String(language || "*").toLowerCase(), agent_id, agent_name: agent_name ?? agent_id, managed: false, status: "linked", mapping, by });
+    if (workerId !== "*") await this.ctx.router?.workerAgent({ worker: workerId, kind, language: String(language || "*").toLowerCase(), agent_id, name: agent_name }).catch(() => {});
     await activity(this.db, workerId === "*" ? null : workerId, "sumi", `SUMI ${CHANNELS[kind]?.label ?? "WhatsApp/email (omni)"} agent linked: ${agent_name ?? agent_id}`, { agent_id });
     return { ok: true };
   }
 
   async unlink(workerId, kind, language) {
     await this.db.query(`DELETE FROM sumi_agents WHERE worker_id=$1 AND kind=$2 AND language=$3`, [workerId, kind, String(language || "*").toLowerCase()]);
+    await this.ctx.router?.workerAgent({ worker: workerId, kind, language: String(language || "*").toLowerCase(), agent_id: null }).catch(() => {});
     return { ok: true };
   }
 

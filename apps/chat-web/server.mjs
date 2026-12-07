@@ -293,14 +293,17 @@ pass("GET", "/approvals"); pass("POST", "/approvals/:id", { adminOnly: true });
 pass("GET", "/desk/board"); pass("GET", "/desk/cases"); pass("POST", "/desk/cases"); pass("GET", "/desk/cases/:id"); pass("POST", "/desk/cases/:id/:action");
 pass("GET", "/desk/waits"); pass("POST", "/desk/waits/:id/answer"); pass("GET", "/desk/lessons"); pass("POST", "/desk/lessons/:id", { adminOnly: true });
 pass("POST", "/samples", { adminOnly: true });
-pass("GET", "/sumi/agents", { adminOnly: true }); pass("GET", "/sumi/channels"); pass("GET", "/sumi/voices", { adminOnly: true }); pass("GET", "/sumi/workers"); pass("GET", "/workers/:id/sumi");
-pass("POST", "/workers/:id/sumi/create", { adminOnly: true }); pass("PUT", "/workers/:id/sumi/link", { adminOnly: true });
-pass("DELETE", "/workers/:id/sumi/:kind/:language", { adminOnly: true }); pass("POST", "/workers/:id/sumi/preview"); pass("GET", "/connected"); pass("GET", "/usage/stats");
+   
+ 
+  pass("GET", "/connected"); pass("GET", "/usage/stats");
 // Voice, playbooks, quality test, documents.
-pass("GET", "/voice/status"); pass("POST", "/voice/command"); pass("POST", "/voice/announce", { adminOnly: true });
+pass("GET", "/channels/overview"); pass("POST", "/channels/sync", { adminOnly: true }); pass("PUT", "/channels/routes", { adminOnly: true }); pass("DELETE", "/channels/routes/:id", { adminOnly: true });
+pass("POST", "/channels/explain"); pass("POST", "/channels/ensure", { adminOnly: true }); pass("POST", "/channels/provision", { adminOnly: true });
+pass("GET", "/workers/:id/identity"); pass("PUT", "/workers/:id/identity", { adminOnly: true }); pass("GET", "/workers/:id/reach");
+pass("GET", "/voice/status");  
 pass("GET", "/playbooks"); pass("POST", "/playbooks/:id/install", { adminOnly: true });
-pass("GET", "/quality/tasks"); pass("GET", "/quality/runs"); pass("GET", "/quality/runs/:id"); pass("POST", "/quality/runs", { adminOnly: true });
-pass("GET", "/knowledge"); pass("GET", "/knowledge/search"); pass("POST", "/knowledge", { adminOnly: true }); pass("DELETE", "/knowledge/:id", { adminOnly: true });
+ pass("GET", "/quality/runs"); pass("GET", "/quality/runs/:id"); pass("POST", "/quality/runs", { adminOnly: true });
+pass("GET", "/knowledge");  pass("POST", "/knowledge", { adminOnly: true }); pass("DELETE", "/knowledge/:id", { adminOnly: true });
 // Raw bodies: audio in (voice turn), audio out (speech), files in (documents).
 app.addContentTypeParser(/^(audio\/.*|video\/webm|application\/octet-stream)/, { parseAs: "buffer", bodyLimit: 25 * 1024 * 1024 }, (_req, body, done) => done(null, body));
 const rawPass = (method, path, { adminOnly = false, timeout = 120000 } = {}) => app.route({
@@ -338,7 +341,6 @@ pass("GET", "/live/link", { adminOnly: true });
 pass("GET", "/reviews"); pass("POST", "/reviews/:id"); pass("GET", "/models");
 pass("GET", "/people"); pass("GET", "/people/meta"); pass("PUT", "/people/:id", { adminOnly: true }); pass("DELETE", "/people/:id", { adminOnly: true });
 pass("POST", "/people/import", { adminOnly: true }); pass("POST", "/people/:id/contact");
-
 pass("GET", "/integrations", { adminOnly: true }); pass("POST", "/integrations/test", { adminOnly: true });
 pass("PUT", "/integrations/connectors/:id", { adminOnly: true }); pass("DELETE", "/integrations/connectors/:id", { adminOnly: true });
 pass("POST", "/integrations/connectors/:id/signin", { adminOnly: true }); pass("POST", "/integrations/connectors/:id/signout", { adminOnly: true });

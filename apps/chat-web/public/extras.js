@@ -24,13 +24,13 @@
       }).catch(function (e) { status.textContent = e.message; });
     }
     check();
-    var on = check0(v.enabled !== false, "Voice on (the Voice button in the chat, WhatsApp and Telegram voice notes)");
+    var on = check(v.enabled !== false, "Voice on (the Voice button in the chat, WhatsApp and Telegram voice notes)");
     var stt = sel(v.stt.engine || "whisper", [["whisper", "Whisper"], ["indic", "IndicConformer (22 Indian languages; needs VOICE_WITH_INDIC=1)"]]);
     var model = sel(v.stt.model || "", [["", "As set on the server (WHISPER_MODEL)"], ["small", "small: quick on a laptop"], ["large-v3-turbo", "large-v3-turbo: most accurate, best with a GPU"], ["tiny", "tiny: fastest, rough"]]);
     var lang = sel(v.stt.language || "auto", [["auto", "Detect"], ["hi", "Hindi"], ["en", "English"], ["mr", "Marathi"], ["gu", "Gujarati"], ["ta", "Tamil"], ["te", "Telugu"], ["kn", "Kannada"], ["bn", "Bengali"], ["pa", "Punjabi"], ["or", "Odia"], ["ml", "Malayalam"]]);
-    var readback = check0(v.readback !== false, "Read back actions and wait for \"yes\" (recommended: speech can be misheard)");
-    var replies = check0(!!v.voice_replies, "Reply to WhatsApp and Telegram voice notes with a voice note too");
-    var typed = check0(!!v.commands_in_text, "Also answer typed commands (\"read my alerts\") by rule, without AI");
+    var readback = check(v.readback !== false, "Read back actions and wait for \"yes\" (recommended: speech can be misheard)");
+    var replies = check(!!v.voice_replies, "Reply to WhatsApp and Telegram voice notes with a voice note too");
+    var typed = check(!!v.commands_in_text, "Also answer typed commands (\"read my alerts\") by rule, without AI");
     var paLang = inp(v.pa.language || "hi", "hi");
     var paUrl = inp(v.pa.url, "https://pa-gateway.local/announce (optional)");
     var paTok = inp(v.pa.token, "Bearer token (optional)", "password");
@@ -60,7 +60,6 @@
         h("div", { class: "fgrid" }, field("Language", paLang, "hi or en"), field("PA system address", paUrl, "Gets {zone, text, language, audio_url} as JSON."), field("PA token", paTok))),
       h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: function () { save("voice", collect()); } }, "Save voice settings")));
   }
-  function check0(onv, label) { return check(onv, label); }
 
   // ── Playbooks and camera second opinions ──
   function playbooks(S, save) {
@@ -163,5 +162,119 @@
       rows);
   }
 
-  window.AFWExtras = { voice: voice, playbooks: playbooks, quality: quality, documents: documents };
+  // ── Channels and routing ──
+  function channels() {
+    var wrap = h("div", { class: "stack" }, "Loading…");
+    var workers = [];
+    function load() {
+      Promise.all([api("GET", "/api/channels/overview"), api("GET", "/api/workers").catch(function () { return []; })]).then(function (x) { workers = x[1]; draw(x[0]); }).catch(function (e) { wrap.textContent = e.message; });
+    }
+    function draw(o) {
+      wrap.textContent = "";
+      var names = {}; o.endpoints.forEach(function (e) { names[e.id] = e.name; });
+      var sent = {}; (o.today || []).forEach(function (t) { sent[t.endpoint] = sent[t.endpoint] || {}; sent[t.endpoint][t.status] = t.n; });
+      // Integrations and what they deliver through
+      wrap.append(h("div", { class: "panel" }, h("h2", null, "Integrations and their endpoints"),
+        h("div", { class: "sub" }, "Connect integrations once in Settings → Integrations. Each brings endpoints: a SUMI agent or omni agent, a WhatsApp number, a Telegram bot, the PA voice. Routes below decide which carries each message."),
+        h("div", { class: "rows" }, o.connectors.map(function (c) {
+          var eps = o.endpoints.filter(function (e) { return e.connector === c.id && e.status !== "gone"; });
+          return h("div", { class: "rowi" }, h("span", { class: "chip " + (c.ready ? "ok" : "warn") }, c.ready ? "Connected" : "Not set up"),
+            h("div", { class: "grow" }, h("b", null, c.name), h("br"), h("small", { class: "muted" }, "Channels: " + c.channels.map(function (k) { return o.channels[k] || k; }).join(", ")),
+              eps.map(function (e) { var t = sent[e.id] || {}; return h("div", null, h("small", null, "• " + e.name + " · " + e.channels.map(function (k) { return o.channels[k] || k; }).join(", ") + (e.status === "draft" ? " · draft" : "") + (e.health === "down" ? " · last send failed: " + (e.health_note || "") : "") + (t.sent ? " · " + t.sent + " sent today" : ""), h("code", { class: "muted" }, "  " + e.id))); })));
+        })),
+        h("div", { class: "btns" }, h("button", { class: "btn", onclick: function (ev) { ev.target.textContent = "Refreshing…"; api("POST", "/api/channels/sync").then(load).catch(function (e) { toast(e.message, true); }); } }, "Refresh endpoints"))));
+      // Channels at a glance: what carries each one; one click sets up a missing one.
+      wrap.append(h("div", { class: "panel" }, h("h2", null, "Channels"),
+        h("div", { class: "sub" }, "Set up automatically: when a workflow change that needs a channel is approved, or when you ask a worker in chat (\"set up WhatsApp in Hindi\"), the platform uses an agent that already serves it or makes one through the integration."),
+        h("div", { class: "rows" }, (o.status || []).map(function (st) {
+          var ready = st.via.length > 0;
+          return h("div", { class: "rowi" }, h("span", { class: "chip " + (ready ? "ok" : "warn") }, ready ? "Ready" : "Not set up"),
+            h("div", { class: "grow" }, h("b", null, st.label), h("br"), h("small", { class: "muted" }, st.via.length ? "Through " + st.via.join(", then ") : st.can_make ? "An agent can be made through a connected integration" : "Connect an integration that offers it")),
+            !ready && st.can_make ? h("button", { class: "btn small", onclick: function (ev) {
+              ev.target.disabled = true; ev.target.textContent = "Setting up… (up to 30 s)";
+              api("POST", "/api/channels/ensure", { channel: st.channel }).then(function (r) { toast(r.endpoint ? st.label + " goes through " + (r.name || r.endpoint) + (r.created ? " (made now)" : "") : r.note, !r.endpoint); load(); }).catch(function (e) { toast(e.message, true); load(); });
+            } }, "Set up") : null);
+        }))));
+      // Routing table (advanced: set up automatically)
+      var eps = o.endpoints.filter(function (e) { return e.status !== "gone"; });
+      var rows = h("div", { class: "mdtable" }, h("table", null, h("thead", null, h("tr", null, ["Channel", "Only for", "Endpoints in order (first, then fallbacks)", ""].map(function (x) { return h("th", null, x); }))),
+        h("tbody", null, o.routes.map(function (r) {
+          var only = [r.language && "language " + r.language, r.purpose && "purpose " + r.purpose, r.zone && "zone " + r.zone, r.worker && "worker " + r.worker].filter(Boolean).join(", ") || "Everyone (default)";
+          return h("tr", null, h("td", null, o.channels[r.channel] || r.channel), h("td", null, only + (r.enabled ? "" : " · off")),
+            h("td", null, r.endpoints.map(function (e, i) { return (i ? " → " : "") + (names[e] || e); }).join("")),
+            h("td", null, h("button", { class: "copy", onclick: function () { edit(r); } }, "Edit"), " ", h("button", { class: "copy danger-t", onclick: function () { if (confirm("Remove this route?")) api("DELETE", "/api/channels/routes/" + r.id).then(load); } }, "Remove")));
+        }))));
+      var form = h("div");
+      function edit(r) {
+        r = r || { channel: "whatsapp", endpoints: [] };
+        var list = (r.endpoints || []).slice();
+        var ch = h("select", null, Object.keys(o.channels).map(function (k) { return h("option", { value: k, selected: k === r.channel ? "selected" : null }, o.channels[k]); }));
+        var lang = h("input", { type: "text", value: r.language || "", placeholder: "any" });
+        var purpose = h("input", { type: "text", value: r.purpose || "", placeholder: "any (e.g. safety, ask, approval)" });
+        var zone = h("input", { type: "text", value: r.zone || "", placeholder: "any" });
+        var wk = h("select", null, [h("option", { value: "" }, "Any worker")].concat(workers.map(function (w) { return h("option", { value: w.id, selected: w.id === r.worker ? "selected" : null }, w.name); })));
+        var chosen = h("div", { class: "rows" }), add = h("select");
+        var on = h("input", { type: "checkbox", checked: r.enabled !== false ? "checked" : null });
+        function fill() {
+          chosen.textContent = "";
+          list.forEach(function (id, i) {
+            chosen.append(h("div", { class: "rowi" }, h("b", null, (i + 1) + ". "), h("span", { class: "grow" }, names[id] || id),
+              i ? h("button", { class: "copy", type: "button", onclick: function () { list.splice(i - 1, 0, list.splice(i, 1)[0]); fill(); } }, "Up") : null,
+              h("button", { class: "copy danger-t", type: "button", onclick: function () { list.splice(i, 1); fill(); } }, "Remove")));
+          });
+          if (!list.length) chosen.append(h("small", { class: "muted" }, "Add at least one endpoint."));
+          add.textContent = "";
+          add.append(h("option", { value: "" }, "+ Add an endpoint for " + (o.channels[ch.value] || ch.value) + "…"));
+          eps.filter(function (e) { return e.channels.indexOf(ch.value) >= 0 && list.indexOf(e.id) < 0; }).forEach(function (e) { add.append(h("option", { value: e.id }, e.name)); });
+        }
+        add.onchange = function () { if (add.value) { list.push(add.value); fill(); } };
+        ch.onchange = function () { list = list.filter(function (id) { var e = eps.filter(function (x) { return x.id === id; })[0]; return e && e.channels.indexOf(ch.value) >= 0; }); fill(); };
+        fill();
+        form.textContent = "";
+        form.append(h("div", { class: "panel" }, h("h2", null, r.id ? "Change route" : "New route"),
+          h("div", { class: "fgrid" }, field("Channel", ch), field("Worker", wk, "Any = the site default"), field("Language", lang, "e.g. hi; empty = any"), field("Purpose", purpose), field("Zone", zone)),
+          h("b", null, "Endpoints, first choice first"), chosen, add,
+          h("label", { class: "check" }, on, h("span", null, "Route on")),
+          h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: function () {
+            api("PUT", "/api/channels/routes", { id: r.id, channel: ch.value, language: lang.value.trim() || null, purpose: purpose.value.trim() || null, zone: zone.value.trim() || null, worker: wk.value || null, endpoints: list, enabled: on.checked })
+              .then(function () { toast("Route saved"); form.textContent = ""; load(); }).catch(function (e) { toast(e.message, true); });
+          } }, "Save route"), h("button", { class: "btn", onclick: function () { form.textContent = ""; } }, "Cancel"))));
+        form.scrollIntoView({ block: "nearest" });
+      }
+      wrap.append(h("details", { class: "panel" }, h("summary", null, h("b", null, "Advanced: routing rules")),
+        h("div", { class: "sub" }, "Made automatically; change them only for special cases (a different agent for one worker, zone or language). The most specific rule wins; if an endpoint refuses or is down, the next one is tried and the reason is logged."),
+        rows, h("div", { class: "btns" }, h("button", { class: "btn", onclick: function () { edit(null); } }, "+ Add a rule")), form));
+      // Make a shared agent (SUMI)
+      var sumiOk = o.connectors.some(function (c) { return c.id === "sumi" && c.ready; });
+      if (sumiOk) {
+        var mch = h("select", null, ["call", "whatsapp", "sms", "email", "rcs"].map(function (k) { return h("option", { value: k }, o.channels[k] || k); }));
+        var mlang = h("select", null, [["*", "Workers' own languages"], ["hi", "Hindi"], ["en", "English"], ["gu", "Gujarati"], ["mr", "Marathi"], ["ta", "Tamil"], ["te", "Telugu"], ["bn", "Bengali"], ["kn", "Kannada"]].map(function (l) { return h("option", { value: l[0] }, l[1]); }));
+        var mg = h("select", null, [["", "Voice: any"], ["female", "Female voice"], ["male", "Male voice"]].map(function (g) { return h("option", { value: g[0] }, g[1]); }));
+        var mb = h("button", { class: "btn primary" }, "Make agent");
+        mb.onclick = function () {
+          mb.disabled = true; mb.textContent = "Making… (up to 30 s)";
+          api("POST", "/api/channels/provision", { connector: "sumi", channel: mch.value, language: mlang.value, gender: mg.value || undefined }).then(function (r) {
+            toast(r.status === "published" ? "Agent ready: " + r.name + ". Add it to a route." : "Saved as a draft in SUMI: " + (r.note || ""), r.status !== "published"); load();
+          }).catch(function (e) { toast(e.message, true); mb.disabled = false; mb.textContent = "Make agent"; });
+        };
+        wrap.append(h("div", { class: "panel" }, h("h2", null, "Make a shared SUMI agent"),
+          h("div", { class: "sub" }, "One agent per channel and language serves every worker: it speaks as the worker that sends (name and persona are filled on each call or message). Then add it to a route."),
+          h("div", { class: "inline-add" }, mch, mlang, mg, mb)));
+      }
+      // Try a route
+      var tch = h("select", null, Object.keys(o.channels).map(function (k) { return h("option", { value: k }, o.channels[k]); }));
+      var twk = h("select", null, [h("option", { value: "" }, "Any worker")].concat(workers.map(function (w) { return h("option", { value: w.id }, w.name); })));
+      var tlang = h("input", { type: "text", placeholder: "language (optional)" }), tout = h("small", { class: "muted" });
+      wrap.append(h("div", { class: "panel" }, h("h2", null, "Which endpoint would be used?"),
+        h("div", { class: "inline-add" }, tch, twk, tlang, h("button", { class: "btn", onclick: function () {
+          api("POST", "/api/channels/explain", { channel: tch.value, worker: twk.value || undefined, language: tlang.value.trim() || undefined }).then(function (r) {
+            tout.textContent = r.note || ("Route: " + r.route + ". Tries: " + r.endpoints.map(function (e) { return e.name; }).join(" → "));
+          });
+        } }, "Check")), tout));
+    }
+    load();
+    return wrap;
+  }
+
+  window.AFWExtras = { channels: channels, voice: voice, playbooks: playbooks, quality: quality, documents: documents };
 })();

@@ -225,14 +225,5 @@ export class Voice {
   }
 }
 
-/** Roughly how long the audio is. WAV from its header; compressed voice notes at ~32 kbit/s. */
-export function audioSeconds(buf, mime) {
-  if (buf?.length > 44 && buf.toString("ascii", 0, 4) === "RIFF") {
-    const rate = buf.readUInt32LE(28); // bytes per second
-    return rate > 0 ? Math.max(0, (buf.length - 44) / rate) : 0;
-  }
-  return (buf?.length ?? 0) / 4000;
-}
-
 /** Who said it, for read-back confirmations. */
 export const speaker = (channel, id) => `${channel}:${id}`;

@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { Voice, speaker } from "./voice.mjs";
 import { CHANNELS } from "./sumi-agents.mjs";
+import { Router } from "./router.mjs";
 import { Knowledge } from "./knowledge.mjs";
 import { Evaluator, TASKS } from "./eval.mjs";
 import { Skills, CustomSteps, Usage } from "./extras.mjs";
@@ -83,9 +84,12 @@ export async function buildApp(opts = {}) {
   ctx.voice = new Voice(ctx);
   ctx.knowledge = new Knowledge(ctx);
   ctx.evals = new Evaluator(ctx);
+  ctx.router = new Router(ctx);
   ctx.appUrl = env.chatPublicUrl;
   await ctx.tools.load();
   await ctx.users.seed();
+  // Channels and routing: endpoints from connected integrations; first start makes routes that match today's settings.
+  if (!opts.noSeed) ctx.router.seed().then((n) => n && app.log.info(`channels: ${n} routes made from settings`)).catch((e) => app.log.warn(`channels: ${e.message}`));
   if (!opts.noSeed) await ctx.routines.seed();
   // First start: fill the People directory from the People module (the roster), if it answers.
   if (!opts.noSeed && (await ctx.people.count()) === 0) ctx.people.importFromModule().catch(() => {});
@@ -500,6 +504,8 @@ export async function buildApp(opts = {}) {
   app.put("/api/settings/:section", A, async (req) => {
     const out = await ctx.settings.save(req.params.section, req.body ?? {}, who(req).user);
     await activity(db, null, "settings", `${who(req).user} changed ${req.params.section} settings`);
+    // An integration connected or changed: refresh what it can deliver through.
+    if (["channels", "sumi", "voice"].includes(req.params.section)) await ctx.router.sync().catch(() => {});
     return out;
   });
   // Older conversations: a file Claude made on Anthropic's side, downloaded through the engine.
@@ -690,6 +696,7 @@ export async function buildApp(opts = {}) {
     await ctx.settings.save("sumi", next, who(req).user);
     await ctx.tools.load();
     await activity(db, null, "settings", `${who(req).user} saved SUMI`);
+    await ctx.router.sync().catch(() => {});
     return ctx.sumi.status();
   });
   app.post("/api/integrations/sumi/webhook", A, async (req) => ctx.sumi.registerWebhook(req.body?.public_url || env.publicUrl));
@@ -774,6 +781,33 @@ export async function buildApp(opts = {}) {
     if (!p) return reply.code(404).send({ error: "no such playbook" });
     const { playbook, ...spec } = p;
     return el("/api/workflows", "POST", { spec, note: `Playbook: ${p.name}`, by: who(req).user });
+  });
+
+  // ── Channels and routing ───────────────────────────────
+  app.get("/api/channels/overview", R, async (req) => { if (req.query.sync !== "0") await ctx.router.sync().catch(() => {}); return ctx.router.overview(); });
+  app.post("/api/channels/sync", A, async () => ({ endpoints: await ctx.router.sync() }));
+  app.put("/api/channels/routes", A, async (req) => ctx.router.setRoute(req.body ?? {}, who(req).user));
+  app.delete("/api/channels/routes/:id", A, async (req) => ctx.router.deleteRoute(req.params.id));
+  app.post("/api/channels/ensure", A, async (req) => ctx.router.ensure({ channel: req.body?.channel, language: req.body?.language, by: who(req).user }));
+  app.post("/api/channels/explain", R, async (req) => ctx.router.explain(req.body ?? {}));
+  app.post("/api/channels/provision", A, async (req, reply) => {
+    const b = req.body ?? {}, c = ctx.router.connectors[b.connector ?? "sumi"];
+    if (!c?.provision) return reply.code(422).send({ error: "This integration cannot make agents" });
+    const r = await c.provision({ ...b, by: who(req).user });
+    await ctx.router.sync();
+    return { ...r, endpoint: `sumi:${r.agent_id}` };
+  });
+  app.get("/api/workers/:id/identity", R, async (req) => (await db.query(`SELECT * FROM worker_identity WHERE worker_id=$1`, [req.params.id])).rows[0] ?? { worker_id: req.params.id });
+  app.put("/api/workers/:id/identity", A, async (req) => {
+    const b = req.body ?? {};
+    return (await db.query(`INSERT INTO worker_identity (worker_id, persona, about, voice_gender, voice, signature, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
+      ON CONFLICT (worker_id) DO UPDATE SET persona=EXCLUDED.persona, about=EXCLUDED.about, voice_gender=EXCLUDED.voice_gender, voice=EXCLUDED.voice, signature=EXCLUDED.signature, updated_by=EXCLUDED.updated_by, updated_at=now() RETURNING *`,
+      [req.params.id, b.persona || null, b.about || null, b.voice_gender || null, b.voice || null, b.signature || null, who(req).user])).rows[0];
+  });
+  app.get("/api/workers/:id/reach", R, async (req) => {
+    const out = [];
+    for (const channel of ["call", "whatsapp", "telegram", "sms", "email", "pa"]) out.push(await ctx.router.explain({ channel, worker: req.params.id }));
+    return out;
   });
 
   // ── Quality test set ───────────────────────────────────

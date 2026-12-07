@@ -274,15 +274,15 @@ export class Desk {
     let via;
     if (r.channel === "whatsapp" && own.whatsapp) { await chs.ask({ channel: "whatsapp", to: p.whatsapp || p.phone, text: w.question, code: w.code, answers }); via = "WhatsApp (buttons)"; }
     else if (r.channel === "telegram" && own.telegram) { await chs.ask({ channel: "telegram", to: p.telegram, text: w.question, code: w.code, answers }); via = "Telegram (buttons)"; }
-    else if (["whatsapp", "call", "email"].includes(r.channel)) {
-      if (!(await this.ctx.sumi?.ready())) throw new Error(`${r.channel} needs ${r.channel === "whatsapp" ? "the WhatsApp bot or " : ""}SUMI`);
-      const x = { name: p.name, phone: r.channel === "whatsapp" ? (p.whatsapp || p.phone) : (p.phone || p.whatsapp), email: p.email, message: r.channel === "call" ? (w.case_id ? (await this.db.query(`SELECT title FROM desk_cases WHERE id=$1`, [w.case_id])).rows[0]?.title ?? "" : "") : text,
-        language: w.language ?? p.language ?? "hi", event_id: w.event_id, worker: w.worker_id, wait_id: w.id,
-        question: w.question, answers, code: w.code, purpose: w.kind === "approval" ? "approval" : "ask", agent: r.agent };
-      if (r.channel === "call") await this.ctx.sumi.call(x); else await this.ctx.sumi.message({ ...x, channel: r.channel });
-      via = `SUMI ${r.channel}`;
-    } else if (r.channel === "telegram") throw new Error(`${p.name} has no Telegram, or the bot is not set up`);
-    else throw new Error(`unknown channel ${r.channel}`);
+    else if ((await this.ctx.router.plan({ channel: r.channel, language: w.language ?? p.language, zone: w.zone, worker: w.worker_id, endpoint: r.endpoint, shared: r.agent === "shared" })).endpoints.length) {
+      // Channels and routing: the route for this channel picks the endpoint (SUMI agent, omni agent, …), with fallbacks.
+      const title = r.channel === "call" && w.case_id ? (await this.db.query(`SELECT title FROM desk_cases WHERE id=$1`, [w.case_id])).rows[0]?.title ?? "" : "";
+      const sent = await this.ctx.router.deliver({ channel: r.channel, person: p, to: p.name, text: r.channel === "call" ? title : text, language: w.language ?? p.language ?? "hi",
+        event_id: w.event_id, worker: w.worker_id, wait_id: w.id, question: w.question, answers, code: w.code, purpose: w.kind === "approval" ? "approval" : "ask",
+        zone: w.zone, shared: r.agent === "shared", endpoint: r.endpoint || (r.agent && !["own", "shared", "auto"].includes(r.agent) ? `sumi:${r.agent}` : undefined) });
+      via = `${r.channel} via ${sent.endpoint}`;
+    }
+    else throw new Error(`nothing carries ${r.channel} to ${p.name} yet: ask a worker to set it up, or use Set up in Settings → Channels and routing`);
     await this.db.query(`UPDATE desk_waits SET asked = CASE WHEN asked ? $2 THEN asked ELSE asked || jsonb_build_array($2::text) END WHERE id=$1`, [w.id, p.name]);
     if (w.case_id) await this.log(w.case_id, w.worker_id, "contacted", `${p.name} (${words(p.role ?? r.to ?? w.target)}) by ${via}`, { wait: w.id, channel: r.channel });
     await activity(this.db, w.worker_id, "ask", `${w.code}: asked ${p.name} by ${via}`, { wait: w.id });
