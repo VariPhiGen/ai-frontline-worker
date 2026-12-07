@@ -68,7 +68,7 @@ export class Agent {
     const r = await this.ctx.db.query(
       `SELECT role, content FROM (SELECT * FROM brain_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`,
       [threadId, this.ctx.limits.history]);
-    return normalise(r.rows.map((m) => ({ role: m.role, content: m.content })));
+    return compact(normalise(r.rows.map((m) => ({ role: m.role, content: m.content }))));
   }
 
   async save(threadId, role, content, author) {
@@ -341,6 +341,37 @@ function liveTitle(tool, input = {}) {
 }
 
 /** Makes stored messages a valid conversation: starts with a user text turn, roles alternate, tool pairs intact. */
+/**
+ * Keeps what is resent to the model small. Earlier turns keep their words, but long tool results,
+ * pictures and big tool inputs are shortened (the worker can look again with its tools); the
+ * current turn keeps its results, each up to a size; and the whole history stays under a budget.
+ */
+export function compact(msgs, { budget = 120000, old = 600, now = 20000 } = {}) {
+  if (!msgs.length) return msgs;
+  let cur = msgs.length - 1;
+  while (cur > 0 && !(msgs[cur].role === "user" && msgs[cur].content.some((b) => b.type === "text" && !/^\(continue\)$/.test(b.text ?? "")))) cur--;
+  const cut = (t, n) => (t.length > n ? `${t.slice(0, n)}… [shortened; look again with your tools if needed]` : t);
+  const shortResult = (b, n) => {
+    if (b.type !== "tool_result") return b;
+    const parts = Array.isArray(b.content) ? b.content : [{ type: "text", text: String(b.content ?? "") }];
+    const text = parts.map((x) => (x.type === "text" ? x.text : x.type === "image" ? "[picture]" : "")).join("\n");
+    return { ...b, content: [{ type: "text", text: cut(text, n) }] };
+  };
+  const out = msgs.map((m, i) => ({ ...m, content: m.content.map((b) => {
+    if (i >= cur) return b.type === "tool_result" ? shortResult(b, now) : b;
+    if (b.type === "tool_result") return shortResult(b, old);
+    if (b.type === "image" || b.type === "document") return { type: "text", text: "[a picture was shared earlier]" };
+    if (b.type === "text") return { ...b, text: cut(b.text ?? "", 3000) };
+    if (b.type === "tool_use" && JSON.stringify(b.input ?? {}).length > 1500) return { ...b, input: { note: "input shortened" } };
+    if (/server_tool_use|web_search_tool_result|web_fetch_tool_result|code_execution/.test(b.type)) return null;
+    return b;
+  }).filter(Boolean) }));
+  // Oldest turns go first until the history fits the budget (about 30,000 tokens).
+  let size = JSON.stringify(out).length;
+  while (size > budget && out.length > 2 && cur > 0) { size -= JSON.stringify(out.shift()).length; cur--; }
+  return normalise(out);
+}
+
 export function normalise(msgs) {
   const out = [];
   for (const m0 of msgs) {

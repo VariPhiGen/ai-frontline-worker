@@ -580,3 +580,25 @@ test("AI cost estimate per call", async () => {
   near(costUsd("vgi-slm-8b", { input_tokens: 1e6 }), 3);
   near(costUsd("claude-sonnet-5-5", { server_tool_use: { web_search_requests: 3 } }), 0.03);
 });
+
+test("history resent to the model stays small", async () => {
+  const { compact } = await import("../src/agent.mjs");
+  const big = "x".repeat(50000);
+  const msgs = [];
+  for (let i = 0; i < 12; i++) {
+    msgs.push({ role: "user", content: [{ type: "text", text: `question ${i}` }] });
+    msgs.push({ role: "assistant", content: [{ type: "tool_use", id: `t${i}`, name: "enterprise_status", input: {} }] });
+    msgs.push({ role: "user", content: [{ type: "tool_result", tool_use_id: `t${i}`, content: big }] });
+    msgs.push({ role: "assistant", content: [{ type: "text", text: `answer ${i}` }] });
+  }
+  msgs.push({ role: "user", content: [{ type: "text", text: "now" }] });
+  msgs.push({ role: "assistant", content: [{ type: "tool_use", id: "tn", name: "enterprise_status", input: {} }] });
+  msgs.push({ role: "user", content: [{ type: "tool_result", tool_use_id: "tn", content: big }] });
+  const before = JSON.stringify(msgs).length, out = compact(msgs), after = JSON.stringify(out).length;
+  assert.ok(before > 600000 && after < 130000, `${before} → ${after}`);
+  assert.equal(out[0].role, "user");
+  const last = out[out.length - 1].content[0];
+  assert.equal(last.type, "tool_result"); assert.ok(last.content[0].text.length > 15000 && last.content[0].text.length < 20100);
+  // every tool_use still has its result
+  for (let i = 0; i < out.length; i++) for (const b of out[i].content) if (b.type === "tool_use") assert.ok(out[i + 1].content.some((r) => r.tool_use_id === b.id));
+});

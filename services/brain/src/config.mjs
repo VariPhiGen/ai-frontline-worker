@@ -52,7 +52,7 @@ export const env = {
   openaiKey: e.OPENAI_API_KEY ?? "",
   maxTokens: num(e.LLM_MAX_TOKENS, 4096),
   maxSteps: num(e.AGENT_MAX_STEPS, 10),
-  historyMessages: num(e.AGENT_HISTORY, 40),
+  historyMessages: num(e.AGENT_HISTORY, 24),
 
   // Webhooks in
   webhookSecret: e.BRAIN_WEBHOOK_SECRET ?? "",
