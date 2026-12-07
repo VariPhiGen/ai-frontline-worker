@@ -216,6 +216,9 @@ export class Sumi {
     const failed = /fail|no[_-]?answer|busy|reject|error|cancel/i.test(`${info.status} ${outcome}`);
     const text = `(result) The ${row.channel === "call" ? "call" : row.channel} to ${row.person} (${row.id}) ${failed ? `did not go through: ${outcome}` : `ended (${outcome})`}.` +
       `${said ? ` Summary: ${said}` : ""}${info.extracted && typeof info.extracted === "object" ? ` Noted: ${JSON.stringify(info.extracted).slice(0, 400)}` : ""}${lines ? `\nLast lines:\n${lines}` : ""}\n` +
+      (failed && /\b(484|404|486|403|503)\b|sip|carrier/i.test(`${outcome} ${said ?? ""} ${info.status ?? ""}`)
+        ? `This is SUMI's calling line refusing the call, not a wrong number: the platform sent the number in full international form. Do not change the person's number or call again the same way. Offer WhatsApp or SMS now, and say an admin should check the calling number (phone line) of the SUMI agent in the SUMI console.\n`
+        : "") +
       `Tell the user in one or two short sentences what ${row.person} said (or that the call did not go through, and offer to try again or message them). Do not invent anything that is not above.`;
     const model = await this.ctx.settings.modelFor(await this.ctx.agent.worker(t.worker_id)).catch(() => null);
     if (!model || model.provider === "offline") {
