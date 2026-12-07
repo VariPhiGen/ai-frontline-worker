@@ -204,7 +204,7 @@ export class Desk {
    * Asks someone and waits, as long as it takes. Saved, so restarts lose nothing.
    * kind: approval (a person must answer) | answer (a fact; a colleague may answer when answer_by allows) | ack | colleague
    */
-  async ask({ case_id, event_id, step_id, worker = "brain", kind = "answer", question, answers, to, zone, ladder, deadline_s, answer_by, approval_id, colleague, language, by, agent }) {
+  async ask({ case_id, event_id, step_id, worker = "brain", kind = "answer", question, answers, to, zone, ladder, deadline_s, answer_by, approval_id, colleague, language, by, agent, close_on }) {
     if (!question) throw err(422, "what is the question?");
     const d = await this.cfg();
     answers = (answers?.length ? answers : kind === "ack" ? ["acknowledged"] : ["approve", "decline"]).map((a) => String(a).trim().toLowerCase().replace(/\s+/g, "_"));
@@ -220,9 +220,10 @@ export class Desk {
     let code; for (let i = 0; i < 20; i++) { code = code4(); if (!(await this.db.query(`SELECT 1 FROM desk_waits WHERE code=$1 AND status='open'`, [code])).rowCount) break; }
     const deadline = new Date(Date.now() + 1000 * Number(deadline_s ?? d.deadline_s ?? 3600));
     const ab = kind === "approval" ? ["person"] : (answer_by ?? (colleague ? ["worker", "person"] : ["person"]));
-    await this.db.query(`INSERT INTO desk_waits (id, code, case_id, event_id, step_id, worker_id, kind, question, answers, target, zone, ladder, deadline, answer_by, approval_id, colleague, language)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
-      [id, code, case_id ?? null, event_id ?? null, step_id ?? null, worker, kind, question, JSON.stringify(answers), to ?? null, zone ?? null, JSON.stringify(ladder), deadline, JSON.stringify(ab), approval_id ?? null, colleague ?? null, language ?? null]);
+    const closeOn = (close_on ?? []).map((x) => String(x).trim().toLowerCase().replace(/\s+/g, "_")).filter((x) => answers.includes(x));
+    await this.db.query(`INSERT INTO desk_waits (id, code, case_id, event_id, step_id, worker_id, kind, question, answers, target, zone, ladder, deadline, answer_by, approval_id, colleague, language, close_on)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+      [id, code, case_id ?? null, event_id ?? null, step_id ?? null, worker, kind, question, JSON.stringify(answers), to ?? null, zone ?? null, JSON.stringify(ladder), deadline, JSON.stringify(ab), approval_id ?? null, colleague ?? null, language ?? null, closeOn.length ? JSON.stringify(closeOn) : null]);
     if (case_id) {
       await this.log(case_id, by ?? worker, "asked", `Asked ${words(to ?? colleague ?? "a person")}: ${question} (${answers.map(words).join(" / ")}) · code ${code}`, { wait: id });
       const c = await this.get(case_id, { lite: true });
@@ -350,6 +351,11 @@ export class Desk {
       else await this.ctx.approvals.decide(w.approval_id, decision, w.answered_by ?? "person").catch((e) => activity(this.db, w.worker_id, "error", `${w.approval_id}: ${e.message}`));
     }
     if (w.colleague_case && outcome !== "timeout") await this.close(w.colleague_case, { summary: `Answered ${w.code}: ${words(outcome)}`, by: w.answered_by }).catch(() => {});
+    // Rule, no AI: an answer the worker marked as final closes the case without another session.
+    if (w.case_id && !(w.event_id && w.step_id) && (w.close_on ?? []).includes(outcome)) {
+      const open = (await this.db.query(`SELECT 1 FROM desk_waits WHERE case_id=$1 AND status='open' AND id<>$2 LIMIT 1`, [w.case_id, w.id])).rowCount;
+      if (!open) { await this.close(w.case_id, { summary: `${w.answered_by ?? "A person"} answered ${words(outcome)}${said ? `: ${String(said).slice(0, 160)}` : ""} (${w.code})`, by: "rule" }).catch(() => {}); return; }
+    }
     if (w.case_id && !(w.event_id && w.step_id)) await this.wake(w.case_id, w.answered_by ?? "system", `${w.code} → ${words(outcome)}${said ? `: ${String(said).slice(0, 200)}` : ""}`).catch(() => {});
     if (w.kind === "approval" && outcome === "decline") await this.tell(w.worker_id, `${w.answered_by} declined: ${w.question}`, { case_id: w.case_id });
   }
@@ -525,7 +531,8 @@ export class Desk {
       "Do not repeat work already in the history. Approvals must come from a person, never from you or a colleague."
     ].filter(Boolean).join("\n\n");
     const before = c.updated_at;
-    const out = await this.ctx.agent.run({ workerId: c.worker_id, text, channel: "desk", author: "desk", threadId: `case-${c.id}`, escalate });
+    // Each session starts fresh from the case history above, rather than resending earlier sessions' conversation.
+    const out = await this.ctx.agent.run({ workerId: c.worker_id, text, channel: "desk", author: "desk", threadId: `case-${c.id}-${Date.now().toString(36)}`, escalate });
     const after = await this.get(c.id, { lite: true });
     // The background model did not finish the session: the worker's own model tries once before it counts as stuck.
     if (after.status === "working" && out?.tier === "background" && !escalate) {

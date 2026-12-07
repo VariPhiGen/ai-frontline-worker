@@ -34,6 +34,11 @@
     var terms = ta((g.blocked_terms || []).join("\n"), "One per line: words or phrases workers must never say or send", 3);
     var hosts = inp((g.http_allowed_hosts || []).join(", "), "e.g. erp.mycompany.local, api.example.com");
     var usage = h("div", { class: "rows" }, h("small", { class: "muted" }, "Loading…"));
+    var stats = h("div", { class: "sub" }, "");
+    api("GET", "/api/usage/stats").then(function (st) {
+      stats.textContent = "Today: about US$" + st.usd_today.toFixed(2) + (st.limit_usd ? " of US$" + st.limit_usd : "") + " · " + st.calls_today + " AI calls (" + st.background_calls_today + " background)" +
+        (st.cached_share != null ? " · " + st.cached_share + "% of input billed at the cached rate" : "") + " · " + st.escalations_today + " background jobs moved to the worker's own model · " + st.closed_by_rule_today + " Desk cases closed by rule, no AI";
+    }).catch(function () {});
     api("GET", "/api/usage").then(function (rows) {
       usage.textContent = "";
       if (!rows.length) { usage.append(h("small", { class: "muted" }, "No model use recorded yet.")); return; }
@@ -67,7 +72,7 @@
           field("Daily model budget per worker (tokens)", budget, "The worker pauses for the day when it reaches this. 0 = no limit."),
           field("Words workers must never use", terms, "Removed from replies and messages, and logged."),
           field("Allowed hosts for API calls", hosts, "The Call a web API tool and HTTP custom steps may only reach these. Changes (POST, PUT…) always need approval."))),
-      h("div", { class: "panel" }, h("h2", null, "Model use"), h("div", { class: "sub" }, "Tokens per worker. Use it to set budgets."), usage),
+      h("div", { class: "panel" }, h("h2", null, "Model use"), h("div", { class: "sub" }, "Cost and tokens per worker. Use it to set budgets."), stats, usage),
       h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: function () {
         Promise.resolve()
           .then(function () { return api("PUT", "/api/settings/capabilities", { cloud: cloud.classList.contains("on"), allowed_domains: split(allow.value), blocked_domains: split(block.value), max_searches: Number(maxS.value) || 5, max_fetches: Number(maxF.value) || 5 }); })

@@ -143,8 +143,13 @@ export class Foundry {
       const text = ok ? `Foundry training ${name} finished${map != null ? ` · mAP50 ${Number(map).toFixed(3)}` : ""}${j.dataset_name ? ` · dataset ${j.dataset_name}` : ""}` : `Foundry training ${name} ${st}${j.error ? `: ${String(j.error).slice(0, 160)}` : ""}`;
       await activity(this.ctx.db, "brain", "foundry", text, { training_id: id, status: st });
       this.ctx.live?.push({ kind: "alert", from: "in:foundry", worker: "brain", text });
-      await this.ctx.desk?.open({ title: text.slice(0, 200), worker: "manager", priority: ok ? "low" : "high", source: "foundry", key: `foundry|${id}|${st}`,
-        text: ok ? "Check the result (foundry_training) and decide whether to export or deploy the model." : "Find out why (foundry_training logs) and whether to restart it." }).catch(() => {});
+      // Rule, no AI: a finished training is a notice for the Manager's people; only a failure needs a worker to look into it.
+      const c = await this.ctx.desk?.open({ title: text.slice(0, 200), worker: "manager", priority: ok ? "low" : "high", source: "foundry", key: `foundry|${id}|${st}`,
+        text: ok ? "Training finished: the managers were told. Export or deploy it when ready (foundry_training)." : "Find out why (foundry_training logs) and whether to restart it." }).catch(() => null);
+      if (ok && c) {
+        await this.ctx.desk.tell("manager", `${text}. Export or deploy it from the Manager chat when ready.`, { case_id: c.id }).catch(() => {});
+        await this.ctx.desk.close(c.id, { summary: "Notice sent to the managers (rule, no AI)", by: "rule" }).catch(() => {});
+      }
       n++;
     }
     return n;

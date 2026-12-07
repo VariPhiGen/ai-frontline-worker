@@ -51,7 +51,7 @@ export const env = {
   openaiBaseUrl: (e.OPENAI_BASE_URL ?? "").replace(/\/$/, ""),
   openaiKey: e.OPENAI_API_KEY ?? "",
   maxTokens: num(e.LLM_MAX_TOKENS, 4096),
-  maxSteps: num(e.AGENT_MAX_STEPS, 10),
+  maxSteps: num(e.AGENT_MAX_STEPS, 6),
   historyMessages: num(e.AGENT_HISTORY, 24),
 
   // Webhooks in

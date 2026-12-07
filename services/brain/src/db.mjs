@@ -252,6 +252,8 @@ CREATE TABLE IF NOT EXISTS desk_waits (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS desk_waits_open ON desk_waits (status, created_at) WHERE status = 'open';
+-- Answers that finish the case by rule (no AI session needed), e.g. ["done","closed"].
+ALTER TABLE desk_waits ADD COLUMN IF NOT EXISTS close_on jsonb;
 CREATE INDEX IF NOT EXISTS desk_waits_code ON desk_waits (code);
 CREATE TABLE IF NOT EXISTS desk_runs (
   event_id text PRIMARY KEY,

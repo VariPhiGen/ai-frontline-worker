@@ -148,7 +148,7 @@ export class Routines {
     if (this.busy.has(id)) return { id, skipped: "already running" };
     this.busy.add(id);
     try {
-      const out = await this.ctx.agent.run({ workerId: r.worker_id, text: `[Routine “${r.name}”] ${r.prompt}`, threadId: `routine-${r.id}`, channel: "routine", author: "routine", title: r.name });
+      const out = await this.ctx.agent.run({ workerId: r.worker_id, text: `[Routine “${r.name}”] ${r.prompt}\n\nGet every fact with your tools first (jobs, follow-ups, cases, people). Never invent ids, names or numbers; if a tool returns nothing, say "none".`, threadId: `routine-${r.id}`, channel: "routine", author: "routine", title: r.name });
       for (const target of r.deliver ?? []) {
         const [channel, to] = String(target).split(":");
         if (["telegram", "whatsapp"].includes(channel) && to) await this.ctx.channels.send({ channel, to, text: `${r.name}\n\n${out.text}` }).catch((e) => activity(this.ctx.db, r.worker_id, "error", `Routine ${r.name}: could not send to ${target}: ${e.message}`));

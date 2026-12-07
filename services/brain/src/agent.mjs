@@ -166,7 +166,8 @@ export class Agent {
     const system = await this.system(worker, call, tools);
     const cards = [], approvals = [];
     let finalText = "";
-    const maxSteps = model.maxSteps ?? ctx.limits.maxSteps;
+    // Background work gets at most 6 model calls per task; chats use the setting (default 6).
+    const maxSteps = Math.min(Number(model.maxSteps ?? ctx.limits.maxSteps), model.tier === "background" ? 6 : 50);
 
     // Spending limits (Settings → Agent → Guardrails): for the whole platform per day, and per message.
     const gl = settingsNow.guardrails ?? {};

@@ -34,6 +34,11 @@ const stableOf = (system) => String(system ?? "").split(VOLATILE)[0];
 const volatileOf = (system) => String(system ?? "").split(VOLATILE)[1] ?? "";
 const joined = (system) => String(system ?? "").replace(VOLATILE, "\n");
 
+// Tool Search (Claude): used when a worker has more tools than this; the core tools always stay loaded.
+const TOOL_SEARCH_MIN = 15;
+const CORE_TOOLS = /^(case_|memory_|handoff$|page_link$|enterprise_status$|job_get$|send_message$|people_find$|people_contact$|desk_)/;
+let toolSearchOff = process.env.TOOL_SEARCH === "off";
+
 function withCacheMark(messages) {
   if (!messages?.length) return messages;
   const out = messages.slice();
@@ -150,16 +155,34 @@ function anthropicProvider(cfg) {
         stream: true
       };
       if (tools?.length) body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
+      // Tool Search: with many tools, Claude sees only the core ones plus a search over the rest, and loads a
+      // tool's full description only when it needs it. The list itself never changes, so caching still works.
+      let searched = false;
+      if (cfg.toolSearch !== false && !toolSearchOff && body.tools?.length > TOOL_SEARCH_MIN) {
+        body.tools = body.tools.map((t) => (CORE_TOOLS.test(t.name) ? t : { ...t, defer_loading: true }));
+        body.tools.push({ type: "tool_search_tool_bm25_20251119", name: "tool_search_tool_bm25" });
+        searched = true;
+      }
       // Claude's own tools that run on Anthropic's side: web search, web fetch, code sandbox, document skills.
       if (server?.tools?.length) body.tools = [...(body.tools ?? []), ...server.tools];
       if (server?.skills?.length) body.container = { ...(container ? { id: container } : {}), skills: server.skills };
       else if (container && server?.tools?.some((t) => String(t.type).startsWith("code_execution"))) body.container = container;
-      const res = await fetch(`${base}/v1/messages`, {
+      const send = () => fetch(`${base}/v1/messages`, {
         method: "POST",
-        headers: { "x-api-key": cfg.apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        headers: { "x-api-key": cfg.apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json", ...(searched ? { "anthropic-beta": "advanced-tool-use-2025-11-20" } : {}) },
         body: JSON.stringify(body),
         signal: signal ?? AbortSignal.timeout(180000)
       });
+      let res = await send();
+      if (!res.ok && searched && res.status === 400) {
+        // The API did not take Tool Search (older account, model or API version): send all tools as before, and stop trying it.
+        const t = await res.clone().text();
+        if (/tool_search|defer_loading|beta|tool/i.test(t)) {
+          toolSearchOff = true; console.warn(`Tool Search switched off: ${t.slice(0, 200)}`);
+          body.tools = body.tools.filter((x) => x.type !== "tool_search_tool_bm25_20251119").map(({ defer_loading, ...x }) => x);
+          searched = false; res = await send();
+        }
+      }
       if (!res.ok) {
         const t = await res.text();
         let msg = t;

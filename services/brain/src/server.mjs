@@ -245,7 +245,7 @@ export async function buildApp(opts = {}) {
       case "close": return ctx.desk.close(id, { summary: b.summary ?? `Closed by ${by}`, by });
       case "ask": {
         const c = await ctx.desk.get(id, { lite: true });
-        return ctx.desk.ask({ case_id: c.id, worker: c.worker_id, kind: b.kind ?? "answer", question: b.question, to: b.to, colleague: b.colleague, answers: b.answers, ladder: b.ladder, agent: b.agent, deadline_s: b.deadline_min ? b.deadline_min * 60 : undefined, by });
+        return ctx.desk.ask({ case_id: c.id, worker: c.worker_id, kind: b.kind ?? "answer", question: b.question, to: b.to, colleague: b.colleague, answers: b.answers, ladder: b.ladder, agent: b.agent, close_on: b.close_on, deadline_s: b.deadline_min ? b.deadline_min * 60 : undefined, by });
       }
       default: throw Object.assign(new Error(`unknown action ${req.params.action}`), { status: 404 });
     }
@@ -515,6 +515,17 @@ export async function buildApp(opts = {}) {
   app.delete("/api/steps/:id", A, async (req) => ctx.steps.remove(req.params.id, who(req).user));
   app.post("/api/steps/try", A, async (req) => { try { return { ok: true, ...(await ctx.steps.run(req.body?.step ?? {}, { vars: req.body?.with ?? {}, steps: req.body?.steps ?? {}, trigger: req.body?.trigger ?? {} })) }; } catch (e) { return { ok: false, error: e.message }; } });
   app.get("/api/usage", R, async () => ctx.usage.summary(14));
+  // The numbers that say whether AI use is accurate and cheap (Settings → Agent → Model use).
+  app.get("/api/usage/stats", R, async () => {
+    const q = async (sql) => (await db.query(sql)).rows[0];
+    const u = await q(`SELECT coalesce(sum(usd),0)::float usd, coalesce(sum(input_tokens),0)::float inp, coalesce(sum(cached_tokens),0)::float cached,
+      coalesce(sum(calls) FILTER (WHERE worker_id LIKE '%:background'),0)::int bg_calls, coalesce(sum(calls),0)::int calls FROM brain_usage WHERE day = current_date`);
+    const esc = await q(`SELECT count(*)::int n FROM brain_activity WHERE kind='model' AND at > date_trunc('day', now())`);
+    const rule = await q(`SELECT count(*)::int n FROM desk_log WHERE kind='done' AND by_who='rule' AND at > date_trunc('day', now())`);
+    const g = (await ctx.settings.get()).guardrails ?? {};
+    return { usd_today: u.usd, limit_usd: Number(g.daily_usd_limit ?? 5), calls_today: u.calls, background_calls_today: u.bg_calls,
+      cached_share: u.inp ? Math.round(100 * u.cached / u.inp) : null, escalations_today: esc.n, closed_by_rule_today: rule.n };
+  });
 
   // Try a code step's Python with sample values, in the platform sandbox (nothing is saved).
   app.post("/api/code/try", A, async (req) => runCode(String(req.body?.code ?? ""), { steps: req.body?.steps ?? {}, vars: req.body?.vars ?? {}, trigger: req.body?.trigger ?? {}, input: req.body?.input ?? null }, { session: "try" }));
