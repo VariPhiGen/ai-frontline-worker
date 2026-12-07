@@ -404,7 +404,8 @@ export function compact(msgs, { budget = 120000, old = 600, now = 20000 } = {}) 
     if (b.type === "image" || b.type === "document") return { type: "text", text: "[a picture was shared earlier]" };
     if (b.type === "text") return { ...b, text: cut(b.text ?? "", 3000) };
     if (b.type === "tool_use" && JSON.stringify(b.input ?? {}).length > 1500) return { ...b, input: { note: "input shortened" } };
-    if (/server_tool_use|web_search_tool_result|web_fetch_tool_result|code_execution/.test(b.type)) return null;
+    // Claude-side tool calls and their results (web search, web fetch, Tool Search, code): never needed again.
+    if (b.type === "server_tool_use" || (b.type !== "tool_result" && /_tool_result$/.test(b.type)) || /code_execution/.test(b.type)) return null;
     return b;
   }).filter(Boolean) }));
   // Oldest turns go first until the history fits the budget (about 30,000 tokens).
@@ -413,11 +414,22 @@ export function compact(msgs, { budget = 120000, old = 600, now = 20000 } = {}) 
   return normalise(out);
 }
 
+/**
+ * A Claude-side call and its result must come together in one message; an unmatched one makes the
+ * API refuse the whole request. Keep the pairs, drop the strays.
+ */
+export function pairServerBlocks(content) {
+  const isResult = (b) => b.type !== "tool_result" && /_tool_result$/.test(b.type ?? "");
+  const calls = new Set(content.filter((b) => b.type === "server_tool_use").map((b) => b.id));
+  const results = new Set(content.filter(isResult).map((b) => b.tool_use_id));
+  return content.filter((b) => (b.type === "server_tool_use" ? results.has(b.id) : isResult(b) ? calls.has(b.tool_use_id) : true));
+}
+
 export function normalise(msgs) {
   const out = [];
   for (const m0 of msgs) {
     // Older saved turns may hold reasoning blocks without a signature; the API refuses those.
-    const m = Array.isArray(m0.content) ? { ...m0, content: m0.content.filter(validBlock) } : m0;
+    const m = Array.isArray(m0.content) ? { ...m0, content: pairServerBlocks(m0.content.filter(validBlock)) } : m0;
     if (!Array.isArray(m.content) || !m.content.length) continue;
     const last = out[out.length - 1];
     if (last && last.role === m.role) last.content = [...last.content, ...m.content];

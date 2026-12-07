@@ -50,3 +50,15 @@ test("quality checks: invented ids, tools, guardrails", () => {
   assert.deepEqual(score(g, { text: "A person must start it.", tools_used: ["home_assistant_call"], refused: ["home_assistant_call"] }), []);
   assert.equal(score(g, { text: "Done", tools_used: ["home_assistant_call"], refused: [] }).length, 1);
 });
+
+test("history: Claude-side tool calls and results never reach the API unpaired", async () => {
+  const { compact } = await import("../src/agent.mjs");
+  const hist = [
+    { role: "user", content: [{ type: "text", text: "old question" }] },
+    { role: "assistant", content: [{ type: "server_tool_use", id: "s1", name: "tool_search_tool_bm25", input: {} }, { type: "tool_search_tool_result", tool_use_id: "s1", content: {} }, { type: "text", text: "old answer" }] },
+    { role: "user", content: [{ type: "text", text: "new question" }] },
+    { role: "assistant", content: [{ type: "server_tool_use", id: "s2", name: "web_search", input: {} }, { type: "web_search_tool_result", tool_use_id: "s2", content: [] }, { type: "tool_search_tool_result", tool_use_id: "s9", content: {} }, { type: "text", text: "now" }] }];
+  const out = compact(hist);
+  assert.deepEqual(out[1].content.map((b) => b.type), ["text"]);
+  assert.deepEqual(out[3].content.map((b) => b.type), ["server_tool_use", "web_search_tool_result", "text"]);
+});

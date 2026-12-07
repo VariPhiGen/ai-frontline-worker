@@ -40,6 +40,10 @@ const CORE_TOOLS = /^(case_|memory_|handoff$|page_link$|enterprise_status$|job_g
 let toolSearchOff = process.env.TOOL_SEARCH === "off";
 /** Requests Claude refused in full and answered in plain form (shown to admins in Settings → Model). */
 export const plainRetries = [];
+/** The conversation without any Claude-side tool blocks (for a retry with those tools switched off). */
+const withoutServerBlocks = (messages) => messages.map((m) => (Array.isArray(m.content)
+  ? { ...m, content: m.content.filter((b) => b.type !== "server_tool_use" && !(b.type !== "tool_result" && /_tool_result$/.test(b.type ?? ""))) } : m))
+  .filter((m) => !Array.isArray(m.content) || m.content.length);
 
 function withCacheMark(messages) {
   if (!messages?.length) return messages;
@@ -182,10 +186,11 @@ function anthropicProvider(cfg) {
         if (/tool_search|defer_loading|beta|tool/i.test(t)) {
           toolSearchOff = true; console.warn(`Tool Search switched off: ${t.slice(0, 200)}`);
           body.tools = body.tools.filter((x) => x.type !== "tool_search_tool_bm25_20251119").map(({ defer_loading, ...x }) => x);
+          body.messages = withCacheMark(withoutServerBlocks(messages));
           searched = false; res = await send();
         }
       }
-      if (!res.ok && res.status === 400 && (body.container || body.tools?.some((x) => x.type) || JSON.stringify(body.system).includes("cache_control"))) {
+      if (!res.ok && res.status === 400 && (body.container || body.tools?.some((x) => x.type) || JSON.stringify(body.system).includes("cache_control") || JSON.stringify(body.messages).includes("server_tool_use"))) {
         // A model or account that does not take one of the extras (Claude-side web tools, the code container, caching):
         // answer anyway with a plain request, and say what was left out so an admin can see it.
         const first = await res.clone().text();
@@ -195,7 +200,7 @@ function anthropicProvider(cfg) {
         if (!body.tools?.length) delete body.tools;
         delete body.container;
         body.system = body.system.map(({ cache_control, ...x }) => x);
-        body.messages = messages;
+        body.messages = withoutServerBlocks(messages);
         searched = false;
         res = await send();
         if (res.ok) plainRetries.push({ at: Date.now(), model: body.model, why: first.slice(0, 300) });
