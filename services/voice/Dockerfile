@@ -13,8 +13,8 @@ RUN pip install --no-cache-dir -r requirements.txt \
  && if [ "$WITH_CUDA" = "1" ]; then pip install --no-cache-dir nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"; fi \
  && if [ "$WITH_INDIC" = "1" ]; then pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu torch torchaudio transformers "onnxruntime==1.20.1" "onnx==1.20.1"; fi
 COPY server.py .
-RUN useradd -m -u 10001 voice && mkdir -p /models && chown voice /models
-USER voice
+RUN useradd -m -u 10001 afwvoice && mkdir -p /models && chown afwvoice /models
+USER afwvoice
 VOLUME /models
 EXPOSE 8110
 HEALTHCHECK --interval=15s --timeout=3s --retries=5 CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8110/healthz')"
