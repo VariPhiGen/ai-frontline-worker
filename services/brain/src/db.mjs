@@ -304,6 +304,24 @@ CREATE TABLE IF NOT EXISTS sumi_conversations (
 );
 CREATE INDEX IF NOT EXISTS sumi_open ON sumi_conversations (created_at) WHERE done_at IS NULL;
 ALTER TABLE sumi_conversations ADD COLUMN IF NOT EXISTS wait_id text;
+ALTER TABLE sumi_conversations ADD COLUMN IF NOT EXISTS agent_id text;
+-- Each worker's own SUMI agents (worker_id '*' = the shared agent). kind: call, or omni (WhatsApp / email).
+CREATE TABLE IF NOT EXISTS sumi_agents (
+  worker_id text NOT NULL,
+  kind text NOT NULL DEFAULT 'call',
+  language text NOT NULL DEFAULT '*',
+  agent_id text NOT NULL,
+  agent_name text,
+  managed boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'draft',
+  prompt text,
+  mapping jsonb,
+  note text,
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (worker_id, kind, language)
+);
 
 CREATE TABLE IF NOT EXISTS brain_proposals (
   id text PRIMARY KEY,

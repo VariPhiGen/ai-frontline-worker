@@ -204,7 +204,7 @@ export class Desk {
    * Asks someone and waits, as long as it takes. Saved, so restarts lose nothing.
    * kind: approval (a person must answer) | answer (a fact; a colleague may answer when answer_by allows) | ack | colleague
    */
-  async ask({ case_id, event_id, step_id, worker = "brain", kind = "answer", question, answers, to, zone, ladder, deadline_s, answer_by, approval_id, colleague, language, by }) {
+  async ask({ case_id, event_id, step_id, worker = "brain", kind = "answer", question, answers, to, zone, ladder, deadline_s, answer_by, approval_id, colleague, language, by, agent }) {
     if (!question) throw err(422, "what is the question?");
     const d = await this.cfg();
     answers = (answers?.length ? answers : kind === "ack" ? ["acknowledged"] : ["approve", "decline"]).map((a) => String(a).trim().toLowerCase().replace(/\s+/g, "_"));
@@ -214,6 +214,8 @@ export class Desk {
       if (up && !ladder.some((r) => r.to)) ladder.push({ to: up, channel: "call", wait_s: 300 });
     }
     if (colleague) ladder = [{ channel: "colleague", to: colleague, wait_s: Number(deadline_s ?? 1800) }];
+    // Which SUMI agent the calls in this ladder use (the workflow step's choice); default: the worker's own.
+    if (agent) ladder = ladder.map((r) => (r.agent ? r : { ...r, agent }));
     const id = await nextId(this.db, "desk_waits", "W");
     let code; for (let i = 0; i < 20; i++) { code = code4(); if (!(await this.db.query(`SELECT 1 FROM desk_waits WHERE code=$1 AND status='open'`, [code])).rowCount) break; }
     const deadline = new Date(Date.now() + 1000 * Number(deadline_s ?? d.deadline_s ?? 3600));
@@ -273,8 +275,9 @@ export class Desk {
     else if (r.channel === "telegram" && own.telegram) { await chs.ask({ channel: "telegram", to: p.telegram, text: w.question, code: w.code, answers }); via = "Telegram (buttons)"; }
     else if (["whatsapp", "call", "email"].includes(r.channel)) {
       if (!(await this.ctx.sumi?.ready())) throw new Error(`${r.channel} needs ${r.channel === "whatsapp" ? "the WhatsApp bot or " : ""}SUMI`);
-      const x = { name: p.name, phone: r.channel === "whatsapp" ? (p.whatsapp || p.phone) : (p.phone || p.whatsapp), email: p.email, message: r.channel === "call" ? `${w.question} Please answer ${answers.map(words).join(" or ")}.` : text,
-        language: w.language ?? p.language ?? "hi", event_id: w.event_id, worker: w.worker_id, wait_id: w.id };
+      const x = { name: p.name, phone: r.channel === "whatsapp" ? (p.whatsapp || p.phone) : (p.phone || p.whatsapp), email: p.email, message: r.channel === "call" ? (w.case_id ? (await this.db.query(`SELECT title FROM desk_cases WHERE id=$1`, [w.case_id])).rows[0]?.title ?? "" : "") : text,
+        language: w.language ?? p.language ?? "hi", event_id: w.event_id, worker: w.worker_id, wait_id: w.id,
+        question: w.question, answers, code: w.code, purpose: w.kind === "approval" ? "approval" : "ask", agent: r.agent };
       if (r.channel === "call") await this.ctx.sumi.call(x); else await this.ctx.sumi.message({ ...x, channel: r.channel });
       via = `SUMI ${r.channel}`;
     } else if (r.channel === "telegram") throw new Error(`${p.name} has no Telegram, or the bot is not set up`);

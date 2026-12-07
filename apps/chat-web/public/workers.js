@@ -10,6 +10,82 @@
   function field(label, input, hint, wide) { return h("label", { class: "fld" + (wide ? " wide" : "") }, h("span", null, label), input, hint ? h("small", null, hint) : null); }
   function text(name, value, ph) { return h("input", { type: "text", name: name, value: value || "", placeholder: ph || "" }); }
 
+  // SUMI: the worker's own call agent (made here), or one linked from SUMI; else the shared agent.
+  var LANGS = [["*", "All its languages"], ["hi", "Hindi"], ["en", "English"], ["gu", "Gujarati"], ["mr", "Marathi"], ["ta", "Tamil"], ["te", "Telugu"], ["bn", "Bengali"], ["kn", "Kannada"], ["pa", "Punjabi"]];
+  function sumiPanel(cur) {
+    var box = h("div", { class: "sumip" }, h("h3", null, "SUMI calls and messages"), h("p", { class: "muted" }, "Loading…"));
+    var id = encodeURIComponent(cur.id);
+    function langLabel(l) { var x = LANGS.filter(function (y) { return y[0] === l; })[0]; return x ? x[1] : l; }
+    function draw(st, agents, voices) {
+      box.textContent = "";
+      var u = st.uses;
+      var src = !u ? "none" : u.source === "own" ? "its own agent" : u.source === "shared" ? "the shared agent" : u.source === "settings" ? "the agent picked in Settings → Integrations → SUMI" : "the agent the workflow step names";
+      box.append(h("h3", null, "SUMI calls and messages"),
+        h("p", { class: "lead sm" }, u ? ["Calls go through ", h("b", null, u.agent_name || u.agent_id), " — " + src + ". Each call fills in who it is for, what to say and what to ask, so the same agent says something different every time."]
+          : "No SUMI call agent yet. Make one for this worker below, or set up SUMI in Settings → Integrations."));
+      // The worker's own agents
+      var rows = (st.rows || []);
+      if (rows.length) box.append(h("div", { class: "sumirows" }, rows.map(function (r) {
+        return h("div", { class: "sumirow" },
+          h("span", { class: "chip " + (r.status === "published" || r.status === "linked" ? "ok" : "warn") }, r.status === "published" ? "Live" : r.status === "linked" ? "Linked" : "Draft"),
+          h("div", { class: "grow" }, h("b", null, r.agent_name || r.agent_id), h("br"),
+            h("small", { class: "muted" }, (r.kind === "call" ? "Calls" : "WhatsApp / email") + " · " + langLabel(r.language) + (r.managed ? " · made by the platform" : " · built in SUMI") + " · " + r.agent_id),
+            r.note ? h("div", { class: "notice" }, "SUMI: " + r.note) : null),
+          r.managed ? h("button", { type: "button", class: "btn small", onclick: function (e) { make(r.language, null, e.target); } }, r.status === "published" ? "Update in SUMI" : "Try publishing again") : null,
+          h("button", { type: "button", class: "btn small danger-t", onclick: function () {
+            api("DELETE", "/api/workers/" + id + "/sumi/" + r.kind + "/" + encodeURIComponent(r.language)).then(load).catch(function (er) { toast(er.message, true); });
+          } }, "Stop using"));
+      })));
+      // Make its own
+      var lang = h("select", null, LANGS.map(function (l) { return h("option", { value: l[0] }, l[1]); }));
+      var voice = h("select", null, [h("option", { value: "" }, "Voice: SUMI's recommended")].concat((voices || []).map(function (v) { return h("option", { value: v.id }, v.name + (v.language ? " · " + v.language : "") + (v.gender ? " · " + v.gender : "")); })));
+      box.append(h("div", { class: "sumiact" }, h("b", null, "Make its own agent in SUMI"),
+        h("small", { class: "muted" }, "Made from this worker's name, role and languages, with the standard call details (who, what to say, what to ask). Published once SUMI says it is ready."),
+        h("div", { class: "inl" }, lang, voice, h("button", { type: "button", class: "btn primary small", onclick: function (e) { make(lang.value, voice.value, e.target); } }, "Make agent"))));
+      // Link one built in SUMI
+      if (agents) {
+        var kind = h("select", null, [h("option", { value: "call" }, "For calls"), h("option", { value: "omni" }, "For WhatsApp / email")]);
+        var pick = h("select", null, [h("option", { value: "" }, "Pick an agent in SUMI…")].concat(agents.map(function (a) {
+          return h("option", { value: a.id }, a.name + (a.type ? " · " + a.type.replace(/_/g, " ") : "") + (a.used_by ? " · used by " + (a.used_by === "*" ? "all" : a.used_by) : ""));
+        })));
+        var llang = h("select", null, LANGS.map(function (l) { return h("option", { value: l[0] }, l[1]); }));
+        box.append(h("div", { class: "sumiact" }, h("b", null, "Or use an agent built in SUMI"),
+          h("small", { class: "muted" }, "Its {{placeholders}} are filled by name: person, message, language, job. WhatsApp / email needs an omni agent."),
+          h("div", { class: "inl" }, kind, pick, llang, h("button", { type: "button", class: "btn small", onclick: function () {
+            var a = agents.filter(function (x) { return x.id === pick.value; })[0]; if (!a) return toast("Pick an agent", true);
+            api("PUT", "/api/workers/" + id + "/sumi/link", { kind: kind.value, language: llang.value, agent_id: a.id, agent_name: a.name }).then(function () { toast("Linked"); load(); }).catch(function (er) { toast(er.message, true); });
+          } }, "Use it"))));
+      }
+      // Preview and a test call
+      var pv = h("pre", { class: "sumipv" }, "");
+      var phone = h("input", { type: "text", placeholder: "Your number, e.g. +9198…" });
+      box.append(h("div", { class: "sumiact" }, h("b", null, "What it will say"),
+        h("div", { class: "inl" }, h("button", { type: "button", class: "btn small", onclick: function () {
+          api("POST", "/api/workers/" + id + "/sumi/preview", {}).then(function (p) {
+            if (!p.agent) { pv.textContent = p.note; return; }
+            var v = p.values || {};
+            pv.textContent = (p.script ? p.script + "\n\n" : "Agent built in SUMI: its own script, with these values:\n") + Object.keys(v).map(function (k) { return "{{" + k + "}} = " + v[k]; }).join("\n");
+          }).catch(function (er) { pv.textContent = er.message; });
+        } }, "Show a sample call"), phone, h("button", { type: "button", class: "btn small", onclick: function () {
+          if (!phone.value.trim()) return toast("Type your number", true);
+          api("POST", "/api/integrations/sumi/call", { to: phone.value.trim(), worker: cur.id }).then(function () { toast("Calling " + phone.value.trim() + " as " + cur.name); }).catch(function (er) { toast(er.message, true); });
+        } }, "Test call to me")), pv));
+    }
+    function make(language, voice, btn) {
+      if (btn) { btn.disabled = true; btn.textContent = "Making… (up to 30 s)"; }
+      api("POST", "/api/workers/" + id + "/sumi/create", { language: language, voice_id: voice || undefined }).then(function (r) {
+        toast(r.status === "published" ? "Agent ready in SUMI: " + r.name : "Saved as a draft in SUMI: " + (r.note || "not published yet"), r.status !== "published"); load();
+      }).catch(function (er) { toast(er.message, true); if (btn) { btn.disabled = false; btn.textContent = "Make agent"; } });
+    }
+    function load() {
+      Promise.all([api("GET", "/api/workers/" + id + "/sumi"), api("GET", "/api/sumi/agents").catch(function () { return null; }), api("GET", "/api/sumi/voices").catch(function () { return []; })])
+        .then(function (x) { draw(x[0], x[1], x[2]); })
+        .catch(function (er) { box.textContent = ""; box.append(h("h3", null, "SUMI calls and messages"), h("p", { class: "muted" }, er.message)); });
+    }
+    load();
+    return box;
+  }
+
   function openForm(w) {
     Promise.all([api("GET", "/api/workers"), api("GET", "/api/tool-groups").catch(function () { return []; }), (window.AFWUI.cfg().user.role === "admin" ? api("GET", "/api/settings").catch(function () { return null; }) : Promise.resolve(null))]).then(function (r) {
       var all = r[0], groups = r[1], settings = r[2];
@@ -72,6 +148,7 @@
             return h("label", { class: "polr" }, h("span", null, p[1]), h("select", { name: "pol:" + p[0] }, [["", "Enterprise default"], ["auto", "Automatic"], ["ask", "Ask a person"], ["never", "Never"]].map(function (o) { return h("option", { value: o[0], selected: v === o[0] ? "selected" : null }, o[1]); })));
           })), "Overrides Settings → Safety for this worker only.", true),
           field("Status", status)),
+        !isNew && window.AFWUI.cfg().user.role === "admin" ? sumiPanel(cur) : null,
         h("div", { class: "factions" },
           h("button", { type: "submit", class: "btn primary" }, isNew ? "Create worker" : "Save changes"),
           h("button", { type: "button", class: "btn", onclick: close }, "Cancel"),

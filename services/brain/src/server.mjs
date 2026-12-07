@@ -4,6 +4,7 @@ import { Skills, CustomSteps, Usage } from "./extras.mjs";
 import { runCode, fileResponse, health as sandboxHealth, sessionOf } from "./sandbox.mjs";
 import { isLocalUrl } from "./settings.mjs";
 import { Sumi } from "./sumi.mjs";
+import { SumiAgents } from "./sumi-agents.mjs";
 import { VisionVms } from "./vision.mjs";
 import { Desk } from "./desk.mjs";
 import { Viot } from "./viot.mjs";
@@ -65,6 +66,7 @@ export async function buildApp(opts = {}) {
   ctx.usage = new Usage(ctx);
   ctx.channels = new Channels(ctx);
   ctx.sumi = new Sumi(ctx);
+  ctx.sumiAgents = new SumiAgents(ctx);
   ctx.vms = new VisionVms(ctx);
   ctx.desk = new Desk(ctx);
   ctx.viot = new Viot(ctx);
@@ -243,7 +245,7 @@ export async function buildApp(opts = {}) {
       case "close": return ctx.desk.close(id, { summary: b.summary ?? `Closed by ${by}`, by });
       case "ask": {
         const c = await ctx.desk.get(id, { lite: true });
-        return ctx.desk.ask({ case_id: c.id, worker: c.worker_id, kind: b.kind ?? "answer", question: b.question, to: b.to, colleague: b.colleague, answers: b.answers, deadline_s: b.deadline_min ? b.deadline_min * 60 : undefined, by });
+        return ctx.desk.ask({ case_id: c.id, worker: c.worker_id, kind: b.kind ?? "answer", question: b.question, to: b.to, colleague: b.colleague, answers: b.answers, ladder: b.ladder, agent: b.agent, deadline_s: b.deadline_min ? b.deadline_min * 60 : undefined, by });
       }
       default: throw Object.assign(new Error(`unknown action ${req.params.action}`), { status: 404 });
     }
@@ -672,8 +674,19 @@ export async function buildApp(opts = {}) {
   app.post("/api/integrations/sumi/webhook", A, async (req) => ctx.sumi.registerWebhook(req.body?.public_url || env.publicUrl));
   app.post("/api/integrations/sumi/call", A, async (req) => {
     const b = req.body ?? {};
-    return ctx.channels.send({ channel: "call", to: b.to, text: b.text || "This is a test call from VariPhi AI Frontline Worker. No action is needed.", language: b.language, as: "brain", from: { name: req.headers["x-afw-name"] ? decodeURIComponent(req.headers["x-afw-name"]) : "Admin" } });
+    return ctx.channels.send({ channel: "call", to: b.to, text: b.text || "This is a test call from VariPhi AI Frontline Worker. No action is needed.", language: b.language, as: b.worker || "brain",
+      agent: b.worker === "*" ? "shared" : undefined, from: { name: req.headers["x-afw-name"] ? decodeURIComponent(req.headers["x-afw-name"]) : "Admin" } });
   });
+  // Each worker's own SUMI agents (worker "*" = the shared agent every worker falls back to).
+  app.get("/api/sumi/agents", A, async () => ctx.sumiAgents.list());
+  app.get("/api/sumi/voices", A, async () => ctx.sumiAgents.voices());
+  app.get("/api/sumi/workers", R, async () => ctx.sumiAgents.overview());
+  app.get("/api/workers/:id/sumi", R, async (req) => ({ rows: await ctx.sumiAgents.rows(req.params.id), uses: await ctx.sumiAgents.resolve(req.params.id, "call"),
+    uses_omni: await ctx.sumiAgents.resolve(req.params.id, "omni") }));
+  app.post("/api/workers/:id/sumi/create", A, async (req) => ctx.sumiAgents.create(req.params.id, { language: req.body?.language ?? "*", voice_id: req.body?.voice_id || undefined, by: who(req).user }));
+  app.put("/api/workers/:id/sumi/link", A, async (req) => ctx.sumiAgents.link(req.params.id, { ...(req.body ?? {}), by: who(req).user }));
+  app.delete("/api/workers/:id/sumi/:kind/:language", A, async (req) => ctx.sumiAgents.unlink(req.params.id, req.params.kind, req.params.language));
+  app.post("/api/workers/:id/sumi/preview", R, async (req) => ctx.sumiAgents.preview(req.params.id, req.body ?? {}));
   app.post("/api/channels/send", W, async (req) => ctx.channels.send(req.body ?? {}));
 
   // ── Jobs: start, acknowledge ───────────────────────────

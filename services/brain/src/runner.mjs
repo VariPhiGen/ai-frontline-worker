@@ -359,7 +359,7 @@ export class Runner {
         // Nobody with this role yet: say so plainly and let the workflow carry on.
         if (p.missing) return { actor: "ai:brain", result: `Nobody is set as ${p.name} in People yet · add them so workers can reach them` };
         const text = `${s.text ?? memo.trigger.text ?? "Safety alert"} (${id})`;
-        await this.ctx.channels.send({ channel, to: p.name, text, language: s.language ?? p.language, event_id: id, as: memo.worker });
+        await this.ctx.channels.send({ channel, to: p.name, text, language: s.language ?? p.language, event_id: id, as: memo.worker, agent: s.sumi_agent });
         return { actor: "ai:brain", result: `${channel === "call" ? "Called" : "Sent to"} ${p.name} · ${String(p.role ?? s.to).replace(/_/g, " ")} · ${channel}` };
       }
       case "assign": {
@@ -396,7 +396,7 @@ export class Runner {
           question: s.question ?? `${t.text ?? words(t.alert ?? "Alert")}${zone ? ` in ${zone}` : ""} (${id}). ${ack ? "Please acknowledge." : ""}`.trim(),
           answers: ack ? ["acknowledged"] : s.answers, to: to ?? undefined, zone, language: s.language,
           // An acknowledgement with nobody named waits in the app (the message went out in an earlier step).
-          ladder: t.sample ? [{ channel: "app", wait_s: 60 }] : (s.ladder ?? (ack && !s.to ? [{ channel: "app", wait_s: s.timeout_s ?? 60 }] : undefined)),
+          ladder: t.sample ? [{ channel: "app", wait_s: 60 }] : (s.ladder ?? (ack && !s.to ? [{ channel: "app", wait_s: s.timeout_s ?? 60 }] : undefined)), agent: s.sumi_agent,
           deadline_s: s.deadline_s ?? s.timeout_s ?? (ack ? 60 : undefined), answer_by: s.answer_by
         });
         return { waiting: true, result: `Waiting for ${words(to ?? "acknowledgement")} · ${w.code}` };

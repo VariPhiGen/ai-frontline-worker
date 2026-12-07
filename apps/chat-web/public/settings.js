@@ -420,13 +420,13 @@
       var to = inp("", "Your name from People, or a phone number (+91…)");
       var steps = h("ol", { class: "steps" },
         h("li", null, "Sign in to ", h("a", { href: "https://platform.convophi.com/", target: "_blank", rel: "noopener" }, "platform.convophi.com"), " as an admin and open Govern → PartnerAPI."),
-        h("li", null, "Create API key: name it e.g. VariPhi Workers, access level Custom with calls.operate, calls.listen, dash.view and agents.view (add omni.operate for WhatsApp and email). Copy the key: it is shown once."),
-        h("li", null, "Paste it below, press Check key, pick the agent that makes the calls, and Save."));
+        h("li", null, "Create API key: name it e.g. VariPhi Workers, access level Custom with calls.operate, calls.listen, dash.view, agents.view, agents.edit and agents.publish (so workers can have their own agents), and omni.operate for WhatsApp and email. Copy the key: it is shown once."),
+        h("li", null, "Paste it below, press Check key and Save. Then make the shared agent below, or pick one you already have. Each worker can get its own agent in Edit worker → SUMI."));
       var ov = overlay("SUMI by VariPhi", "SUMI calls people for your workers and talks to them in their language, then reports what they said. Workers use it for alerts, follow-ups and escalations; every call follows the approval rules.", h("div", { class: "stack" },
         
         steps,
         h("div", { class: "fgrid" }, field("API key", key, c.api_key ? "Saved. Leave as is to keep it." : null), h("div", { class: "rowi" }, h("button", { class: "btn", type: "button", onclick: check }, "Check key"))),
-        h("div", { class: "fgrid" }, field("Call agent", agentSel, "The SUMI agent that phones people"), field("WhatsApp and email", omniSel, "An omni agent, if you have one")),
+        h("div", { class: "fgrid" }, field("Shared call agent", agentSel, "Used by workers without their own agent"), field("WhatsApp and email", omniSel, "An omni agent, if you have one")),
         h("details", null, h("summary", null, "Advanced"), h("div", { class: "fgrid" }, field("Workspace ID", ws), field("Country code for 10-digit numbers", cc), field("API address", base))),
         res,
         h("div", { class: "panel subtle" }, h("b", null, "Results"),
@@ -434,6 +434,15 @@
           SU && SU.results !== "webhook" ? h("button", { class: "copy", type: "button", onclick: function () {
             api("POST", "/api/integrations/sumi/webhook", {}).then(function (r) { toast("SUMI sends results to " + r.url); }).catch(function (e) { toast(e.message, true); });
           } }, "Use webhook") : null),
+        h("div", { class: "panel subtle" }, h("b", null, "Agents for workers"),
+          h("small", { class: "muted" }, " Connect once; every worker uses it. Workers without their own agent call through the shared agent. Make the shared agent here (after Save), or a worker's own in Edit worker → SUMI."),
+          h("button", { class: "btn", type: "button", onclick: function (e) {
+            var b = e.target; b.disabled = true; b.textContent = "Making… (up to 30 s)";
+            api("POST", "/api/workers/*/sumi/create", { language: "*" }).then(function (r) {
+              toast(r.status === "published" ? "Shared agent ready: " + r.name : "Saved as a draft in SUMI: " + (r.note || "not published yet"), r.status !== "published");
+              agentSel.append(h("option", { value: r.agent_id, "data-name": r.name, selected: "selected" }, r.name)); b.textContent = "Make the shared agent again"; b.disabled = false;
+            }).catch(function (er) { toast(er.message, true); b.disabled = false; b.textContent = "Make the shared agent"; });
+          } }, "Make the shared agent")),
         h("div", { class: "panel subtle" }, h("b", null, "Try a call"), h("div", { class: "fgrid" }, field("Call", to)),
           h("button", { class: "btn", type: "button", onclick: function () {
             if (!to.value.trim()) return toast("Who should SUMI call?", true);
@@ -444,7 +453,7 @@
           } }, "Call now"), callRes),
         h("div", { class: "factions" },
           h("button", { class: "btn primary", type: "button", onclick: function () {
-            var b = body(); if (!b.agent_id) return toast("Check the key and pick the call agent first", true);
+            var b = body();
             api("PUT", "/api/integrations/sumi", b).then(function (st) { SU = st; toast("SUMI is on · workers can call people now"); ov.remove(); onDone && onDone(); }).catch(function (e) { toast(e.message, true); });
           } }, "Save"),
           h("button", { class: "btn", type: "button", onclick: function () { ov.remove(); } }, "Cancel"))));

@@ -369,6 +369,19 @@ function builtins(ctx) {
       run: async (i, c) => ctx.channels.send({ channel: "call", to: i.to, text: i.message, language: i.language, event_id: i.event_id, from: c.worker })
     },
     {
+      name: "sumi_agent", group: "sumi", title: "My SUMI agent", sumi: true, safe_for_outside: true,
+      description: "Which SUMI agent this worker calls and messages through (its own, the shared one, or none), and a preview of what it says on a call.",
+      input_schema: S({ language: str("hi, en, …: which language version to check") }, []),
+      run: async (i, c) => ({ uses: await ctx.sumiAgents.resolve(c.worker?.id, "call", i.language), own: await ctx.sumiAgents.rows(c.worker?.id),
+        preview: await ctx.sumiAgents.preview(c.worker?.id ?? "*", { language: i.language }).catch((e) => ({ error: e.message })) })
+    },
+    {
+      name: "sumi_agent_create", group: "sumi", title: "Make my own SUMI agent", write: true, sumi: true,
+      description: "Makes this worker its own SUMI call agent (from its name, role and site) and publishes it, so its calls are in its own name and voice. Optional language makes a version for that language (hi, en, gu…). Needs an admin's approval. Use it when asked to set up or refresh the worker's own SUMI agent.",
+      input_schema: S({ language: str("hi, en, gu… (empty = one agent for all languages)") }, []),
+      run: async (i, c) => ctx.sumiAgents.create(c.worker?.id, { language: i.language || "*", by: c.worker?.name ?? "worker" })
+    },
+    {
       name: "sumi_result", group: "sumi", title: "SUMI call result", sumi: true, safe_for_outside: true,
       description: "What happened on a SUMI call: status, outcome, a summary, the fields SUMI noted (e.g. acknowledged, ETA) and the last lines of the transcript.",
       input_schema: S({ conversation_id: str("from sumi_call or send_message") }, ["conversation_id"]),

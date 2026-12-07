@@ -25,7 +25,7 @@ export class Channels {
   }
 
   // ── Sending ─────────────────────────────────────────────
-  async send({ channel, to, text, language, event_id, followup_id, from, as, wait_id }) {
+  async send({ channel, to, text, language, event_id, followup_id, from, as, wait_id, agent }) {
     const c = await this.cfg();
     text = plain(text);
     // A name from the People directory: use that person's own number, chat id or email.
@@ -54,7 +54,7 @@ export class Channels {
       else if (["whatsapp", "call", "email"].includes(channel) && (await this.ctx.sumi?.ready())) {
         // SUMI built in: a call by the SUMI agent, or WhatsApp / email through its omni agent.
         const x = { name: person.name, phone: channel === "whatsapp" ? (person.whatsapp || person.phone) : (person.phone || person.whatsapp), email: person.email,
-          message: text, language: language ?? "hi", event_id, followup_id, worker, from: from?.name, wait_id };
+          message: text, language: language ?? "hi", event_id, followup_id, worker, from: from?.name, wait_id, agent };
         const r = channel === "call" ? await this.ctx.sumi.call(x) : await this.ctx.sumi.message({ ...x, channel });
         return { sent: true, via: `sumi:${channel}`, to: person.name, conversation_id: r.id };
       }

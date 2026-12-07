@@ -40,7 +40,17 @@ export function fillVariables(names, v) {
 export class Sumi {
   constructor(ctx) { this.ctx = ctx; this.agentVars = new Map(); }
   async cfg() { return (await this.ctx.settings.get()).sumi ?? {}; }
-  async ready() { const c = await this.cfg(); return !!(c.enabled !== false && c.api_key && c.agent_id); }
+  async ready() {
+    const c = await this.cfg();
+    if (!(c.enabled !== false && c.api_key)) return false;
+    return !!c.agent_id || !!(await this.ctx.sumiAgents?.any().catch(() => false));
+  }
+  /** Name of the worker and site, for the call's placeholders. */
+  async who(workerId) {
+    const site = (await this.ctx.effectiveSite?.().catch(() => null)) ?? this.ctx.site;
+    const w = workerId ? await this.ctx.agent?.worker(workerId).catch(() => null) : null;
+    return { worker_name: w?.name ?? "AI Frontline Worker", site_name: site?.site?.name ?? "" };
+  }
 
   async api(path, { method = "GET", body, idem, cfg } = {}) {
     const c = cfg ?? (await this.cfg());
@@ -111,31 +121,36 @@ export class Sumi {
   async variablesOf(agentId) {
     if (this.agentVars.has(agentId)) return this.agentVars.get(agentId);
     const a = await this.api(`/agents/${encodeURIComponent(agentId)}`).catch(() => ({}));
-    const names = (a.variables ?? a.config?.variables ?? []).map((v) => v.name ?? v).filter(Boolean);
+    const names = (a.variables ?? a.config?.expected_variables ?? a.config?.variables ?? []).map((v) => v.name ?? v.key ?? v).filter(Boolean);
     this.agentVars.set(agentId, names);
     return names;
   }
 
   /** Phones a person through the SUMI call agent. Returns the conversation id. */
-  async call({ phone, name, message, language, event_id, followup_id, worker, from, wait_id }) {
+  async call({ phone, name, message, language, event_id, followup_id, worker, from, wait_id, question, answers, code, purpose, agent: choice }) {
     const c = await this.cfg();
     const number = e164(phone, c.country_code || "91");
     if (!number) throw Object.assign(new Error(`SUMI needs a phone number for ${name ?? "this person"} (+91…)`), { status: 422 });
-    const agent = c.agent_id;
-    const variables = fillVariables(await this.variablesOf(agent), { name, message, language, event_id, from, phone: number });
-    const conv = await this.api("/conversations", { method: "POST", body: { agent_id: agent, phone_number: number, ...(Object.keys(variables).length ? { variables } : {}) } });
-    await this.track(conv.id, { channel: "call", person: name ?? number, followup_id, event_id, worker, message, wait_id });
+    // The worker's own SUMI agent (in the person's language if it has one), else the shared agent.
+    const ag = (await this.ctx.sumiAgents?.resolve(worker, "call", language, choice)) ?? (c.agent_id ? { agent_id: c.agent_id, managed: false } : null);
+    if (!ag) throw Object.assign(new Error("No SUMI call agent: make one for this worker (Edit worker → SUMI) or pick the shared agent in Settings → Integrations → SUMI"), { status: 422 });
+    const x = { name, message, language, event_id, followup_id, from, phone: number, question, answers, code, purpose, ...(await this.who(worker)) };
+    const variables = this.ctx.sumiAgents ? await this.ctx.sumiAgents.variables(ag, x) : fillVariables(await this.variablesOf(ag.agent_id), x);
+    const conv = await this.api("/conversations", { method: "POST", body: { agent_id: ag.agent_id, phone_number: number, ...(Object.keys(variables).length ? { variables } : {}) } });
+    await this.track(conv.id, { channel: "call", person: name ?? number, followup_id, event_id, worker, message: question ? `${message ?? ""} ${question}`.trim() : message, wait_id, agent_id: ag.agent_id });
     return { id: conv.id, status: conv.status ?? "dispatched" };
   }
 
   /** WhatsApp or email through the SUMI omni agent (it picks the channel the case needs). */
-  async message({ channel, phone, email, name, message, language, event_id, followup_id, worker, wait_id }) {
+  async message({ channel, phone, email, name, message, language, event_id, followup_id, worker, wait_id, agent: choice }) {
     const c = await this.cfg();
+    const ag = await this.ctx.sumiAgents?.resolve(worker, "omni", language, choice && choice.startsWith?.("agt_") ? "own" : choice).catch(() => null);
+    if (ag?.agent_id) c.omni_agent_id = ag.agent_id;
     if (!c.omni_agent_id) throw Object.assign(new Error(`SUMI ${channel} needs an omni agent: pick one in Settings → Integrations → SUMI`), { status: 422 });
     const customer = channel === "email" ? (email ? { email } : null) : (e164(phone, c.country_code || "91") ? { phone: e164(phone, c.country_code || "91") } : null);
     if (!customer) throw Object.assign(new Error(`${name ?? "This person"} has no ${channel === "email" ? "email" : "phone number"} for SUMI`), { status: 422 });
     const r = await this.api(`/omni-agents/${encodeURIComponent(c.omni_agent_id)}/cases`, { method: "POST",
-      body: { customer, variables: { name: name ?? "", message, language: language ?? "" }, payload: { channel, message, event_id, followup_id }, ...(followup_id ? { case_key: `${followup_id}-${Date.now()}` } : {}) } });
+      body: { customer, variables: { name: name ?? "", message, language: language ?? "", ...(await this.who(worker)) }, payload: { channel, message, event_id, followup_id }, ...(followup_id ? { case_key: `${followup_id}-${Date.now()}` } : {}) } });
     const id = r.id ?? r.case_id;
     await this.track(id, { channel, person: name ?? customer.phone ?? customer.email, followup_id, event_id, worker, message, omni: true, wait_id });
     return { id, status: r.status ?? "open" };
@@ -143,8 +158,8 @@ export class Sumi {
 
   async track(id, x) {
     if (!id) return;
-    await this.ctx.db.query(`INSERT INTO sumi_conversations (id, channel, person, followup_id, event_id, worker_id, message, omni, wait_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`, [id, x.channel, x.person, x.followup_id ?? null, x.event_id ?? null, x.worker ?? null, x.message ?? null, !!x.omni, x.wait_id ?? null]);
+    await this.ctx.db.query(`INSERT INTO sumi_conversations (id, channel, person, followup_id, event_id, worker_id, message, omni, wait_id, agent_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (id) DO NOTHING`, [id, x.channel, x.person, x.followup_id ?? null, x.event_id ?? null, x.worker ?? null, x.message ?? null, !!x.omni, x.wait_id ?? null, x.agent_id ?? null]);
     await activity(this.ctx.db, x.worker ?? null, "sumi", `SUMI ${x.channel} to ${x.person}`, { conversation_id: id, followup_id: x.followup_id ?? null });
   }
 
