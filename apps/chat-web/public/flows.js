@@ -14,7 +14,7 @@
   var OUTCOMES = { ai_check: ["pass", "low_confidence", "failed"], wait_human: ["acknowledged", "timeout"], human_review: ["confirmed", "rejected", "timeout"] };
   var FIELDS = {
     trigger: [], close: [],
-    ai_check: [["min_confidence", "Pass at score ≥", "0.9", "number"], ["adaptive", "Learn the threshold from people's reviews", "", "check"], ["spot_check_pct", "Spot-check % of automatic ones", "10", "number"], ["model", "Model id", "person-in-zone"]],
+    ai_check: [["min_confidence", "Pass at score ≥", "0.9", "number"], ["adaptive", "Learn the threshold from people's reviews", "", "check"], ["spot_check_pct", "Spot-check % of automatic ones", "10", "number"], ["check", "Second opinion from", "foundry (a site model in VariPhi Foundry) / training"], ["model", "Model (name in Foundry, or model id)", "person-in-zone"], ["class", "Class to look for (Foundry)", "person"]],
     human_review: [["question", "Question for the person", "Is there really a person in the zone?"], ["notify", "Tell this role to review", "shift_in_charge"], ["timeout_s", "Wait up to (seconds)", "600", "number"]],
     act: [["device", "Device", "e.g. siren.conveyor_2, pa.zone_1, conveyor.belt_1"], ["service", "Action", "turn_on / turn_off / stop"], ["duration_s", "For (seconds)", "60", "number"], ["text", "PA text", "Please step out of the zone"], ["language", "Language", "hi"]],
     talk: [["to", "To (role or name)", "shift_in_charge"], ["channel", "Channel", "whatsapp / call / email / telegram"], ["language", "Language", "hi"], ["text", "Message", "What to say"]],

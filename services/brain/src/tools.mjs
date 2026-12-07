@@ -17,11 +17,11 @@ const MAX_RESULT = 12000;
 
 /** Tool groups each kind of worker gets when its "tools" list is empty. */
 export const KIND_TOOLS = {
-  brain: ["code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors"],
-  manager: ["code", "reports", "web", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines"],
+  brain: ["code", "reports", "web", "steps", "http", "enterprise", "memory", "team", "workflows", "followups", "routines", "channels", "vision", "vms", "home_assistant", "people", "sumi", "erp", "training", "telemetry", "connectors", "foundry"],
+  manager: ["code", "reports", "web", "steps", "enterprise", "memory", "team", "workflows", "workers", "routines", "foundry"],
   follow_up: ["code", "reports", "enterprise", "memory", "team", "followups", "routines", "channels", "people", "sumi", "erp"],
-  watch: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups"],
-  inspector: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "training"]
+  watch: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "home_assistant", "people", "sumi", "telemetry", "followups", "foundry"],
+  inspector: ["code", "reports", "enterprise", "memory", "team", "vision", "vms", "training", "foundry"]
 };
 // Older saves used other names. "sandbox" and "documents" were Claude-side; they now mean the platform's own.
 const RENAMED = { ["pl" + "ant"]: "enterprise", ["pl" + "ant_status"]: "enterprise_status", sandbox: "code", documents: "reports" };
@@ -36,6 +36,7 @@ export const ALWAYS = ["enterprise", "memory", "team", "routines", "directory", 
 export const GROUPS = {
   enterprise: "Enterprise status, jobs and dashboards",
   desk: "Desk: cases, asking people and colleagues, handovers",
+  foundry: "VariPhi Foundry: models, trainings, datasets, plate reading",
   memory: "Remember and recall",
   team: "Ask another worker",
   workflows: "Workflows: list, start, propose changes",
@@ -358,6 +359,8 @@ function builtins(ctx) {
     ...visionTools(ctx),
     // VIOT asset telemetry (built in; only when it is set up)
     ...viotTools(ctx),
+    // VariPhi Foundry (built in; only when it is set up)
+    ...foundryTools(ctx),
     // SUMI (built in; only when it is set up in Settings → Integrations)
     {
       name: "sumi_call", group: "sumi", title: "SUMI call", write: true, sumi: true,
@@ -514,6 +517,59 @@ function deskTools(ctx) {
       async (i, call) => { const r = await d().answer(i.code, { answer: i.answer, said: i.note, actor: { type: "worker", name: call.worker?.id, channel: "worker" } }); return { ok: r.ok, note: r.note }; }, { write: true }),
     T("wait_list", "Open questions", "Questions waiting for an answer (yours, or all).", S({ mine: { type: "boolean" } }),
       async (i, call) => (await d().waits({ status: "open", worker: i.mine === false ? undefined : call.worker?.id })).map((w) => ({ code: w.code, case_id: w.case_id, question: w.question, answers: w.answers, asked: w.asked, kind: w.kind, since: w.created_at, deadline: w.deadline })), { safe_for_outside: true })
+  ];
+}
+
+// ── VariPhi Foundry tools ──
+function foundryTools(ctx) {
+  const f = () => ctx.foundry;
+  const enc = encodeURIComponent;
+  const arr = (x, ...keys) => (Array.isArray(x) ? x : keys.map((k) => x?.[k]).find(Array.isArray) ?? []);
+  const T = (name, title, description, input_schema, run, extra = {}) => ({ name, group: "foundry", title, description, input_schema, run, foundry: true, ...extra });
+  const still = async (camera) => {
+    if (!(await ctx.vms?.ready())) throw Object.assign(new Error("Checking a camera needs VariPhi Vision VMS (Settings → Integrations)"), { status: 422 });
+    const img = await ctx.vms.snapshot(camera);
+    return { ...img, name: `camera-${camera}.jpg` };
+  };
+  const brief = (j) => ({ training_id: j.training_id ?? j.id, model: j.model_name ?? j.name ?? null, dataset: j.dataset_name ?? null, type: j.model_type ?? null, status: j.status ?? null,
+    epoch: j.current_epoch ?? j.epoch ?? null, epochs: j.epochs ?? null, owner: j.owner_name ?? j.owner ?? null, started: j.created_at ?? j.started_at ?? null });
+  return [
+    T("foundry_status", "Foundry status", "Is VariPhi Foundry up, its GPUs (use, memory), jobs running, models loaded.", S({}),
+      async () => { const h = await fetch(`${f().base(await f().cfg())}/health`).then((r) => r.json()).catch(() => null); const m = await f().api("/monitor").catch(() => null);
+        return { health: h, gpus: (m?.gpus ?? m?.gpu ?? []).map?.((g) => ({ name: g.name, util: g.utilization ?? g.util ?? g.gpu_util, memory_used: g.memory_used ?? g.mem_used, memory_total: g.memory_total ?? g.mem_total })) ?? null, jobs: m?.jobs ?? m?.platform_jobs ?? null }; }, { safe_for_outside: true }),
+    T("foundry_datasets", "Foundry datasets", "Datasets in Foundry (name, images, classes, versions).", S({}),
+      async () => arr(await f().api("/datasets"), "datasets", "items").map((d) => (typeof d === "string" ? { name: d } : { name: d.name ?? d.dataset_name, images: d.image_count ?? d.images ?? null, classes: d.classes ?? d.class_names ?? null, version: d.active_version ?? d.version ?? null, owner: d.owner_name ?? null })), { safe_for_outside: true }),
+    T("foundry_dataset", "Dataset details", "One dataset: images and labels per class, versions, and whether its structure is valid.", S({ name: str("dataset name") }, ["name"]),
+      async (i) => ({ statistics: await f().api(`/datasets/${enc(i.name)}/statistics`), versions: await f().api(`/datasets/${enc(i.name)}/versions`).catch(() => null), validation: await f().api(`/datasets/validate/${enc(i.name)}`).catch(() => null) }), { safe_for_outside: true }),
+    T("foundry_trainings", "Foundry trainings", "Trainings (newest first): model, dataset, status, epochs.", S({ status: str("e.g. running, completed, failed"), limit: { type: "number" } }),
+      async (i) => arr(await f().api("/training-jobs"), "training_jobs", "jobs", "items").map(brief).filter((j) => !i.status || String(j.status).toLowerCase().includes(String(i.status).toLowerCase())).slice(0, i.limit ?? 25), { safe_for_outside: true }),
+    T("foundry_training", "Training details", "One training: settings, status, the last metrics (mAP, precision, recall, losses) and, if asked, the end of its log.", S({ training_id: str("training id"), log: { type: "boolean" } }, ["training_id"]),
+      async (i) => { const j = await f().api(`/training-jobs/${enc(i.training_id)}`); const m = await f().api(`/training-jobs/${enc(i.training_id)}/metrics`).catch(() => null);
+        const rows = arr(m, "metrics", "rows", "data"); const lg = i.log ? await f().api(`/training-jobs/${enc(i.training_id)}/logs`).catch(() => null) : null;
+        return { ...brief(j), settings: { epochs: j.epochs, batch_size: j.batch_size, imgsz: j.imgsz, mode: j.mode }, last_metrics: rows.slice(-3), log_tail: lg ? String(typeof lg === "string" ? lg : lg.logs ?? JSON.stringify(lg)).slice(-2500) : undefined, notes: j.notes ?? null }; }, { safe_for_outside: true }),
+    T("foundry_train", "Start a training", "Starts a training on Foundry's GPU (needs a person's approval). mode custom = train from a base model; finetune = continue from an earlier training (base_training_id).",
+      S({ dataset_name: str("dataset"), model_name: str("name for the new model"), model_type: str("e.g. yolov8n, yolo11s"), epochs: { type: "integer" }, batch_size: { type: "integer" }, imgsz: { type: "integer" }, mode: str("custom | finetune"), base_training_id: str("for finetune"), version: str("dataset version") }, ["dataset_name", "model_name"]),
+      async (i) => f().api("/train-model", { method: "POST", body: { epochs: 10, batch_size: 16, model_type: "yolov8n", ...i } }), { write: true }),
+    T("foundry_training_stop", "Stop a training", "Stops a running training (needs approval). A stopped training is not resumed.", S({ training_id: str("training id") }, ["training_id"]),
+      async (i) => f().api(`/training-jobs/${enc(i.training_id)}/stop`, { method: "POST" }), { write: true }),
+    T("foundry_models", "Foundry models", "Detection models: loaded ones, completed trainings that can be loaded, and the model registry.", S({}),
+      async () => ({ inference: await f().api("/inference/models").catch(() => null), registry: await f().api("/models").catch(() => null), trained: arr(await f().api("/trained-models").catch(() => []), "models", "items").slice(0, 30) }), { safe_for_outside: true }),
+    T("foundry_load_model", "Load a model", "Loads a model for checking images: a completed training (training_id) or a pretrained one (weights, e.g. yolo11n).", S({ training_id: str("completed training"), weights: str("pretrained weights") }),
+      async (i) => f().api("/inference/models/load", { method: "POST", body: i.training_id ? { source: "trained", training_id: i.training_id } : { source: "pretrained", weights: i.weights ?? "yolo11n" } }), { write: true }),
+    T("foundry_check_camera", "Check a camera with a model", "Takes a live still from a VMS camera and runs a Foundry model on it: what it detects, and the best score for a class (for example person, helmet, forklift).", S({ camera: str("camera id or slug"), model: str("model name (loaded)"), class: str("class to look for"), confidence: { type: "number" } }, ["camera", "model"]),
+      async (i) => { const r = await f().detect(i.model, await still(i.camera), { cls: i.class, confidence: i.confidence ?? 0.25 }); return { camera: i.camera, model: r.model, via: r.via, best_score: r.score, looking_for: i.class ?? "any", detections: r.detections, classes_seen: r.classes, job_id: r.job_id, note: r.note }; }, { safe_for_outside: true }),
+    T("foundry_read_plate", "Read a number plate", "Reads number-plate text with a Foundry OCR model, from a VMS camera still (a plate crop works best).", S({ camera: str("camera id or slug"), model_id: str("OCR model; default the first one") }, ["camera"]),
+      async (i) => { const models = arr(await f().api("/ocr/models"), "models", "items"); const id = i.model_id ?? (models[0]?.id ?? models[0]?.model_id ?? models[0]?.name);
+        if (!id) throw new Error("Foundry has no OCR model yet"); const img = await still(i.camera); const form = new FormData(); form.append("files", new Blob([img.bytes], { type: img.type }), img.name);
+        return { camera: i.camera, model: id, result: await f().api(`/ocr/models/${enc(id)}/predict`, { method: "POST", body: { form } }) }; }, { safe_for_outside: true }),
+    T("foundry_evaluation", "Why a model misses", "The latest evaluation of a training and its diagnosis: where and what the problem is, and whether to fine-tune or retrain.", S({ training_id: str("training id") }, ["training_id"]),
+      async (i) => { const ev = arr(await f().api(`/agents/evaluations?training_id=${enc(i.training_id)}`), "evaluations", "items")[0];
+        if (!ev) return { note: "No evaluation for this training yet. Start one in Foundry (Evaluation Agent)." };
+        const id = ev.eval_id ?? ev.id; return { evaluation: ev, diagnosis: await f().api(`/agents/evaluations/${enc(id)}/diagnosis`).catch(() => null) }; }, { safe_for_outside: true }),
+    T("foundry_exports", "Model exports", "Exported models (for example TensorRT/ONNX for DeepStream) and their download links.", S({}),
+      async () => arr(await f().api("/exports"), "exports", "items").slice(0, 30), { safe_for_outside: true }),
+    T("foundry_export", "Export a model", "Exports a completed training for deployment (ONNX for TensorRT/DeepStream, with labels).", S({ training_id: str("completed training"), name: str("export name"), size: { type: "integer" } }, ["training_id"]),
+      async (i) => f().api("/exports", { method: "POST", body: { source: "trained", training_id: i.training_id, ...(i.name ? { name: i.name } : {}), ...(i.size ? { size: i.size } : {}) } }), { write: true })
   ];
 }
 
@@ -793,10 +849,12 @@ export class Tools {
     this.sumiReady = !!(await this.ctx.sumi?.ready().catch(() => false));
     this.vmsReady = !!(await this.ctx.vms?.ready().catch(() => false));
     this.viotReady = !!(await this.ctx.viot?.ready().catch(() => false));
+    this.foundryReady = !!(await this.ctx.foundry?.ready().catch(() => false));
     this.all = [...builtins(this.ctx), ...moduleTools(this.ctx), ...this.connectors.tools]
       .filter((t) => (t.sumi ? this.sumiReady : !(this.sumiReady && t.group === "sumi")))
       .filter((t) => (t.vvms ? this.vmsReady : !(this.vmsReady && t.group === "vms")))
-      .filter((t) => (t.viot ? this.viotReady : true));
+      .filter((t) => (t.viot ? this.viotReady : true))
+      .filter((t) => (t.foundry ? this.foundryReady : true));
     return this.all.length;
   }
   get(name) { return this.all.find((t) => t.name === name); }

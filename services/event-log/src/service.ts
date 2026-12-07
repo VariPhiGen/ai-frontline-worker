@@ -276,7 +276,7 @@ export class Service {
       zone: h.zone, opened_at: h.opened_at, trigger: h.trigger,
       // The worker who ran the job: an "ai:" actor that is a worker, not the system that scored the alert (ai:vms, ai:training).
       worker: (() => {
-        const sys = new Set(["vms", "training", "telemetry", "eventlog", ...((this.site as any).modules ?? []).map((m: any) => m.id)]);
+        const sys = new Set(["vms", "training", "foundry", "telemetry", "eventlog", ...((this.site as any).modules ?? []).map((m: any) => m.id)]);
         const id = rows.map((x: any) => x.actor).find((a: string) => a?.startsWith("ai:") && !sys.has(a.slice(3)))?.slice(3) ?? null;
         return id ? (names?.get(id) ?? id) : null;
       })(),

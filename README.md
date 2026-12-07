@@ -32,6 +32,7 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 
 **Built in from VariPhi**
 - **VariPhi Vision VMS:** cameras, live stills the worker can look at, AI events, alerts (acknowledge, resolve, keep evidence), smart search of recorded video (people, vehicles, number plates, or a sentence), PTZ presets, sirens and lights, evidence exports. New VMS alerts start jobs.
+- **VariPhi Foundry:** your own AI models. Workers check a camera with a site model, read number plates, follow trainings (finished and failed ones land on the Desk), see why a model misses, export models, and start a training when a person approves. Workflow AI checks can score alerts with a Foundry model.
 - **SUMI:** workers phone people and talk to them in Hindi, Gujarati, Tamil, English and more, or message them on WhatsApp and email, and get back what was said.
 - **VIOT asset telemetry** (Virtuoso NetSoft, powered by VariPhi): devices and assets, live and past readings, details and alarms. Active alarms start jobs; workflows read live values.
 
@@ -66,7 +67,7 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - Each action set to Automatic, Ask a person, or Never, enterprise-wide and per worker. Requests from WhatsApp or Telegram that change something always wait for a person.
 
 **Integrations**
-- Built in: VariPhi Vision VMS, SUMI and VIOT asset telemetry (above). Ready-made catalog of 36 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
+- Built in: VariPhi Vision VMS, VariPhi Foundry, SUMI and VIOT asset telemetry (above). Ready-made catalog of 36 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
 - Nothing is connected by default: each module and integration is added when you need it.
 - **Sign in instead of pasting tokens**: press *Sign in* on a card and log in at the vendor (OAuth with PKCE). Zoho, Jira, Samsara, Geotab, Grafana Cloud, Notion, monday.com, Freshservice and Home Assistant need no app ID at all; Slack, Google, Microsoft, Salesforce, HubSpot and Asana need a one-time app, and the card lists the steps. UPS and FedEx connect with just an app ID and secret, with no one signing in. Access renews on its own and is stored encrypted.
 
@@ -121,6 +122,7 @@ To update later: `git pull && docker compose up -d --build`.
 
 - **Built in from VariPhi** (Settings → Integrations, top):
   - **VariPhi Vision VMS:** the VMS address and a VMS user (or a token) → **Check** → **Save**. New VMS alerts start jobs; workers get cameras, stills, search, PTZ and devices.
+  - **VariPhi Foundry:** a Foundry user → **Check** → **Save**. Workers get your models, trainings and plate reading.
   - **SUMI:** paste the API key from platform.convophi.com, **Check key**, pick the call agent → **Save**.
   - **VIOT asset telemetry:** a VIOT user (or a token) → **Check** → **Save**. Active alarms start jobs; workers get devices, readings and alarms.
 - **Enterprise modules:** nothing is connected until you set it. Put `VMS_URL`, `HOME_ASSISTANT_URL` (+ `HOME_ASSISTANT_TOKEN`), `TELEMETRY_URL`, `ERP_URL`, `PEOPLE_URL` or `TRAINING_URL` in `.env`. A module that is not connected gives the workers none of its tools. The module APIs are described in `tools/openapi/`.
@@ -182,7 +184,7 @@ Backups: `./scripts/backup.sh` (the AWS setup schedules it nightly).
 | Part | What it does | Port |
 |---|---|---|
 | `apps/chat-web` | The app: sign-in, chat with workers, workflows panel, Control panel, Desk, Team live, Live view, Reviews, People, Settings | 3000 |
-| `services/brain` | **Worker engine.** Agent loop (local model, Claude or any OpenAI-compatible model), tools, safety guard, approvals, memory, routines, follow-ups, the desk (cases, saved waits, ladders, work loop, handovers, stand-ups), workflow runner and workflow kit, Vision VMS, SUMI and VIOT, WhatsApp/Telegram, OpenAI-compatible API, MCP | 8070 |
+| `services/brain` | **Worker engine.** Agent loop (local model, Claude or any OpenAI-compatible model), tools, safety guard, approvals, memory, routines, follow-ups, the desk (cases, saved waits, ladders, work loop, handovers, stand-ups), workflow runner and workflow kit, Vision VMS, Foundry, SUMI and VIOT, WhatsApp/Telegram, OpenAI-compatible API, MCP | 8070 |
 | `services/sandbox` | **Code sandbox** (Python): workflow code and custom nodes, the workers' Python, report files. No internet, runs each job as an unprivileged user with limits | 8100 (internal) |
 | `services/event-log` | Jobs and workflows (insert-only event log), dashboards, telemetry rules, REST + MCP + OpenAPI | 8080 |
 | `prompts/` | Each worker type's instructions | |

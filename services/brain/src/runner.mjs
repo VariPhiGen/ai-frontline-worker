@@ -243,7 +243,12 @@ export class Runner {
         const min = s.min_confidence ?? 0.8;
         let score = t.confidence, by = "vms";
         // Second opinion from the model-training module (the deployed model scores the alert).
-        if (s.module === "training" || s.check === "training") {
+        if ((s.check === "foundry" || s.module === "foundry") && s.model && t.camera && (await this.ctx.foundry?.ready()) && (await this.ctx.vms?.ready())) {
+          // Second opinion from a site model in VariPhi Foundry, on a live still of the alert's camera.
+          const img = await this.ctx.vms.snapshot(t.camera);
+          const r = await this.ctx.foundry.detect(s.model, { ...img, name: `camera-${t.camera}.jpg` }, { cls: s.class ?? t.alert, confidence: 0.1 });
+          score = r.score; by = "foundry";
+        } else if (s.module === "training" || s.check === "training") {
           const r = await mod(site, "training", "/check", "POST", { event_id: id, model: s.model ?? t.alert, camera: t.camera, snapshot_id: t.snapshot_id, alert: t.alert });
           score = Number(r.score); by = "training";
         }

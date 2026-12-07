@@ -260,11 +260,48 @@
   var SU = null; // SUMI status for the Integrations screen
   var VS = null; // VariPhi Vision VMS status
   var VI = null; // VIOT status
+  var VF = null; // VariPhi Foundry status
   var VARIPHI = [
     { id: "vms", name: "VariPhi Vision VMS", logo: "/brand/logo.svg", summary: "Cameras, AI events and alerts, live stills, smart search of recorded video, PTZ presets, sirens and lights, evidence. New VMS alerts start jobs." },
     { id: "sumi", name: "SUMI", logo: "/static/logo-sumi.png", summary: "Talks to people for your workers: phone calls in Hindi, Gujarati, Tamil, English and more, WhatsApp and email. Reports back what they said." },
+    { id: "foundry", name: "VariPhi Foundry", logo: "/brand/logo.svg", summary: "Your own AI models: datasets, trainings, detection models and number-plate reading. Workers check cameras with site models, follow trainings and start them with approval." },
     { id: "viot", name: "VIOT asset telemetry", logo: "/static/logo-viot.png", wide: true, vendor: "Virtuoso NetSoft", summary: "Live and past readings from your devices and assets, their details and alarms. Active VIOT alarms start jobs; workflows can read any value." }
   ];
+
+  // VariPhi Foundry setup: sign in with a Foundry user → Check → Save.
+  function foundryForm(onDone) {
+    api("GET", "/api/settings").then(function (all) {
+      var c = Object.assign({ auth: "login", notify_trainings: true }, all.foundry || {});
+      var url = inp(c.url, "https://a4000-clearml.vgiskill.com/ml");
+      var user = inp(c.username, "Foundry user name"); user.setAttribute("autocomplete", "off");
+      var pass = inp(c.password, "Password", "password"); pass.setAttribute("autocomplete", "new-password");
+      var tell = h("label", { class: "rowi" }, h("input", { type: "checkbox", checked: c.notify_trainings !== false ? "checked" : null }), " Note finished and failed trainings on the Desk");
+      var res = h("div", { class: "cs" });
+      function body() { return { url: url.value.trim(), auth: "login", username: user.value.trim(), password: pass.value, notify_trainings: tell.querySelector("input").checked }; }
+      function check() {
+        res.className = "cs"; res.textContent = "Checking…";
+        return api("POST", "/api/integrations/foundry/test", body()).then(function (r) {
+          if (!r.ok) { res.className = "cs errt"; res.textContent = "✗ " + r.error; return; }
+          res.className = "cs okt";
+          res.textContent = "✓ Connected as " + r.user + (r.role ? " (" + r.role + ")" : "") + " · " + r.datasets + " datasets · " + r.trainings + " trainings" + (r.device ? " · " + r.device.toUpperCase() : "");
+        }).catch(function (e) { res.className = "cs errt"; res.textContent = "✗ " + e.message; });
+      }
+      var ov = overlay("VariPhi Foundry", "VariPhi's model platform: datasets, trainings, detection models, number-plate OCR and exports. Workers can check a camera with your own model, read plates, follow trainings and start one when a person approves.", h("div", { class: "stack" },
+        h("ol", { class: "steps" },
+          h("li", null, "In Foundry, an admin adds a user for the workers (Settings → Users & access) with the pages they need: datasets, training, inference, ocr, models."),
+          h("li", null, "Enter that user below, press Check, then Save. Leave the address empty for the VariPhi Foundry server."),
+          h("li", null, "Starting or stopping a training uses the GPU, so it always waits for a person's approval.")),
+        h("div", { class: "fgrid" }, field("Foundry address", url), h("span")),
+        h("div", { class: "fgrid" }, field("User name", user), field("Password", pass, c.password ? "Saved. Leave as is to keep it." : null)),
+        tell, h("div", { class: "rowi" }, h("button", { class: "btn", type: "button", onclick: check }, "Check")), res,
+        h("div", { class: "factions" },
+          h("button", { class: "btn primary", type: "button", onclick: function () {
+            api("PUT", "/api/integrations/foundry", body()).then(function (st) { VF = st; toast("VariPhi Foundry is on · workers can use your models now"); ov.remove(); onDone && onDone(); }).catch(function (e) { toast(e.message, true); });
+          } }, "Save"),
+          h("button", { class: "btn", type: "button", onclick: function () { ov.remove(); } }, "Cancel"))));
+      if (c.username) check();
+    });
+  }
 
   // VIOT setup: address → sign in with a VIOT user (or a token) → Check → Save.
   function viotForm(onDone) {
@@ -419,8 +456,8 @@
     var box = h("div", { class: "stack" }, "Loading…");
     var cat = "All";
     function load() {
-      return Promise.all([api("GET", "/api/integrations"), api("GET", "/api/integrations/sumi").catch(function () { return null; }), api("GET", "/api/integrations/vision-vms").catch(function () { return null; }), api("GET", "/api/integrations/viot").catch(function () { return null; })])
-        .then(function (r) { SU = r[1]; VS = r[2]; VI = r[3]; draw(r[0]); }).catch(function (e) { box.textContent = e.message; });
+      return Promise.all([api("GET", "/api/integrations"), api("GET", "/api/integrations/sumi").catch(function () { return null; }), api("GET", "/api/integrations/vision-vms").catch(function () { return null; }), api("GET", "/api/integrations/viot").catch(function () { return null; }), api("GET", "/api/integrations/foundry").catch(function () { return null; })])
+        .then(function (r) { SU = r[1]; VS = r[2]; VI = r[3]; VF = r[4]; draw(r[0]); }).catch(function (e) { box.textContent = e.message; });
     }
     load();
     function draw(I) {
@@ -429,15 +466,16 @@
       var vp = h("div", { class: "catalog vp" }, VARIPHI.map(function (v) {
         var on, st;
         if (v.id === "sumi") { on = SU && SU.ready; st = on ? "✓ Connected" + (SU.agent_name ? " · " + SU.agent_name : "") + (SU.last_24h ? " · " + SU.last_24h + " today" : "") : SU && SU.configured ? "Pick a call agent to finish" : "Set up"; }
+        else if (v.id === "foundry") { on = VF && VF.ready; st = on ? "✓ Connected" + (VF.user ? " · " + VF.user : "") + (VF.trainings_24h ? " · " + VF.trainings_24h + " trainings done today" : "") : "Set up"; }
         else if (v.id === "viot") { on = VI && VI.ready; st = on ? "✓ Connected" + (VI.user ? " · " + VI.user : "") + (VI.alarms_24h ? " · " + VI.alarms_24h + (VI.alarms_24h === 1 ? " alarm" : " alarms") + " today" : "") : "Set up"; }
         else { on = VS && VS.ready; st = on ? "✓ Connected" + (VS.user ? " · " + VS.user : "") + (VS.alerts_24h ? " · " + VS.alerts_24h + (VS.alerts_24h === 1 ? " alert" : " alerts") + " today" : "") : VS && VS.configured ? "Finish sign-in" : "Set up"; }
-        return h("button", { class: "ccard", type: "button", onclick: function () { ({ sumi: sumiForm, viot: viotForm, vms: vmsForm })[v.id](function () { load(); }); } },
+        return h("button", { class: "ccard", type: "button", onclick: function () { ({ sumi: sumiForm, viot: viotForm, vms: vmsForm, foundry: foundryForm })[v.id](function () { load(); }); } },
           h("div", { class: "ctop" }, h("span", { class: "clogo" + (v.wide ? " wide" : "") }, h("img", { src: v.logo, alt: "" })), h("span", { class: "vendor" }, v.wide ? "" : (v.vendor || "VariPhi")), h("span", { class: "badge " + (on ? "official" : "generic") }, on ? "on" : "built in")),
           h("b", null, v.name), v.vendor ? h("small", { class: "powered" }, v.vendor + " · powered by VariPhi") : null, h("span", { class: "csum" }, v.summary),
           h("span", { class: "ctype" + (on ? " okt" : "") }, st));
       }));
       box.append(h("div", { class: "panel" }, h("h2", null, "VariPhi"),
-        h("div", { class: "sub" }, "Built into the platform. Vision VMS gives workers your cameras and their AI; SUMI lets them talk to people by phone, WhatsApp and email; VIOT gives them your devices' readings and alarms."), vp));
+        h("div", { class: "sub" }, "Built into the platform. Vision VMS gives workers your cameras and their AI; Foundry, your own AI models; SUMI lets them talk to people by phone, WhatsApp and email; VIOT gives them your devices' readings and alarms."), vp));
       var cats = ["All"].concat(I.catalog.map(function (c) { return c.category; }).filter(function (c, i, a) { return a.indexOf(c) === i; }));
       var grid = h("div", { class: "catalog" });
       function drawGrid() {

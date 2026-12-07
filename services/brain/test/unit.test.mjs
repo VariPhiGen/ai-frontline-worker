@@ -544,3 +544,16 @@ test("People: required details, clean numbers and languages, the questions to as
   assert.deepEqual(check({ name: "Ravi", role: "supervisor", phone: "+91 98765 43210", language: "Hindi" }), []);
   assert.deepEqual(check({ name: "Ravi", role: "supervisor", phone: "+91 98765 43210", language: "Hindi", email: "ravi@" }).map((x) => x.field), ["email"]);
 });
+
+test("VariPhi Foundry: scores read from any result shape; starting a training needs a person", async () => {
+  const { bestScore } = await import("../src/foundry.mjs");
+  const r = bestScore({ results: [{ detections: [{ class_name: "person", confidence: 0.91, bbox: [1] }, { class_name: "hard_hat", confidence: 0.62, bbox: [1] }] }] }, "hard hat");
+  assert.equal(r.score, 0.62); assert.equal(r.detections, 2); assert.deepEqual(r.classes, ["person", "hard_hat"]);
+  assert.equal(bestScore([{ name: "forklift", conf: 88, box: [0] }], "forklift").score, 0.88);
+  assert.equal(bestScore({ detections: [] }, "person").score, 0);
+  const worker = { id: "brain", name: "Brain", kind: "brain", may_control: [] };
+  const site = { safety: { blocked_devices: [] } };
+  assert.ok(checkTool({ worker, tool: { name: "foundry_train", write: true }, input: { dataset_name: "ppe" }, site, caller: { channel: "app" } }).approval);
+  assert.ok(checkTool({ worker, tool: { name: "foundry_training_stop", write: true }, input: {}, site, caller: { channel: "app" } }).approval);
+  assert.equal(checkTool({ worker, tool: { name: "foundry_check_camera", safe_for_outside: true }, input: { camera: "1" }, site, caller: { channel: "app" } }).allow, true);
+});

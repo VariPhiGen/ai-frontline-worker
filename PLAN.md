@@ -42,6 +42,7 @@ The idea is AI teammates for enterprises, Each worker is a persistent bot with a
 | 31 | **SUMI built in** (Convophi PartnerAPI): calls in local languages, WhatsApp and email through an omni agent, results back by webhook or polling | Built; tested with a stand-in SUMI |
 | 32 | **VariPhi Vision VMS built in**: cameras, stills, AI events, alerts to jobs, smart search, PTZ, devices, evidence | Built; tested with a stand-in VMS |
 | 33 | **VIOT asset telemetry built in** (Virtuoso NetSoft, powered by VariPhi): devices, assets, live and past readings, alarms to jobs, workflow reads | Built; tested with a stand-in VIOT |
+| 35 | **VariPhi Foundry built in**: check cameras with site models, plate OCR, trainings (start/stop with approval), evaluations, exports; finished and failed trainings on the Desk; Foundry scores in workflow AI checks | Built; tested with a stand-in Foundry (the live server answers; needs a Foundry user) |
 | 34 | **The desk**: cases, saved waits on people (WhatsApp/Telegram buttons, SUMI calls, app), ladders, jobs that survive restarts, work loop, colleagues, authority list, approvals by WhatsApp, shift handovers, stand-ups, weekly report, lessons; Desk screen and Settings → Desk | Built and tested end to end (restart mid-wait, ladder, strangers ignored, first answer wins) |
 | 25 | **Visual workflow builder** | Built |
 | 26 | **Unlimited workers, each with custom settings and its own approval rules** | Built |

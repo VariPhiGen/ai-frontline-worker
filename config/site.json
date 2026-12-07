@@ -203,7 +203,8 @@
         "erp",
         "training",
         "telemetry",
-        "connectors"
+        "connectors",
+        "foundry"
       ],
       "instructions": "You are the AI Worker, an example frontline worker. Watch alerts, check them, tell the right people in their language (SUMI calls, WhatsApp, Telegram), follow up until the job is closed, and write short reports. Ask before anything that changes a system or contacts someone new."
     }

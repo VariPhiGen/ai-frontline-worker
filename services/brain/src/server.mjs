@@ -7,6 +7,7 @@ import { Sumi } from "./sumi.mjs";
 import { VisionVms } from "./vision.mjs";
 import { Desk } from "./desk.mjs";
 import { Viot } from "./viot.mjs";
+import { Foundry } from "./foundry.mjs";
 import { isDmr, download as dmrDownload, status as dmrStatus } from "./dmr.mjs";
 import { localId } from "./llm.mjs";
 import { startSignIn, finishSignIn, takeState, signOut, status as signInStatus, redirectUrl as oauthRedirect, clientMetadataUrl } from "./oauth.mjs";
@@ -67,6 +68,7 @@ export async function buildApp(opts = {}) {
   ctx.vms = new VisionVms(ctx);
   ctx.desk = new Desk(ctx);
   ctx.viot = new Viot(ctx);
+  ctx.foundry = new Foundry(ctx);
   ctx.runner = new Runner(ctx);
   ctx.live = new Live(ctx);
   ctx.models = new Models(ctx);
@@ -594,6 +596,25 @@ export async function buildApp(opts = {}) {
     const keep = (v, old) => (!v || String(v).startsWith("••••") ? old : String(v));
     return { ...cur, ...b, url: String(b.url ?? cur.url ?? "").trim().replace(/\/+$/, ""), password: keep(b.password, cur.password), token: keep(b.token, cur.token) };
   };
+  // VariPhi Foundry setup (Settings → Integrations → VariPhi Foundry).
+  const foundryBody = async (b) => {
+    const cur = (await ctx.settings.get()).foundry ?? {};
+    const keep = (v, old) => (!v || String(v).startsWith("••••") ? old : String(v));
+    return { ...cur, ...b, url: String(b.url ?? cur.url ?? "").trim().replace(/\/+$/, ""), password: keep(b.password, cur.password), token: keep(b.token, cur.token) };
+  };
+  app.get("/api/integrations/foundry", A, async () => ctx.foundry.status());
+  app.post("/api/integrations/foundry/test", A, async (req) => { ctx.foundry.session = null; return ctx.foundry.test(await foundryBody(req.body ?? {})); });
+  app.put("/api/integrations/foundry", A, async (req) => {
+    const allowed = ["enabled", "url", "auth", "username", "password", "token", "notify_trainings"];
+    const next = await foundryBody(Object.fromEntries(Object.entries(req.body ?? {}).filter(([k]) => allowed.includes(k))));
+    if (next.url && !/^https?:\/\//.test(next.url)) throw Object.assign(new Error("Foundry address must start with http:// or https://"), { status: 422 });
+    await ctx.settings.save("foundry", next, who(req).user);
+    ctx.foundry.session = null;
+    await ctx.tools.load();
+    await activity(db, null, "settings", `${who(req).user} saved VariPhi Foundry`);
+    return ctx.foundry.status();
+  });
+
   // VIOT setup (Settings → Integrations → VIOT).
   const viotBody = async (b) => {
     const cur = (await ctx.settings.get()).viot ?? {};
@@ -794,7 +815,8 @@ export async function buildApp(opts = {}) {
     const t4 = setInterval(() => ctx.vms.tick().catch((e) => app.log.warn(`vision vms: ${e.message}`)), 15000);
     // The desk: ladders and deadlines every 15 s, the work loop every 20 s, shift ends and stand-ups every minute.
     const t8 = setInterval(() => ctx.viot.tick().catch((e) => app.log.warn(`viot: ${e.message}`)), 30000);
-    app.addHook("onClose", async () => clearInterval(t8));
+    const t9 = setInterval(() => ctx.foundry.tick().catch((e) => app.log.warn(`foundry: ${e.message}`)), 60000);
+    app.addHook("onClose", async () => { clearInterval(t8); clearInterval(t9); });
     const t5 = setInterval(() => ctx.desk.tickWaits().catch((e) => app.log.warn(`desk waits: ${e.message}`)), 15000);
     const t6 = setInterval(() => ctx.desk.beat().catch((e) => app.log.warn(`desk: ${e.message}`)), 20000);
     const t7 = setInterval(() => ctx.desk.tickClock().catch((e) => app.log.warn(`desk clock: ${e.message}`)), 60000);

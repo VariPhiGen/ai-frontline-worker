@@ -64,7 +64,7 @@ export function defaults() {
       manager: "ops_head", managers: {}, tell_manager: true,
       shifts: [{ name: "A", start: "06:00", end: "14:00" }, { name: "B", start: "14:00", end: "22:00" }, { name: "C", start: "22:00", end: "06:00" }],
       handover_to: "shift_in_charge", standup_at: "21:30", standup_to: ["ops_head"], weekly_day: "Mon",
-      hours: {}, authority: { "*": { alone: [], tell: ["vms_device_command", "vms_alert_ack", "vms_alert_resolve"], ask: ["vms_ptz_goto", "vms_evidence"], never: [] } }
+      hours: {}, authority: { "*": { alone: [], tell: ["vms_device_command", "vms_alert_ack", "vms_alert_resolve"], ask: ["vms_ptz_goto", "vms_evidence", "foundry_train", "foundry_training_stop"], never: [] } }
     },
     live: { token: null },
     modules: {},
@@ -72,6 +72,8 @@ export function defaults() {
     oauth: {},
     // VariPhi Vision VMS (cameras, AI events, alerts, smart search, PTZ, devices).
     vision_vms: { enabled: true, url: env.visionVmsUrl ?? "", auth: "login", username: "", password: "", token: env.visionVmsToken ?? "", alerts_to_jobs: true },
+    // VariPhi Foundry (model platform: datasets, trainings, detection models, OCR, exports).
+    foundry: { enabled: true, url: env.foundryUrl ?? "", auth: "login", username: env.foundryUser ?? "", password: env.foundryPassword ?? "", token: "", notify_trainings: true },
     // VIOT asset telemetry (Virtuoso NetSoft, powered by VariPhi).
     viot: { enabled: true, url: env.viotUrl ?? "", auth: "login", username: env.viotUser ?? "", password: env.viotPassword ?? "", token: "", alarms_to_jobs: true },
     // SUMI (VariPhi voice and messaging agent, Convophi PartnerAPI).
@@ -121,7 +123,7 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms", "viot", "desk"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms", "viot", "foundry", "desk"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
     if (section === "model") for (const pr of next.profiles ?? []) for (const k of Object.keys(pr)) if (k.startsWith("_")) delete pr[k]; // screen-only fields

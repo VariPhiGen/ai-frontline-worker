@@ -274,6 +274,9 @@ CREATE TABLE IF NOT EXISTS desk_lessons (
 );
 CREATE TABLE IF NOT EXISTS desk_reports (key text PRIMARY KEY, at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS desk_notes (id bigserial PRIMARY KEY, kind text NOT NULL, text text NOT NULL, sent_to text, at timestamptz NOT NULL DEFAULT now());
+-- VariPhi Foundry trainings already noted (finished or failed), so each is told once.
+CREATE TABLE IF NOT EXISTS foundry_seen (id text PRIMARY KEY, status text, told boolean NOT NULL DEFAULT true, seen_at timestamptz NOT NULL DEFAULT now());
+
 -- VIOT alarms already turned into jobs (or noted), so none starts twice.
 CREATE TABLE IF NOT EXISTS viot_alarms_seen (id text PRIMARY KEY, fired boolean NOT NULL DEFAULT true, seen_at timestamptz NOT NULL DEFAULT now());
 
