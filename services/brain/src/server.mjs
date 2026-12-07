@@ -751,12 +751,11 @@ export async function buildApp(opts = {}) {
   const PB_DIR = new URL("../playbooks/", import.meta.url);
   const playbooks = () => readdirSync(PB_DIR).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(new URL(f, PB_DIR), "utf8")));
   app.get("/api/playbooks", R, async () => {
-    const installed = new Map((await el("/api/workflows").catch(() => [])).map((w) => [w.workflow_id, w.version]));
+    const list = await el("/api/workflows").catch(() => []);
+    const installed = new Map(list.map((w) => [w.workflow_id, w.version]));
     const taken = new Map();
-    for (const w of await el("/api/workflows").catch(() => [])) {
-      const spec = await el(`/api/workflows/${encodeURIComponent(w.workflow_id)}`).catch(() => null);
-      if (spec?.trigger?.alert) taken.set(`${spec.trigger.module}:${spec.trigger.alert}`, w.workflow_id);
-    }
+    const specs = await Promise.all(list.map((w) => el(`/api/workflows/${encodeURIComponent(w.workflow_id)}`).catch(() => null)));
+    specs.forEach((spec, i) => { if (spec?.trigger?.alert) taken.set(`${spec.trigger.module}:${spec.trigger.alert}`, list[i].workflow_id); });
     return playbooks().map((p) => {
       const other = taken.get(`${p.trigger.module}:${p.trigger.alert}`);
       return { id: p.workflow_id, name: p.name, about: p.playbook?.about, trigger: p.trigger, steps: p.steps.length,

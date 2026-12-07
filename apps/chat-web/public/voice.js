@@ -1,6 +1,7 @@
 /* Voice mode: one button turns it on and off. While it is on, the platform listens, notices when you
    start and stop speaking, turns what you said into text on its own server (free), answers simple
-   commands by rule or passes the rest to the worker, speaks the reply, then listens again. */
+   commands by rule or passes the rest to the worker, speaks the reply sentence by sentence as it
+   arrives, then listens again. Speaking over the reply interrupts it. */
 (function () {
   var U = function () { return window.AFWUI; };
   var $ = function (id) { return document.getElementById(id); };
@@ -22,7 +23,7 @@
   pill.className = "vstate"; pill.setAttribute("aria-live", "polite"); pill.hidden = true;
   form.parentNode.insertBefore(pill, form);
 
-  var LABEL = { preparing: "Getting voice ready…", listening: "Listening. Speak any time.", hearing: "Hearing you…", working: "Working on it…", speaking: "Speaking… (talk after it finishes)" };
+  var LABEL = { preparing: "Getting voice ready…", listening: "Listening. Speak any time.", hearing: "Hearing you…", working: "Working on it…", speaking: "Speaking… (talk to interrupt)" };
   function set(s, extra) {
     state = s;
     btn.className = "vbtn" + (on ? " on " + s : "");
@@ -60,7 +61,7 @@
     if (node) { node.disconnect(); node.onaudioprocess = null; node = null; }
     if (src) { src.disconnect(); src = null; }
     if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
-    if (playing) { try { playing.stop(); } catch (e) { /* already stopped */ } playing = null; }
+    hush();
     set("off");
   }
 
@@ -77,12 +78,21 @@
   }
 
   // ── Listening: notice speech, keep it, send it when the person stops ──
+  var echo = 0.02, bargeMs = 0, BARGE_MS = 350;
   function onAudio(e) {
-    if (!on || paused || state === "preparing") return;
+    if (!on || state === "preparing") return;
     var input = e.inputBuffer.getChannelData(0);
     var f = down(input, ctx.sampleRate, rate);
     var ms = (f.length / rate) * 1000;
     var rms = 0; for (var i = 0; i < f.length; i++) rms += f[i] * f[i]; rms = Math.sqrt(rms / f.length);
+    // Interrupting: while the reply is spoken, a voice clearly louder than the speaker's echo stops it.
+    if (state === "speaking") {
+      preroll.push(f); if (preroll.length > PREROLL_FRAMES) preroll.shift();
+      if (rms > Math.max(0.05, echo * 3)) { bargeMs += ms; if (bargeMs >= BARGE_MS) { bargeMs = 0; hush(); paused = false; frames = preroll.slice(); preroll = []; silenceMs = 0; set("hearing"); } }
+      else { bargeMs = 0; echo = echo * 0.9 + rms * 0.1; }
+      return;
+    }
+    if (paused) return;
     var loud = rms > Math.max(0.012, noise * 3);
     if (state === "listening") {
       if (!loud) noise = noise * 0.95 + rms * 0.05; // follow the room's background level
@@ -133,39 +143,71 @@
       .then(function (r) {
         lang = r.language || lang;
         if (!r.heard || !r.heard.replace(/[^\p{L}\p{N}]/gu, "")) { resume(); return; }
+        // "Stop" / "ruko" / "bas" after an interruption: just stop, nothing to answer.
+        if (/^(stop|stop it|ok stop|enough|ruko|ruk jao|bas|bas karo|chup|shh|रुको|बस)[.!]?$/i.test(r.heard.trim())) { resume(); return; }
         if (r.command) {
           bubble("user", "🎙️ " + r.heard);
           bubble("bot", r.reply);
-          return speak(r.reply);
+          var one = speaker(); one.end(r.reply);
+          return;
         }
-        return U().send(r.heard, { voice: true }).then(function (reply) { return speak(reply); });
+        var sp = speaker();
+        return U().send(r.heard, { voice: true, onText: function (acc) { sp.add(acc); } }).then(function (reply) { sp.add(reply || ""); sp.end(reply || ""); });
       })
       .catch(function (e) { U().toast("Voice: " + e.message, true); resume(); });
   }
 
   function resume() { if (!on) return; paused = false; frames = []; preroll = []; speechMs = 0; set("listening"); }
 
-  // ── Speaking the reply (local voice on the platform) ──
-  var playing = null;
-  function speak(text) {
-    if (!on) return;
-    var t = String(text || "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/https?:\/\/\S+/g, "").split(/\n\n/).slice(0, 3).join(" ").slice(0, 600).trim();
-    if (!t) { resume(); return; }
-    set("speaking");
-    return fetch("/api/voice/speak", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: t, language: /[ऀ-ॿ]/.test(t) ? "hi" : (lang === "hi" ? "hi" : "en") }) })
-      .then(function (r) { if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || r.status); }); return r.arrayBuffer(); })
-      .then(function (buf) { return new Promise(function (ok, bad) { ctx.decodeAudioData(buf, ok, bad); }); })
-      .then(function (audio) {
-        if (!on) return;
-        var s = ctx.createBufferSource(); s.buffer = audio; s.connect(ctx.destination);
-        playing = s;
-        var done = false, end = function () { if (done) return; done = true; playing = null; setTimeout(resume, 250); };
-        s.onended = end;
-        setTimeout(end, audio.duration * 1000 + 1500); // in case the browser never reports the end
+  // ── Speaking the reply (local voice on the platform), sentence by sentence ──
+  var gen = 0, playing = null;
+  function clean(t) { return String(t || "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/https?:\/\/\S+/g, "").replace(/[*_`#>|]+/g, " ").replace(/\s+/g, " ").trim(); }
+  function sentences(t) { return (t.match(/[^.!?।\n]+[.!?।]+["')\]]*\s|[^\n]+\n/g) || []); }
+  /** A speaking queue for one reply. add(fullTextSoFar) speaks each sentence once it is complete; end() speaks the rest. */
+  function speaker() {
+    var my = ++gen, said = 0, queue = [], busy = false, ended = false, chars = 0;
+    function pump() {
+      if (my !== gen || busy) return;
+      var next = queue.shift();
+      if (!next) { if (ended) { if (state === "speaking" || state === "working") resume(); } return; }
+      busy = true;
+      next.then(function (audio) {
+        if (my !== gen || !on) return;
+        if (!audio) { busy = false; return pump(); }
+        set("speaking");
+        var s = ctx.createBufferSource(); s.buffer = audio; s.connect(ctx.destination); playing = s;
+        var done = false, fin = function () { if (done) return; done = true; playing = null; busy = false; pump(); };
+        s.onended = fin; setTimeout(fin, audio.duration * 1000 + 1500); // in case the browser never reports the end
         s.start(0);
-      })
-      .catch(function (e) { U().toast("Could not speak the reply: " + e.message, true); resume(); });
+      });
+    }
+    function say(t) {
+      t = clean(t);
+      if (!t || chars > 900) return;  // long answers: the text is on screen
+      chars += t.length;
+      queue.push(fetch("/api/voice/speak", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: t, language: /[\u0900-\u097F]/.test(t) ? "hi" : (lang === "hi" ? "hi" : "en") }) })
+        .then(function (r) { if (!r.ok) throw new Error("speech " + r.status); return r.arrayBuffer(); })
+        .then(function (buf) { return new Promise(function (ok, bad) { ctx.decodeAudioData(buf, ok, bad); }); })
+        .catch(function () { return null; }));
+      pump();
+    }
+    return {
+      add: function (full) {
+        if (my !== gen) return;
+        var rest = String(full || "").slice(said);
+        sentences(rest + "").forEach(function (x) { said += x.length; say(x); });
+      },
+      // The final reply: speak what is left after the last full sentence, then listen again when done.
+      end: function (full) {
+        if (my !== gen) return;
+        if (full != null) { var rest = String(full).slice(said); said += rest.length; say(rest); }
+        ended = true;
+        pump();
+      }
+    };
   }
+  /** Stops whatever is being said and drops what was waiting to be said. */
+  function hush() { gen++; if (playing) { try { playing.stop(); } catch (e) { /* already stopped */ } playing = null; } }
 
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && on) stop(); });
   window.AFWVoice = { active: function () { return on; } };

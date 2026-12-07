@@ -137,8 +137,9 @@ export class SumiAgents {
       await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}`, { method: "PATCH", body: { prompt_overlay: prompt, greeting_template: fields.greeting_template } }).catch(() => {});
     }
     await this.save({ worker_id: worker.id, kind: "call", language: lang, agent_id: agentId, agent_name: name, managed: true, status: "draft", prompt, by });
-    // Publish when SUMI says it can; otherwise keep the draft and say what blocks it (e.g. no voice chosen).
-    const r = await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}/publish-readiness`).catch((e) => ({ can_publish: false, blockers: [{ message: e.message }] }));
+    // Fill what SUMI needs before it will publish (a voice, speech to text, a model), then publish when it can;
+    // otherwise keep the draft and say what blocks it.
+    const r = await this.ready(agentId, { languages, voice_id, gender: worker.gender });
     if (r.can_publish !== false && !(r.blockers ?? []).length) {
       try { await this.ctx.sumi.api(`/agents/${encodeURIComponent(agentId)}/publish`, { method: "POST", body: { message: `Published by AI Frontline Worker for ${worker.name}` } }); status = "published"; }
       catch (e) { note = e.message; }
@@ -147,6 +148,54 @@ export class SumiAgents {
     await this.db.query(`UPDATE sumi_agents SET status=$4, note=$5, updated_at=now() WHERE worker_id=$1 AND kind='call' AND language=$2 AND agent_id=$3`, [worker.id, lang, agentId, status, note]);
     await activity(this.db, worker.id === "*" ? null : worker.id, "sumi", `${status === "published" ? "SUMI agent ready" : "SUMI agent saved as a draft"}: ${name}${note ? ` (${note})` : ""}`, { agent_id: agentId });
     return { worker_id: worker.id, agent_id: agentId, name, language: lang, status, note };
+  }
+
+  /**
+   * Publish-readiness, after filling the gaps SUMI reports: no voice → one in the agent's language;
+   * no speech to text or model → the same pipeline as a published agent in this workspace (the shared agent first).
+   */
+  async ready(agentId, { languages = ["hi"], voice_id, gender } = {}) {
+    const id = encodeURIComponent(agentId);
+    const check = () => this.ctx.sumi.api(`/agents/${id}/publish-readiness`).catch((e) => ({ can_publish: false, blockers: [{ message: e.message }] }));
+    let r = await check();
+    const codes = new Set((r.blockers ?? []).map((b) => b.code));
+    if (r.can_publish !== false && !codes.size) return r;
+    const patch = {};
+    if (["tts_missing", "voice_missing", "voice_incompatible"].some((c) => codes.has(c))) {
+      const vs = await this.voices();
+      const lang = String(languages[0] ?? "hi").slice(0, 2);
+      const fit = vs.filter((v) => String(v.language ?? "").toLowerCase().startsWith(lang));
+      const pick = vs.find((v) => v.id === voice_id) ?? fit.find((v) => !gender || v.gender === gender) ?? fit[0] ?? vs.find((v) => /^en/i.test(v.language ?? "")) ?? vs[0];
+      if (pick) patch.voice_id = pick.id;
+    }
+    if (["stt_missing", "llm_missing", "pipeline_unavailable"].some((c) => codes.has(c))) {
+      const tpl = await this.template(agentId);
+      const pipe = {};
+      if (tpl?.stt && (codes.has("stt_missing") || codes.has("pipeline_unavailable"))) pipe.stt = pick3(tpl.stt);
+      if (tpl?.llm && (codes.has("llm_missing") || codes.has("pipeline_unavailable"))) pipe.llm = pick3(tpl.llm);
+      if (Object.keys(pipe).length) patch.config = { pipeline: pipe };
+    }
+    if (!Object.keys(patch).length) return r;
+    await this.ctx.sumi.api(`/agents/${id}`, { method: "PATCH", body: patch }).catch(() => {});
+    r = await check();
+    if (r.can_publish === false && (r.blockers ?? []).some((b) => b.code === "stt_missing")) {
+      r.blockers = r.blockers.map((b) => b.code === "stt_missing" ? { ...b, fix: "Publish one voice agent in the SUMI console (or set the workspace speech-to-text default there); the platform then copies its speech settings to every worker's agent." } : b);
+    }
+    return r;
+  }
+
+  /** Speech and model settings of a published voice agent in this workspace, to copy to new agents. */
+  async template(exceptId) {
+    const cfg = (await this.ctx.settings.get()).sumi ?? {};
+    const list = await this.ctx.sumi.api("/agents").catch(() => []);
+    const all = (Array.isArray(list) ? list : list.items ?? list.agents ?? []).filter((a) => a.id !== exceptId && (a.type ?? "voice_agent") === "voice_agent");
+    const order = [cfg.agent_id, ...all.filter((a) => a.live_version != null || a.status === "published").map((a) => a.id), ...all.map((a) => a.id)].filter((x, i, a) => x && a.indexOf(x) === i);
+    for (const aid of order.slice(0, 8)) {
+      const a = await this.ctx.sumi.api(`/agents/${encodeURIComponent(aid)}`).catch(() => null);
+      const p = a?.config?.pipeline;
+      if (p?.stt?.provider || p?.stt?.item_id) return p;
+    }
+    return null;
   }
 
   /** Voices in SUMI, to pick one for a worker's agent. */
@@ -213,3 +262,6 @@ export class SumiAgents {
     return { rows, shared: rows.filter((r) => r.worker_id === "*"), fallback: { call: c.agent_id || null, omni: c.omni_agent_id || null } };
   }
 }
+
+/** Only the fields SUMI accepts when setting a pipeline part. */
+function pick3(x) { const o = {}; for (const k of ["item_id", "provider", "model"]) if (x?.[k]) o[k] = x[k]; return o; }

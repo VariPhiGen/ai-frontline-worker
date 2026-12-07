@@ -364,6 +364,7 @@
       if (ev.type === "text") {
         if (ev.depth) return;
         acc += ev.delta; bubble.innerHTML = md(acc); scroll();
+        if (opts && opts.onText) opts.onText(acc); // voice mode speaks each sentence as soon as it is complete
       } else if (ev.type === "tool") {
         var key = ev.id + (ev.depth || 0);
         var label = (ev.depth ? "↳ " + ev.worker + ": " : "") + (ev.title || ev.name);
