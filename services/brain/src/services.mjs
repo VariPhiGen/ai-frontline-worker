@@ -46,6 +46,8 @@ export class Approvals {
       }
     }
     await db.query(`UPDATE brain_approvals SET status=$2, result=$3, decided_by=$4, decided_at=now() WHERE id=$1`, [id, status, JSON.stringify(result), by]);
+    // Decided in the app first: the same question on WhatsApp / a call is no longer open.
+    for (const w of (await db.query(`SELECT id FROM desk_waits WHERE approval_id=$1 AND status='open'`, [id]).catch(() => ({ rows: [] }))).rows) await this.ctx.desk?.cancelWait(w.id, `decided in the app by ${by}`);
     const title = tool?.title ?? a.tool;
     note = status === "approved" ? `${title} — approved by ${by} and done.`
       : status === "declined" ? `${title} — declined by ${by}. I did not do it.`

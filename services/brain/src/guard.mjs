@@ -50,7 +50,7 @@ export function checkTool({ worker, tool, input, site, caller = {} }) {
   }
 
   // 3. Outside chat users (WhatsApp/Telegram) never change anything without a person approving.
-  if (tool.write && caller.channel && caller.channel !== "app" && caller.channel !== "routine" && caller.channel !== "runner" && !tool.safe_for_outside) {
+  if (tool.write && caller.channel && caller.channel !== "app" && caller.channel !== "routine" && caller.channel !== "runner" && caller.channel !== "desk" && !tool.safe_for_outside) {
     return { approval: true, reason: `Asked from ${caller.channel} by ${caller.author ?? "an outside user"}` };
   }
 

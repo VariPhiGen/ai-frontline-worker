@@ -405,7 +405,8 @@ export class Service {
 
 function defaultResult(step: Step, rep: StepReport, outcome: string | null): string | null {
   if (rep.status === "running") return step.type === "wait_human" ? `Waiting · ${step.timeout_s ?? 30} s` : "Running";
-  if (rep.status === "waiting") return "Waiting";
+  if (rep.status === "waiting") return step.type === "ask" ? `Waiting for ${String(step.to ?? "a person").replace(/_/g, " ")}` : "Waiting";
+  if (step.type === "ask") return outcome === "timeout" ? "No answer in time" : outcome === "failed" ? "Failed" : `Answer: ${String(outcome ?? "").replace(/_/g, " ")}`;
   if (step.type === "ai_check" && typeof rep.confidence === "number") return `Verified ${Math.round(rep.confidence * 100)} %`;
   if (step.type === "wait_human") return outcome === "acknowledged" ? "Acknowledged" : `No answer in ${step.timeout_s ?? 30} s`;
   if (step.type === "human_review") return outcome === "confirmed" ? "Confirmed by a person" : outcome === "rejected" ? "False alarm · sent to training" : "No review in time";
@@ -423,6 +424,7 @@ export function instructionFor(s: Step): string {
     case "assign": return `Assign the job in People to the ${String(s.to ?? "owner").replace(/_/g, " ")}. Report done with the person as actor person:<name>.`;
     case "record": return `Create the ${String(s.action ?? "record").replace(/_/g, " ")} in ERP. Report done with its number in result.`;
     case "wait_human": return `Report status running now, then done with outcome acknowledged, or timeout after ${s.timeout_s ?? 30} s.`;
+    case "ask": return `Ask the ${String(s.to ?? "person").replace(/_/g, " ")}: "${s.question ?? s.name}". Report status waiting, then done with outcome one of ${[...((s.answers as string[] | undefined) ?? ["approve", "decline"]), "timeout"].join(", ")} when they answer.`;
     case "decide": return `Answer: ${s.question ?? s.name}. Report done with outcome one of ${(s.options ?? ["yes", "no"]).join(", ")}.`;
     case "learn": return `Send the clip to model training for review. Report done.`;
     case "close": return `Close the job${s.proof ? ` with proof (${s.proof}); put its id in proof_ref` : ""}. Report done.`;

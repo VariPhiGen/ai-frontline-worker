@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { validateSpec, resolveOutcome, nextSteps, deadSteps, deviceBlocked, notTakenReason, type Spec } from "../src/engine.js";
+import { validateSpec, resolveOutcome, nextSteps, deadSteps, deviceBlocked, notTakenReason, outcomesFor, type Spec } from "../src/engine.js";
 import { RulesEngine } from "../src/telemetry.js";
 
 const layoutSrc = readFileSync(new URL("../templates/layout.js", import.meta.url), "utf8");
@@ -15,9 +15,19 @@ describe("workflow specs", () => {
   for (const f of readdirSync(WF).filter((x) => x.endsWith(".json"))) {
     it(`${f} is valid`, () => expect(validateSpec(load(f))).toEqual({ ok: true, errors: [] }));
   }
-  it("the shipped Safety alert workflow is valid", () => {
-    const shipped = JSON.parse(readFileSync(new URL("../../../workflows/safety-alert.v1.json", import.meta.url), "utf8")) as Spec;
-    expect(validateSpec(shipped)).toEqual({ ok: true, errors: [] });
+  for (const f of ["safety-alert.v1.json", "safety-alert.v2.json"]) {
+    it(`the shipped ${f} is valid`, () => {
+      const shipped = JSON.parse(readFileSync(new URL(`../../../workflows/${f}`, import.meta.url), "utf8")) as Spec;
+      expect(validateSpec(shipped)).toEqual({ ok: true, errors: [] });
+    });
+  }
+  it("an ask step's paths are its answers plus timeout", () => {
+    const shipped = JSON.parse(readFileSync(new URL("../../../workflows/safety-alert.v2.json", import.meta.url), "utf8")) as Spec;
+    const ask = shipped.steps.find((x) => x.type === "ask")!;
+    expect(outcomesFor(ask)).toEqual(["cleared", "need_help", "timeout", "failed"]);
+    expect(outcomesFor({ id: "a", type: "ask" })).toEqual(["approve", "decline", "timeout", "failed"]);
+    expect(() => resolveOutcome(ask, { status: "done" })).toThrow(/needs an outcome/);
+    expect(resolveOutcome(ask, { status: "done", outcome: "need_help" })).toBe("need_help");
   });
   it("rejects unknown outcomes and unreachable steps", () => {
     const s = load("conveyor-danger-zone.v3.json");

@@ -7,7 +7,7 @@
   var NS = "http://www.w3.org/2000/svg";
   var TYPES = {
     trigger: "Alert comes in", ai_check: "AI check (score)", human_review: "Person reviews (feedback to training)", act: "Switch a device",
-    talk: "Message or call someone", assign: "Assign a job", wait_human: "Wait for acknowledgement", decide: "Decide (question)",
+    talk: "Message or call someone", assign: "Assign a job", wait_human: "Wait for acknowledgement", ask: "Ask a person and wait (approval or answer)", decide: "Decide (question)",
     follow_up: "Follow-up (keep chasing)", record: "Work order", learn: "Send to model training", close: "Close the job",
     read: "Read a value (sensor, alert, API)", code: "Code (calculate, transform, decide)", custom: "Custom step (from your step library)"
   };
@@ -19,7 +19,8 @@
     act: [["device", "Device", "e.g. siren.conveyor_2, pa.zone_1, conveyor.belt_1"], ["service", "Action", "turn_on / turn_off / stop"], ["duration_s", "For (seconds)", "60", "number"], ["text", "PA text", "Please step out of the zone"], ["language", "Language", "hi"]],
     talk: [["to", "To (role or name)", "shift_in_charge"], ["channel", "Channel", "whatsapp / call / email / telegram"], ["language", "Language", "hi"], ["text", "Message", "What to say"]],
     assign: [["to", "To (role)", "supervisor"], ["task", "Task", "Check the area and close the job"]],
-    wait_human: [["timeout_s", "Wait up to (seconds)", "30", "number"]],
+    wait_human: [["to", "Ask (role or name)", "shift_in_charge"], ["timeout_s", "Wait up to (seconds)", "300", "number"]],
+    ask: [["to", "Ask (role or name)", "shift_in_charge"], ["question", "Question", "Person in the danger zone. Is the area clear?"], ["answers", "Answers (comma-separated)", "approve, decline"], ["ladder", "Ladder (JSON)", "[{\"channel\":\"whatsapp\",\"wait_s\":120},{\"channel\":\"call\",\"wait_s\":180}]", "json"], ["deadline_s", "Give up after (seconds)", "1800", "number"], ["kind", "Kind", "approval / answer"]],
     decide: [["question", "Question", "Does the person have a valid permit?"], ["options", "Answers (comma-separated)", "yes, no"]],
     follow_up: [["to", "Chase (role)", "supervisor"], ["channels", "Channels in order", "whatsapp, call, email"], ["max_tries", "Tries", "3", "number"], ["cadence_s", "Every (seconds)", "600", "number"], ["until", "Until", "work_order_closed"], ["tell_after_max", "Then tell (role)", "ops_head"]],
     record: [["title", "Work order title", "Conveyor danger zone"], ["kind", "Kind", "safety"]],
@@ -33,6 +34,7 @@
   function outcomes(st) {
     if (st.type === "custom") { var d = LIB[st.step]; var o = d && d.outcomes && d.outcomes.length ? d.outcomes : (st.outcomes && st.outcomes.length ? st.outcomes : ["done"]); return o.concat(["failed"]); }
     if (st.type === "code") return (st.outcomes && st.outcomes.length ? st.outcomes : ["done"]).concat(["failed"]);
+    if (st.type === "ask") return (st.answers && st.answers.length ? st.answers : ["approve", "decline"]).concat(["timeout", "failed"]);
     return st.type === "decide" ? (st.options || ["yes", "no"]).concat(["failed"]) : OUTCOMES[st.type] || ["done", "failed"];
   }
 
@@ -175,7 +177,7 @@
       var x = i.value;
       if (type === "number") x = x === "" ? undefined : Number(x);
       if (type === "json") { if (x.trim() === "") x = undefined; else { try { x = JSON.parse(x); i.classList.remove("bad"); } catch (e) { i.classList.add("bad"); return; } } }
-      if (k === "options" || k === "channels" || k === "outcomes") x = x.split(",").map(function (y) { return y.trim(); }).filter(Boolean);
+      if (k === "options" || k === "channels" || k === "outcomes" || k === "answers") x = x.split(",").map(function (y) { return y.trim(); }).filter(Boolean);
       if (x === "" || x === undefined) delete o[k]; else o[k] = x;
       dirty = true; status("Unsaved changes");
     };
@@ -190,7 +192,7 @@
     var t = prompt("Step type: " + Object.keys(TYPES).filter(function (x) { return x !== "trigger"; }).join(", "), "talk");
     if (!t || !TYPES[t]) return;
     var n = 1, id; do { id = t.replace(/_/g, "-") + (n > 1 ? "-" + n : ""); n++; } while (spec.steps.some(function (s) { return s.id === id; }));
-    var mod = { ai_check: "training", human_review: "training", act: "home_assistant", talk: "sumi", assign: "people", wait_human: "people", follow_up: "sumi", record: "erp", learn: "training", decide: "erp", close: "vms" }[t] || "vms";
+    var mod = { ai_check: "training", human_review: "training", act: "home_assistant", talk: "sumi", assign: "people", wait_human: "people", ask: "people", follow_up: "sumi", record: "erp", learn: "training", decide: "erp", close: "vms" }[t] || "vms";
     spec.steps.push({ id: id, type: t, module: mod, name: TYPES[t] });
     if (sel) { var from = spec.steps.filter(function (s) { return s.id === sel; })[0]; if (from && from.type !== "close") spec.edges.push({ from: sel, to: id, on: outcomes(from)[0] }); }
     sel = id; dirty = true; draw();

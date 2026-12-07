@@ -11,15 +11,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Default system each step type talks to (the step's own "module" wins). */
 const STEP_SYSTEM = { read: "telemetry", human_review: "people", ai_check: "vms", act: "home_assistant", talk: "sumi", assign: "people", record: "erp", wait_human: "people", decide: "erp", follow_up: "sumi", learn: "training", close: "eventlog" };
 
+const words = (x) => String(x ?? "").replace(/_/g, " ");
+/** Same alert = same kind, zone and camera. */
+export const alertKey = (t) => ["alert", t.module ?? "vms", t.alert ?? t.rule ?? "", t.zone ?? t.asset ?? "", t.camera ?? ""].join("|");
+
 /** a.b.c from an object (also a.0.b for lists). */
 const pick = (o, path) => String(path ?? "").split(".").filter(Boolean).reduce((x, k) => (x == null ? undefined : x[k]), o);
 
 export class Runner {
   constructor(ctx) {
-    this.ctx = ctx; this.acks = new Map(); this.active = new Map();
-    // Alerts with no workflow go to the Brain, one model run at a time; repeats are dropped and a burst
-    // is handed over as one list, so a camera storm cannot start hundreds of paid model calls.
-    this.unknown = { pending: [], running: false, seen: new Map() };
+    // Every job is saved after each step (desk_runs), so a restart or a wait of days loses nothing.
+    this.ctx = ctx; this.active = new Map();
   }
 
   /** Alert or telemetry webhook. Starts the matching workflow, or hands the alert to the Brain. */
@@ -32,71 +34,119 @@ export class Runner {
     const trigger = payload.trigger ?? { module: payload.module ?? "vms", alert: payload.alert, zone: payload.zone, camera: payload.camera, confidence: payload.confidence, snapshot_id: payload.snapshot_id };
     if (payload.text) trigger.text = payload.text;
     if (payload.vms_alert_id) trigger.vms_alert_id = payload.vms_alert_id;
+    if (payload.viot_alarm_id) trigger.viot_alarm_id = payload.viot_alarm_id;
+    if (payload.asset && !trigger.asset) trigger.asset = payload.asset;
+    if (payload.severity && !trigger.severity) trigger.severity = payload.severity;
     this.ctx.live?.push({ kind: "alert", from: payload.source ? `in:${payload.source}` : (trigger.module === "chat" ? "people" : trigger.module ?? "vms"), worker: "brain", text: payload.text ?? payload.alert ?? payload.rule ?? "Alert", zone: trigger.zone ?? payload.asset ?? null });
     const s = await this.ctx.settings.get();
     if (!s.runner.auto_run) {
       await activity(db, "brain", "alert", `Alert held (auto-run is off): ${payload.text ?? payload.alert ?? payload.rule}`, payload);
       return { handled: "held" };
     }
+    // The same alert again (same kind, zone, camera) while its case is open: added to that case, not a new job.
+    const key = alertKey(trigger);
+    const d = s.desk ?? {};
+    const open = d.enabled === false ? null : await this.ctx.desk?.findOpen(key, Number(d.merge_minutes ?? 30)).catch(() => null);
+    if (open) {
+      await this.ctx.desk.log(open.id, `module:${trigger.module ?? "vms"}`, "repeat", `Same alert again: ${payload.text ?? trigger.alert ?? "alert"}${trigger.confidence != null ? ` (${Math.round(Number(trigger.confidence) * 100)} %)` : ""}`, { trigger });
+      await activity(db, "brain", "alert", `Repeat of ${trigger.alert ?? "alert"} added to ${open.id}`, payload);
+      return { handled: "merged", case_id: open.id, event_id: open.event_id ?? null };
+    }
     try {
       return await this.start({ workflow_id: payload.workflow_id ?? undefined, trigger });
     } catch (err) {
       if (err.status !== 404) throw err;
-      // No workflow for this alert: the Brain decides.
       return this.toBrain(payload, trigger);
     }
   }
 
+  /** No workflow for this alert: it becomes a case on the Brain's desk. The work loop handles it, a few at a time. */
   async toBrain(payload, trigger) {
-    const db = this.ctx.db, u = this.unknown, now = Date.now();
-    const key = [trigger.alert ?? payload.rule, trigger.zone ?? payload.asset, trigger.camera].join("|");
-    for (const [k, t] of u.seen) if (now - t > 60000) u.seen.delete(k);
-    if (u.seen.has(key)) {
-      await activity(db, "brain", "alert", `Repeat of ${trigger.alert ?? payload.rule ?? "alert"} within a minute — not handled again`, payload);
-      return { handled: "duplicate" };
-    }
-    u.seen.set(key, now);
-    if (u.pending.length >= 200) return { handled: "dropped", reason: "too many alerts waiting for the Brain" };
-    u.pending.push({ ...payload, last_readings: undefined });
-    await activity(db, "brain", "alert", `No workflow for ${trigger.alert ?? payload.rule ?? "alert"} — Brain is handling it`, payload);
-    if (!u.running) this.drainUnknown();
-    return { handled: "brain", queued: u.pending.length };
-  }
-
-  async drainUnknown() {
-    const u = this.unknown;
-    u.running = true;
-    try {
-      while (u.pending.length) {
-        const batch = u.pending.splice(0, 25);
-        const list = batch.map((p) => JSON.stringify(p).slice(0, batch.length > 1 ? 400 : 1500)).join("\n");
-        const text = batch.length === 1
-          ? `New alert with no workflow: ${list}. Decide what to do. Use only your allowed devices; tell the right person; remember anything useful.`
-          : `${batch.length} alerts with no workflow arrived together:\n${list}\nDecide what to do about them as a group (they may be one incident). Use only your allowed devices; tell the right person once; remember anything useful.`;
-        await this.ctx.agent.run({ workerId: "brain", text, channel: "runner", author: "alert", threadId: "alerts" })
-          .catch((e) => activity(this.ctx.db, "brain", "error", `Brain could not handle alert: ${e.message}`));
-      }
-    } finally { u.running = false; }
+    const sev = String(payload.severity ?? trigger.severity ?? "").toLowerCase();
+    const priority = /crit|emerg|high|fire|smoke|fall|injur/.test(`${sev} ${trigger.alert ?? ""}`) ? "urgent" : /warn|medium/.test(sev) ? "high" : "normal";
+    const c = await this.ctx.desk.open({
+      title: `${trigger.text ?? words(trigger.alert ?? payload.rule ?? "Alert")}${trigger.zone ? ` · ${trigger.zone}` : ""}${trigger.camera ? ` · camera ${trigger.camera}` : ""}`.slice(0, 200),
+      worker: "brain", priority, source: `alert:${trigger.module ?? "vms"}`, key: alertKey(trigger),
+      text: `No workflow for this alert. ${JSON.stringify({ ...payload, last_readings: undefined }).slice(0, 1200)}`
+    });
+    await activity(this.ctx.db, "brain", "alert", `No workflow for ${trigger.alert ?? payload.rule ?? "alert"}: case ${c.id} on the Brain's desk`, payload);
+    return { handled: "case", case_id: c.id };
   }
 
   async start({ workflow_id, trigger }) {
     const start = await el("/api/runs", "POST", { workflow_id, trigger, actor: `module:${trigger.module ?? "vms"}` });
     await activity(this.ctx.db, "brain", "job", `${start.event_id} started · ${start.name}`, { event_id: start.event_id });
     this.ctx.live?.push({ kind: "job", worker: "brain", event_id: start.event_id, status: "started", text: start.name });
-    const job = this.run(start, trigger).catch((e) => activity(this.ctx.db, "brain", "error", `${start.event_id}: ${e.message}`)).finally(() => this.active.delete(start.event_id));
-    this.active.set(start.event_id, job);
-    return { event_id: start.event_id, workflow_id: start.workflow_id, version: start.version, name: start.name };
+    // The job is a case on the Brain's desk; the workflow is its playbook.
+    const c = await this.ctx.desk?.open({
+      title: `${start.name}: ${trigger.text ?? words(trigger.alert ?? "alert")}${trigger.zone ? ` · ${trigger.zone}` : ""}`.slice(0, 200),
+      worker: "brain", priority: "urgent", source: `alert:${trigger.module ?? "vms"}`, key: alertKey(trigger), event_id: start.event_id, playbook: true, status: "working",
+      text: `${start.event_id} started (${start.workflow_id} v${start.version})`
+    }).catch(() => null);
+    await this.save(start.event_id, { case_id: c?.id ?? null, trigger, memo: { trigger, people: {}, steps: {} }, queue: start.next, status: "running" });
+    this.go(start.event_id);
+    return { event_id: start.event_id, workflow_id: start.workflow_id, version: start.version, name: start.name, case_id: c?.id ?? null };
   }
 
-  ack(eventId, by) { this.acks.set(eventId, by ?? "person"); return { event_id: eventId, acknowledged_by: by ?? "person" }; }
+  // ── Saved jobs ──
+  async save(id, x) {
+    await this.ctx.db.query(`INSERT INTO desk_runs (event_id, case_id, trigger, memo, queue, waiting_step, status, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())
+      ON CONFLICT (event_id) DO UPDATE SET case_id=COALESCE(EXCLUDED.case_id, desk_runs.case_id), trigger=COALESCE(EXCLUDED.trigger, desk_runs.trigger), memo=EXCLUDED.memo, queue=EXCLUDED.queue,
+      waiting_step=EXCLUDED.waiting_step, status=EXCLUDED.status, updated_at=now()`,
+      [id, x.case_id ?? null, x.trigger ? JSON.stringify(x.trigger) : null, JSON.stringify(x.memo ?? {}), JSON.stringify(x.queue ?? []), x.waiting_step ?? null, x.status ?? "running"]);
+  }
+  async load(id) { return (await this.ctx.db.query(`SELECT * FROM desk_runs WHERE event_id=$1`, [id])).rows[0] ?? null; }
 
-  async run(start, trigger) {
-    const id = start.event_id;
-    const queue = [...start.next];
-    const memo = { trigger, people: {}, steps: {} };
+  go(id) {
+    if (this.active.has(id)) return this.active.get(id);
+    const job = this.loop(id).catch((e) => activity(this.ctx.db, "brain", "error", `${id}: ${e.message}`)).finally(() => this.active.delete(id));
+    this.active.set(id, job);
+    return job;
+  }
+
+  /** After a restart: jobs that were mid-step carry on (the step in flight runs again); waiting jobs wait for their answer. */
+  async recover() {
+    const rows = (await this.ctx.db.query(`SELECT event_id FROM desk_runs WHERE status='running' ORDER BY updated_at LIMIT 200`)).rows;
+    for (const r of rows) { await activity(this.ctx.db, "brain", "job", `${r.event_id}: carrying on after a restart`, { event_id: r.event_id }); this.go(r.event_id); }
+    return rows.length;
+  }
+
+  /** People acknowledge from the app (or an API): settles the job's open acknowledgement question. */
+  async ack(eventId, by) {
+    const w = (await this.ctx.db.query(`SELECT * FROM desk_waits WHERE event_id=$1 AND status='open' AND kind='ack' ORDER BY created_at DESC LIMIT 1`, [eventId])).rows[0];
+    if (!w) return { event_id: eventId, note: "Nothing is waiting for an acknowledgement in this job." };
+    const r = await this.ctx.desk.answer(w.id, { answer: "acknowledged", actor: { type: "user", name: by ?? "person", role: "admin", channel: "app" } });
+    return { event_id: eventId, acknowledged_by: by ?? "person", note: r.note };
+  }
+
+  /** An answer (or a timeout) for a step that was waiting: report it and carry on with the job. */
+  async resume(id, stepId, outcome, info = {}) {
+    const st = await this.load(id);
+    if (!st || st.status !== "waiting" || st.waiting_step !== stepId) return { ignored: true };
+    await this.save(id, { ...st, status: "running", waiting_step: null });
+    const result = outcome === "timeout" ? "No answer in time" : `${words(outcome)}${info.by ? ` · ${info.by}` : ""}${info.said ? ` · "${String(info.said).slice(0, 80)}"` : ""}`;
+    const r = await el(`/api/runs/${id}/steps`, "POST", { step_id: stepId, status: "done", outcome, result: result.slice(0, 200), actor: info.by && outcome !== "timeout" ? `person:${info.by}` : "ai:brain" });
+    const memo = st.memo ?? {}; memo.steps ??= {};
+    memo.steps[stepId] = { value: outcome, outcome, result };
+    const queue = st.queue ?? [];
+    for (const n of r.next ?? []) if (!queue.some((q) => q.id === n.id)) queue.push(n);
+    this.ctx.live?.push({ kind: "step", worker: "brain", system: "people", event_id: id, step: stepId, title: stepId, status: "done", result });
+    if (st.case_id) await this.ctx.desk.set(st.case_id, { status: "working" }).catch(() => {});
+    await this.save(id, { ...st, memo, queue: r.closed ? [] : queue, status: "running", waiting_step: null });
+    this.go(id);
+    return { resumed: true, next: (r.next ?? []).map((n) => n.id) };
+  }
+
+  async loop(id) {
+    const st = await this.load(id);
+    if (!st || st.status === "done" || st.status === "waiting") return;
+    const queue = st.queue ?? [];
+    const memo = st.memo ?? {}; memo.trigger ??= st.trigger; memo.people ??= {}; memo.steps ??= {};
     const report = (b) => el(`/api/runs/${id}/steps`, "POST", b);
+    const keep = (extra = {}) => this.save(id, { case_id: st.case_id, memo, queue, status: "running", ...extra });
+    let closed = false;
     while (queue.length) {
-      const s = queue.shift();
+      const s = queue[0];
       await wait(this.ctx.limits.stepPauseMs);
       let r;
       const live = this.ctx.live;
@@ -106,36 +156,60 @@ export class Runner {
       live?.setWorker(who, "acting", s.name ?? s.id);
       if (sys) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "running", device: s.device ?? null });
       try {
-        const out = await this.step(s, id, memo, report);
+        const out = await this.step(s, id, memo, report, st);
+        if (out.waiting) {
+          // Waiting on a person: saved, and the job stops here until the answer (or the deadline) comes.
+          await report({ step_id: s.id, status: "waiting", result: out.result, actor: "ai:brain" }).catch(() => {});
+          queue.shift();
+          await keep({ status: "waiting", waiting_step: s.id });
+          if (st.case_id) await this.ctx.desk.set(st.case_id, { status: "waiting" }).catch(() => {});
+          live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "waiting", result: out.result });
+          live?.setWorker(who, "done");
+          return;
+        }
         // What this step produced, for later read / code steps (steps.<id>.value / .outcome / .result).
         memo.steps[s.id] = { value: out.value ?? out.confidence ?? null, outcome: out.outcome ?? "done", result: out.result ?? null };
         const { value: _v, ...sent } = out;
         r = await report({ step_id: s.id, status: "done", ...sent });
         if (sys) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "done", result: out.result ?? out.outcome ?? null });
+        if (st.case_id && out.result) await this.ctx.desk.log(st.case_id, out.actor ?? "ai:brain", "step", `${s.name ?? s.id}: ${out.result}`).catch(() => {});
       } catch (err) {
         if (err.status === 403) live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "refused", reason: "A person must do this" });
-        if (err.status === 403 || err.status === 409) continue; // blocked by the event log, or already reported
+        if (err.status === 403 || err.status === 409) { queue.shift(); await keep(); continue; } // blocked by the event log, or already reported
         if (err.status === 503 && /not connected/.test(err.message)) {
           // A system this site has not connected: note it and carry on, so the rest of the workflow still runs.
           const note = `Skipped: ${err.message.replace(/ \(set [A-Z_]+\)$/, "")}`;
           live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "done", result: note });
           r = await report({ step_id: s.id, status: "done", result: note, actor: "ai:brain" }).catch(() => null);
+          if (st.case_id) await this.ctx.desk.log(st.case_id, "ai:brain", "step", `${s.name ?? s.id}: ${note}`).catch(() => {});
           live?.setWorker(who, "done");
-          if (r) { for (const n of r.next ?? []) if (!queue.some((q) => q.id === n.id)) queue.push(n); if (r.closed) break; }
+          queue.shift();
+          if (r) { for (const n of r.next ?? []) if (!queue.some((q) => q.id === n.id)) queue.push(n); if (r.closed) { closed = true; break; } }
+          await keep();
           continue;
         }
         live?.push({ kind: "step", worker: who, system: sys, event_id: id, step: s.id, title: s.name ?? s.id, status: "failed", reason: err.message.slice(0, 120) });
         r = await report({ step_id: s.id, status: "failed", outcome: "failed", result: err.message.slice(0, 200), actor: "ai:brain" }).catch(() => null);
         await activity(this.ctx.db, "brain", "error", `${id} · ${s.name ?? s.id} failed: ${err.message}`, { event_id: id, step: s.id });
+        if (st.case_id) await this.ctx.desk.log(st.case_id, "ai:brain", "failed", `${s.name ?? s.id} failed: ${err.message.slice(0, 200)}`).catch(() => {});
       }
       live?.setWorker(who, "done");
-      if (!r) continue;
-      for (const b of r.blocked ?? []) live?.push({ kind: "step", worker: "brain", system: "home_assistant", event_id: id, step: b.step_id, title: b.step_id, status: "refused", reason: b.reason });
-      for (const n of r.next ?? []) if (!queue.some((q) => q.id === n.id)) queue.push(n);
-      if (r.closed) break;
+      queue.shift();
+      if (r) {
+        for (const b of r.blocked ?? []) live?.push({ kind: "step", worker: "brain", system: "home_assistant", event_id: id, step: b.step_id, title: b.step_id, status: "refused", reason: b.reason });
+        for (const n of r.next ?? []) if (!queue.some((q) => q.id === n.id)) queue.push(n);
+        if (r.closed) { closed = true; queue.length = 0; }
+      }
+      await keep();
+      if (closed) break;
     }
+    await this.save(id, { case_id: st.case_id, memo, queue: [], status: "done" });
     await activity(this.ctx.db, "brain", "job", `${id} finished`, { event_id: id });
     this.ctx.live?.push({ kind: "job", worker: "brain", event_id: id, status: "closed" });
+    if (st.case_id) {
+      const done = Object.entries(memo.steps ?? {}).map(([k, v]) => `${k}: ${v.result ?? v.outcome}`).slice(-6).join("; ");
+      await this.ctx.desk.close(st.case_id, { summary: `${id} finished. ${done}`.slice(0, 500), by: "ai:brain" }).catch(() => {});
+    }
     const s = await this.ctx.settings.get();
     if (s.runner.after_action_review) this.review(id).catch(() => {});
   }
@@ -159,7 +233,7 @@ export class Runner {
     return p;
   }
 
-  async step(s, id, memo, report) {
+  async step(s, id, memo, report, st = {}) {
     const { site } = this.ctx;
     const t = memo.trigger;
     const zone = t.zone;
@@ -238,17 +312,20 @@ export class Runner {
         memo.work_order = wo.id;
         return { actor: "ai:brain", result: wo.id };
       }
-      case "wait_human": {
-        await report({ step_id: s.id, status: "running", actor: "ai:brain" }).catch(() => {});
-        const until = Date.now() + (s.timeout_s ?? 60) * 1000;
-        while (Date.now() < until) {
-          if (this.acks.has(id)) { const by = this.acks.get(id); this.acks.delete(id); return { outcome: "acknowledged", actor: `person:${by}`, result: `Acknowledged by ${by}` }; }
-          const jobs = await mod(site, "people", `/jobs?event_id=${encodeURIComponent(id)}`).catch(() => []);
-          const done = jobs.find((j) => j.status === "acknowledged");
-          if (done) return { outcome: "acknowledged", actor: `person:${done.acknowledged_by ?? done.to}`, result: `Acknowledged by ${done.acknowledged_by ?? done.to}` };
-          await wait(2000);
-        }
-        return { outcome: "timeout", actor: "ai:brain", result: `No answer in ${s.timeout_s ?? 60} s` };
+      case "wait_human":
+      case "ask": {
+        // Asks and waits as long as it takes: saved, so an answer days later (or after a restart) carries the job on.
+        const ack = s.type === "wait_human";
+        const to = s.to ?? (ack ? null : "shift_in_charge");
+        const w = await this.ctx.desk.ask({
+          case_id: st.case_id, event_id: id, step_id: s.id, worker: memo.worker ?? "brain", kind: ack ? "ack" : (s.kind ?? "answer"),
+          question: s.question ?? `${t.text ?? words(t.alert ?? "Alert")}${zone ? ` in ${zone}` : ""} (${id}). ${ack ? "Please acknowledge." : ""}`.trim(),
+          answers: ack ? ["acknowledged"] : s.answers, to: to ?? undefined, zone, language: s.language,
+          // An acknowledgement with nobody named waits in the app (the message went out in an earlier step).
+          ladder: s.ladder ?? (ack && !s.to ? [{ channel: "app", wait_s: s.timeout_s ?? 60 }] : undefined),
+          deadline_s: s.deadline_s ?? s.timeout_s ?? (ack ? 60 : undefined), answer_by: s.answer_by
+        });
+        return { waiting: true, result: `Waiting for ${words(to ?? "acknowledgement")} · ${w.code}` };
       }
       case "decide": return this.decide(s, id, memo);
       case "read": {
@@ -258,6 +335,13 @@ export class Runner {
         else if (s.path) {
           const data = await mod(site, s.module ?? "erp", s.path.replace(/\{(\w+)\}/g, (_, k) => encodeURIComponent(t[k] ?? "")));
           value = s.field ? pick(data, s.field) : data; from = `${s.module}${s.path}`;
+        } else if ((s.source === "viot" || !s.source || s.source === "telemetry") && (await this.ctx.viot?.ready())) {
+          // A live reading from VIOT (latest value of the device or asset).
+          const asset = s.asset ?? t.asset ?? t.zone;
+          const r = await this.ctx.viot.latest(asset, s.metric);
+          const k = s.metric ?? Object.keys(r.readings)[0];
+          if (!r.readings[k]) throw new Error(`VIOT has no ${s.metric ?? "reading"} for ${asset}`);
+          value = r.readings[k].value; from = `VIOT ${r.entity}.${k}`;
         } else {
           const asset = s.asset ?? t.asset ?? t.zone;
           const rows = await el(`/api/telemetry/${encodeURIComponent(asset)}?${new URLSearchParams({ ...(s.metric ? { metric: s.metric } : {}), limit: "1" })}`);

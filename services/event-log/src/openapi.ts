@@ -85,7 +85,7 @@ export function openApi(serverUrl: string) {
           properties: {
             workflow_id: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{1,63}$" }, version: { type: "integer" }, name: { type: "string" },
             trigger: { type: "object", additionalProperties: true },
-            steps: { type: "array", items: { type: "object", required: ["id", "type"], properties: { id: { type: "string" }, type: { enum: ["trigger", "ai_check", "decide", "act", "talk", "assign", "record", "wait_human", "learn", "close", "follow_up"] }, module: { type: "string" }, name: { type: "string" }, device: { type: "string" } }, additionalProperties: true } },
+            steps: { type: "array", items: { type: "object", required: ["id", "type"], properties: { id: { type: "string" }, type: { enum: ["trigger", "ai_check", "decide", "act", "talk", "assign", "record", "wait_human", "ask", "learn", "close", "follow_up", "human_review", "read", "code", "custom"] }, module: { type: "string" }, name: { type: "string" }, device: { type: "string" } }, additionalProperties: true } },
             edges: { type: "array", items: { type: "object", required: ["from", "to", "on"], properties: { from: { type: "string" }, to: { type: "string" }, on: { type: "string" } } } }
           }
         },
@@ -93,7 +93,7 @@ export function openApi(serverUrl: string) {
           type: "object", required: ["step_id", "status"],
           properties: {
             step_id: { type: "string" }, status: { enum: ["running", "waiting", "done", "failed"] },
-            outcome: { type: "string", description: "acknowledged/timeout for wait_human, an option for decide; worked out for you otherwise" },
+            outcome: { type: "string", description: "acknowledged/timeout for wait_human, an answer or timeout for ask, an option for decide; worked out for you otherwise" },
             confidence: { type: "number", minimum: 0, maximum: 1, description: "ai_check only" },
             result: { type: "string", description: "One line shown under the step" },
             actor: { type: "string", description: "ai:AFW-002 or person:ravi" },

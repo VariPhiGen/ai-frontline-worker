@@ -156,14 +156,6 @@ export const CATALOG = [
     notes: "No one has to sign in: the API key and secret are enough, and tokens renew on their own.", docs: "https://developer.fedex.com/"
   },
   {
-    id: "thingsboard", logo: null, name: "ThingsBoard (IoT)", vendor: "ThingsBoard", category: "Industrial", status: "official", type: "mcp",
-    summary: "Devices, telemetry, alarms and dashboards from ThingsBoard: machine readings, sensor history, active alarms.",
-    fields: [url("url", "MCP server URL", "http://thingsboard-mcp:8000/sse"), url("token", "Token", "Optional, if you put the MCP server behind a proxy with a token", { secret: true })],
-    defaults: { auth: "bearer", read_only: true },
-    notes: "Run ThingsBoard's MCP server next to this platform: docker run -p 8000:8000 -e THINGSBOARD_URL=… -e THINGSBOARD_API_KEY=… -e SPRING_AI_MCP_SERVER_STDIO=false -e SPRING_WEB_APPLICATION_TYPE=servlet thingsboard/mcp, then use http://<host>:8000/sse. Use an API key with read access only.",
-    docs: "https://thingsboard.io/docs/user-guide/mcp-server/"
-  },
-  {
     id: "grafana", logo: "/static/logo-grafana.svg", name: "Grafana (self-hosted)", vendor: "Grafana Labs", category: "Monitoring", status: "official", type: "mcp",
     summary: "Search dashboards, query Prometheus, Loki and other data sources, read alert rules and on-call schedules on your own Grafana.",
     fields: [url("url", "MCP server URL", "http://grafana-mcp:8000/mcp"), url("token", "Token", "Optional, if the MCP server is behind a proxy with a token", { secret: true })],

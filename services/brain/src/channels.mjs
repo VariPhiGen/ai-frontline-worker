@@ -6,6 +6,8 @@ import { mod } from "./clients.mjs";
 import { activity } from "./db.mjs";
 
 const chunks = (t, n) => { const out = []; for (let i = 0; i < t.length; i += n) out.push(t.slice(i, i + n)); return out.length ? out : [""]; };
+const WA = (c) => (c.api_base || process.env.WHATSAPP_API_BASE || "https://graph.facebook.com").replace(/\/+$/, "");
+const TG = () => (process.env.TELEGRAM_API_BASE || "https://api.telegram.org").replace(/\/+$/, "");
 const plain = (t) => String(t).replace(/\*\*(.+?)\*\*/g, "$1").replace(/`{3}[\s\S]*?`{3}/g, (m) => m.replace(/`/g, "")).replace(/`/g, "");
 
 export class Channels {
@@ -23,7 +25,7 @@ export class Channels {
   }
 
   // ── Sending ─────────────────────────────────────────────
-  async send({ channel, to, text, language, event_id, followup_id, from, as }) {
+  async send({ channel, to, text, language, event_id, followup_id, from, as, wait_id }) {
     const c = await this.cfg();
     text = plain(text);
     // A name from the People directory: use that person's own number, chat id or email.
@@ -52,7 +54,7 @@ export class Channels {
       else if (["whatsapp", "call", "email"].includes(channel) && (await this.ctx.sumi?.ready())) {
         // SUMI built in: a call by the SUMI agent, or WhatsApp / email through its omni agent.
         const x = { name: person.name, phone: channel === "whatsapp" ? (person.whatsapp || person.phone) : (person.phone || person.whatsapp), email: person.email,
-          message: text, language: language ?? "hi", event_id, followup_id, worker, from: from?.name };
+          message: text, language: language ?? "hi", event_id, followup_id, worker, from: from?.name, wait_id };
         const r = channel === "call" ? await this.ctx.sumi.call(x) : await this.ctx.sumi.message({ ...x, channel });
         return { sent: true, via: `sumi:${channel}`, to: person.name, conversation_id: r.id };
       }
@@ -96,6 +98,28 @@ export class Channels {
     throw new Error(`unknown channel ${channel}`);
   }
 
+  /** A question with answer buttons (WhatsApp reply buttons, Telegram inline buttons). Each button carries the question's code. */
+  async ask({ channel, to, text, code, answers }) {
+    const label = (a) => { const w = String(a).replace(/_/g, " "); return (w[0].toUpperCase() + w.slice(1)).slice(0, 20); };
+    const body = `${plain(text)}\n\n(${code})`;
+    if (channel === "telegram") {
+      const chatId = await this.resolve("telegram", to);
+      return this.telegram("sendMessage", { chat_id: chatId, text: body, reply_markup: { inline_keyboard: [answers.slice(0, 6).map((a) => ({ text: label(a), callback_data: `w:${code}:${a}` }))] } });
+    }
+    const number = String(to).replace(/[^\d]/g, "");
+    const c = (await this.cfg()).whatsapp;
+    if (answers.length > 3) return this.whatsapp(number, `${body}\nReply: ${answers.map(label).join(" / ")}`);
+    const res = await fetch(`${WA(c)}/${c.graph_version || "v23.0"}/${c.phone_id}/messages`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${c.token}` }, signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: number, type: "interactive",
+        interactive: { type: "button", body: { text: body.slice(0, 1024) }, action: { buttons: answers.map((a) => ({ type: "reply", reply: { id: `w:${code}:${a}`, title: label(a) } })) } } })
+    });
+    const d = await res.json().catch(() => ({}));
+    // Outside WhatsApp's 24-hour window only approved templates go out; plain text with the code is the fallback.
+    if (!res.ok) return this.whatsapp(number, `${body}\nReply: ${answers.map(label).join(" / ")}`);
+    return d.messages?.[0]?.id;
+  }
+
   async resolve(channel, to) {
     const s = String(to ?? "").trim();
     if (!s) throw new Error("who to send to?");
@@ -107,7 +131,7 @@ export class Channels {
 
   async telegram(method, body) {
     const c = await this.cfg();
-    const res = await fetch(`https://api.telegram.org/bot${c.telegram.token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    const res = await fetch(`${TG()}/bot${c.telegram.token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
     const d = await res.json().catch(() => ({}));
     if (!d.ok) throw new Error(`Telegram ${method}: ${d.description ?? res.status}`);
     return d.result;
@@ -115,7 +139,7 @@ export class Channels {
 
   async whatsapp(number, text) {
     const c = (await this.cfg()).whatsapp;
-    const res = await fetch(`https://graph.facebook.com/${c.graph_version || "v23.0"}/${c.phone_id}/messages`, {
+    const res = await fetch(`${WA(c)}/${c.graph_version || "v23.0"}/${c.phone_id}/messages`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${c.token}` },
       body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: number, type: "text", text: { preview_url: false, body: text } }),
@@ -131,7 +155,7 @@ export class Channels {
     if (!c.telegram.token) throw Object.assign(new Error("add the Telegram bot token first"), { status: 422 });
     if (!/^https:\/\//.test(publicUrl ?? "")) throw Object.assign(new Error("Telegram needs a public https address for this server (set BRAIN_PUBLIC_URL or your domain)"), { status: 422 });
     const url = `${publicUrl}/channels/telegram`;
-    await this.telegram("setWebhook", { url, secret_token: c.telegram.secret || undefined, allowed_updates: ["message"] });
+    await this.telegram("setWebhook", { url, secret_token: c.telegram.secret || undefined, allowed_updates: ["message", "callback_query"] });
     const me = await this.telegram("getMe", {});
     return { ok: true, webhook: url, bot: me.username };
   }
@@ -146,7 +170,10 @@ export class Channels {
   }
 
   /** One message from outside. Returns the reply text (already sent back). */
-  async inbound({ channel, externalId, name, text, reply }) {
+  async inbound({ channel, externalId, name, text, reply, payload }) {
+    // An answer to a question a worker asked (button, code, or a plain "ok" from the person asked) settles it first.
+    const answered = await this.ctx.desk?.reply({ channel, externalId, name, text, payload }).catch(() => null);
+    if (answered) { await reply(answered); return answered; }
     const c = await this.cfg();
     const def = channel === "telegram" ? c.telegram.default_worker : c.whatsapp.default_worker;
     const who = await this.contact(channel, externalId, name, def || "brain");
@@ -190,7 +217,8 @@ export class Channels {
         const v = ch.value ?? {};
         const names = Object.fromEntries((v.contacts ?? []).map((c) => [c.wa_id, c.profile?.name]));
         for (const m of v.messages ?? []) {
-          out.push({ from: m.from, name: names[m.from], type: m.type, text: m.type === "text" ? m.text?.body : m.type === "button" ? m.button?.text : m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? null, id: m.id });
+          out.push({ from: m.from, name: names[m.from], type: m.type, text: m.type === "text" ? m.text?.body : m.type === "button" ? m.button?.text : m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? null, id: m.id,
+            payload: m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id ?? m.button?.payload ?? null });
         }
       }
     }

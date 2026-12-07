@@ -296,20 +296,42 @@ test("nodes: code runs locally; only API nodes to outside hosts need the interne
   assert.equal(needsInternet({ kind: "http", http: { url: "https://api.zoho.in/crm/v2/{{input.x}}" } }), true);
 });
 
-test("alerts with no workflow: one Brain run at a time, repeats dropped, bursts batched", async () => {
-  const { Runner } = await import("../src/runner.mjs");
-  let calls = [], release;
-  const gate = new Promise((r) => (release = r));
-  const ctx = { db: { query: async () => ({ rows: [], rowCount: 0 }) }, live: null,
-    agent: { run: async (a) => { calls.push(a.text); if (calls.length === 1) await gate; return {}; } } };
-  const r = new Runner(ctx);
-  const res = [];
-  for (let i = 0; i < 40; i++) res.push(await r.toBrain({ alert: "smoke", zone: `z${i % 10}` }, { alert: "smoke", zone: `z${i % 10}` }));
-  assert.equal(res.filter((x) => x.handled === "duplicate").length, 30);
-  assert.equal(calls.length, 1);              // the first run is still going; the rest wait
-  release(); await new Promise((r) => setTimeout(r, 20));
-  assert.equal(calls.length, 2);              // the 9 that waited are handed over as one list
-  assert.match(calls[1], /^9 alerts with no workflow/);
+test("desk: reading answers people give in their own words", async () => {
+  const { readAnswer, answerFromCall } = await import("../src/desk.mjs");
+  const ad = ["approve", "decline"];
+  assert.equal(readAnswer("Yes go ahead", ad), "approve");
+  assert.equal(readAnswer("haan ji", ad), "approve");
+  assert.equal(readAnswer("nahi, mat karo", ad), "decline");
+  assert.equal(readAnswer("👍", ad), "approve");
+  assert.equal(readAnswer("what is this about?", ad), null);
+  assert.equal(readAnswer("yes no", ad), null, "both at once is unclear");
+  const ch = ["cleared", "need_help"];
+  assert.equal(readAnswer("All clear, it was a fitter", ch), "cleared");
+  assert.equal(readAnswer("not clear, send help", ch), "need_help", "the longer phrase wins over 'clear'");
+  assert.equal(readAnswer("need help", ch), "need_help");
+  assert.equal(answerFromCall({ extracted: { decision: "approved" } }, ad), "approve");
+  assert.equal(answerFromCall({ extracted: { approved: false } }, ad), "decline");
+  assert.equal(answerFromCall({ summary: "The supervisor said the area is clear now." }, ch), "cleared");
+  assert.equal(answerFromCall({ summary: "No one picked up." }, ch), null);
+});
+
+test("desk: shift hours, also across midnight", async () => {
+  const { inHours } = await import("../src/desk.mjs");
+  assert.equal(inHours("06:00-14:00", "09:30"), true);
+  assert.equal(inHours("06:00-14:00", "14:00"), false);
+  assert.equal(inHours("22:00-06:00", "23:10"), true);
+  assert.equal(inHours("22:00-06:00", "05:59"), true);
+  assert.equal(inHours("22:00-06:00", "12:00"), false);
+  assert.equal(inHours("A", "12:00"), null);
+});
+
+test("desk: authority in plain words is checked by tool name", async () => {
+  const { authorityFor, authorityVerdict } = await import("../src/desk.mjs");
+  const desk = { authority: { "*": { tell: ["vms_device_command"], ask: ["vms_ptz_*"] }, "ai-worker": { never: ["vms_device_command"] } } };
+  assert.equal(authorityVerdict(authorityFor(desk, "brain"), "vms_device_command"), "tell");
+  assert.equal(authorityVerdict(authorityFor(desk, "brain"), "vms_ptz_goto"), "ask");
+  assert.equal(authorityVerdict(authorityFor(desk, "brain"), "case_list"), "alone");
+  assert.equal(authorityVerdict(authorityFor(desk, "ai-worker"), "vms_device_command"), "never");
 });
 
 test("local models: Test explains what to do in plain words", async () => {
@@ -493,4 +515,18 @@ test("VariPhi Vision VMS: signs in like a VMS user, sees cameras, turns new aler
   } finally { srv.close(); }
   const t = alertToTrigger(alerts[1]);
   assert.equal(t.alert, "person_in_zone"); assert.equal(t.confidence, 0.87); assert.equal(t.text, "Gate 2 danger zone");
+});
+
+test("VIOT: signs in, finds a device by name, reads live values; alarms map to triggers", async () => {
+  const { Viot, alarmToTrigger } = await import("../src/viot.mjs");
+  const v = new Viot({ settings: { get: async () => ({ viot: { url: "http://127.0.0.1:8097", username: "ai-worker@plant.com", password: "pw" } }) } });
+  const up = await fetch("http://127.0.0.1:8097/api/usage").then(() => true).catch(() => false);
+  if (up) {
+    const r = await v.latest("boiler-1", "temperature");
+    assert.equal(r.entity, "Boiler-1"); assert.equal(r.readings.temperature.value, 84.5);
+    await assert.rejects(v.entity("Nope"), /No device or asset/);
+  }
+  const t = alarmToTrigger({ id: { id: "a1" }, type: "High Temperature", originatorName: "Boiler-1", severity: "MAJOR" });
+  assert.deepEqual([t.module, t.alert, t.asset, t.severity, t.viot_alarm_id], ["telemetry", "high_temperature", "Boiler-1", "major", "a1"]);
+  assert.equal(t.text, "High Temperature on Boiler-1 (major)");
 });

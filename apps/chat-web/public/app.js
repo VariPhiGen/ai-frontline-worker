@@ -142,11 +142,12 @@
   }
 
   function show(view) {
-    ["control", "team", "settings", "reviews", "people", "chat"].forEach(function (v) { $(v).hidden = v !== view; });
+    ["control", "desk", "team", "settings", "reviews", "people", "chat"].forEach(function (v) { $(v).hidden = v !== view; });
     if (view !== "chat") closeFlows();
-    ["nav-control", "nav-team", "nav-settings", "nav-reviews", "nav-people"].forEach(function (id) { $(id).classList.toggle("on", id === "nav-" + view); });
+    ["nav-control", "nav-desk", "nav-team", "nav-settings", "nav-reviews", "nav-people"].forEach(function (id) { $(id).classList.toggle("on", id === "nav-" + view); });
     if (view === "reviews" && window.AFWReviews) window.AFWReviews.open(); else if (window.AFWReviews) window.AFWReviews.stop();
     if (view === "people" && window.AFWPeople) window.AFWPeople.open();
+    if (window.AFWDesk) { if (view === "desk") window.AFWDesk.open(); else window.AFWDesk.stop(); }
     if (view !== "chat") Array.prototype.forEach.call(document.querySelectorAll("[data-worker]"), function (b) { b.classList.remove("on"); });
     $("side").classList.remove("open");
     if (window.AFWControl) { if (view === "control") window.AFWControl.start(); else window.AFWControl.stop(); }
@@ -406,6 +407,7 @@
   $("nav-settings").onclick = function () { show("settings"); };
   $("nav-reviews").onclick = function () { show("reviews"); };
   $("nav-people").onclick = function () { show("people"); };
+  $("nav-desk").onclick = function () { show("desk"); };
   // Workflows live beside the worker's chat. Changes become proposals that a person approves there.
   function openFlows(preview) {
     $("dclose").onclick();

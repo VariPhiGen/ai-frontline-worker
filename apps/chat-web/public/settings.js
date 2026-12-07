@@ -6,7 +6,7 @@
   var toast = function (m, b) { return U().toast(m, b); };
   var root = document.getElementById("settings");
   var tab = "model", S = null;
-  var TABS = [["model", "Model"], ["agent", "Agent"], ["skills", "Skills"], ["steps", "Custom steps"], ["safety", "Safety & runner"], ["integrations", "Integrations"], ["knowledge", "Enterprise knowledge"], ["users", "Users"]];
+  var TABS = [["model", "Model"], ["agent", "Agent"], ["skills", "Skills"], ["steps", "Custom steps"], ["safety", "Safety & runner"], ["desk", "Desk"], ["integrations", "Integrations"], ["knowledge", "Enterprise knowledge"], ["users", "Users"]];
 
   function field(label, input, hint) { return h("label", { class: "fld" }, h("span", null, label), input, hint ? h("small", null, hint) : null); }
   function inp(value, ph, type) { return h("input", { type: type || "text", value: value == null ? "" : value, placeholder: ph || "" }); }
@@ -22,7 +22,7 @@
     root.textContent = "";
     root.append(h("div", null, h("h1", null, "Settings"), h("p", { class: "lead" }, "Saved on the server. Keys are stored encrypted and only shown masked.")),
       h("div", { class: "tabs" }, TABS.map(function (t) { return h("button", { class: "tab" + (tab === t[0] ? " on" : ""), onclick: function () { tab = t[0]; render(); } }, t[1]); })),
-      ({ model: model, channels: channels, safety: safety, integrations: integrations, knowledge: knowledge, users: users,
+      ({ model: model, channels: channels, safety: safety, desk: desk, integrations: integrations, knowledge: knowledge, users: users,
         agent: function () { return window.AFWAgentSettings.agent(S, save); }, skills: function () { return window.AFWAgentSettings.skills(); }, steps: function () { return window.AFWAgentSettings.steps(); } })[tab]());
   }
 
@@ -160,6 +160,54 @@
       h("div", { class: "panel" }, h("h2", null, "People on WhatsApp and Telegram"), h("div", { class: "sub" }, "Allow a person, and choose which worker answers them."), contacts));
   }
 
+  // ── Desk: shifts, who asks whom, stand-ups, each worker's authority ──
+  function desk() {
+    var d = JSON.parse(JSON.stringify(S.desk || {}));
+    var tz = inp(d.timezone || "Asia/Kolkata", "Asia/Kolkata"), max = inp(d.max_in_progress != null ? d.max_in_progress : 5, "5", "number");
+    var lad = (d.ladder || []).map(function (r) { return r.channel + " " + Math.round((r.wait_s || 120) / 60); }).join(", ");
+    var ladder = inp(lad, "whatsapp 2, call 3");
+    var above = inp(Object.keys(d.role_above || {}).map(function (k) { return k + " > " + d.role_above[k]; }).join(", "), "shift_in_charge > supervisor, supervisor > ops_head");
+    var manager = inp(d.manager || "ops_head", "ops_head"), approver = inp(d.approver || "", "same as the manager");
+    var shifts = inp((d.shifts || []).map(function (x) { return x.name + " " + x.start + "-" + x.end; }).join(", "), "A 06:00-14:00, B 14:00-22:00, C 22:00-06:00");
+    var handTo = inp(d.handover_to || "shift_in_charge", "shift_in_charge"), standup = inp(d.standup_at || "", "21:30", "time"), standTo = inp((d.standup_to || []).join(", "), "ops_head"), weekly = inp(d.weekly_day || "Mon", "Mon");
+    var merge = inp(d.merge_minutes != null ? d.merge_minutes : 30, "30", "number");
+    var on = sw(d.enabled !== false), tell = sw(d.tell_manager !== false);
+    var auth = d.authority || {}, rows = h("div", { class: "stack" });
+    var workers = ["*"].concat((U().cfg().workers || []).map(function (w) { return w.id; }));
+    var boxes = {};
+    workers.forEach(function (id) {
+      var a = auth[id] || {};
+      boxes[id] = { tell: inp(list(a.tell), "e.g. vms_device_command"), ask: inp(list(a.ask), "e.g. vms_ptz_goto, erp__*"), never: inp(list(a.never), "e.g. channels_send") };
+      rows.append(h("div", { class: "panel subtle" }, h("b", null, id === "*" ? "Every worker" : (U().cfg().workers.filter(function (w) { return w.id === id; })[0] || {}).name || id),
+        h("div", { class: "fgrid" }, field("Does, then tells the manager", boxes[id].tell), field("Asks a person first", boxes[id].ask), field("Never", boxes[id].never))));
+    });
+    function list(x) { return (x || []).join(", "); }
+    return h("div", { class: "stack" },
+      h("div", { class: "panel" }, h("h2", null, "How workers work their desk"),
+        h("div", { class: "sub" }, "Each worker picks its most urgent case, asks people what it needs and moves on while it waits. Answers on WhatsApp, Telegram, a SUMI call or the Desk bring the case back."),
+        h("div", { class: "rowi" }, on, h("span", null, "Work loop on (needs a model; without one, cases wait in the Desk for a person)")),
+        h("div", { class: "fgrid" }, field("Cases in progress per worker", max), field("Site time zone", tz), field("Same alert within (minutes) joins the open case", merge))),
+      h("div", { class: "panel" }, h("h2", null, "Asking people"),
+        h("div", { class: "sub" }, "When nobody answers, the question moves on: each step is a channel and how many minutes to wait. Then the person above."),
+        h("div", { class: "fgrid" }, field("Ladder", ladder, "channel minutes, in order: whatsapp, telegram, call, email"), field("Who is above whom", above, "role > role above"),
+          field("Manager to tell (role or name)", manager), field("Approves worker actions", approver, "role or name; empty = the manager")),
+        h("div", { class: "rowi" }, tell, h("span", null, "Tell the manager at once about blocked cases, declines and missed answers"))),
+      h("div", { class: "panel" }, h("h2", null, "Shifts, handovers and stand-ups"),
+        h("div", { class: "fgrid" }, field("Shifts", shifts, "name start-end; a person's shift in People can be a name or hours"), field("Handover note goes to", handTo, "at each shift end, the person on duty"),
+          field("Daily stand-up at", standup), field("Stand-up goes to", standTo, "roles or names"), field("Weekly report on", weekly, "Mon … Sun, at the stand-up time"))),
+      h("div", { class: "panel" }, h("h2", null, "Authority"), h("div", { class: "sub" }, "By tool name (* allowed). Checked in code before every action. Conveyors, cranes and power stay with people whatever is set here."), rows),
+      h("div", { class: "factions" }, h("button", { class: "btn primary", onclick: function () {
+        var out = Object.assign({}, d, { enabled: on.classList.contains("on"), tell_manager: tell.classList.contains("on"), timezone: tz.value.trim() || "Asia/Kolkata",
+          max_in_progress: Number(max.value) || 5, merge_minutes: Number(merge.value) || 30, manager: manager.value.trim() || "ops_head", approver: approver.value.trim() || undefined,
+          handover_to: handTo.value.trim() || "shift_in_charge", standup_at: standup.value || "", standup_to: split(standTo.value), weekly_day: weekly.value.trim() || "Mon" });
+        out.ladder = split(ladder.value).map(function (x) { var p = x.split(/\s+/); return { channel: p[0], wait_s: Math.max(1, Number(p[1]) || 2) * 60 }; });
+        out.role_above = {}; split(above.value).forEach(function (x) { var p = x.split(">"); if (p.length === 2) out.role_above[p[0].trim()] = p[1].trim(); });
+        out.shifts = split(shifts.value).map(function (x) { var m = x.match(/^(\S+)\s+(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})$/); return m ? { name: m[1], start: m[2], end: m[3] } : null; }).filter(Boolean);
+        out.authority = {}; Object.keys(boxes).forEach(function (id) { var a = { tell: split(boxes[id].tell.value), ask: split(boxes[id].ask.value), never: split(boxes[id].never.value) }; if (a.tell.length || a.ask.length || a.never.length) out.authority[id] = a; });
+        save("desk", out);
+      } }, "Save")));
+  }
+
   // ── Safety & runner ──
   var ACTIONS = [
     ["home_assistant", "Switch devices (siren, beacon, lights)", "auto"], ["vms", "VMS: PA, siren, snapshots", "auto"], ["vms__vmsGate", "Open or close gates", "ask"],
@@ -211,10 +259,53 @@
   }
   var SU = null; // SUMI status for the Integrations screen
   var VS = null; // VariPhi Vision VMS status
+  var VI = null; // VIOT status
   var VARIPHI = [
     { id: "vms", name: "VariPhi Vision VMS", logo: "/brand/logo.svg", summary: "Cameras, AI events and alerts, live stills, smart search of recorded video, PTZ presets, sirens and lights, evidence. New VMS alerts start jobs." },
-    { id: "sumi", name: "SUMI", logo: "/static/logo-sumi.png", summary: "Talks to people for your workers: phone calls in Hindi, Gujarati, Tamil, English and more, WhatsApp and email. Reports back what they said." }
+    { id: "sumi", name: "SUMI", logo: "/static/logo-sumi.png", summary: "Talks to people for your workers: phone calls in Hindi, Gujarati, Tamil, English and more, WhatsApp and email. Reports back what they said." },
+    { id: "viot", name: "VIOT asset telemetry", logo: "/static/logo-viot.png", wide: true, vendor: "Virtuoso NetSoft", summary: "Live and past readings from your devices and assets, their details and alarms. Active VIOT alarms start jobs; workflows can read any value." }
   ];
+
+  // VIOT setup: address → sign in with a VIOT user (or a token) → Check → Save.
+  function viotForm(onDone) {
+    api("GET", "/api/settings").then(function (all) {
+      var c = Object.assign({ auth: "login", alarms_to_jobs: true }, all.viot || {});
+      var url = inp(c.url, "https://viot.virtuosonetsoft.com");
+      var mode = h("select", null, [["login", "VIOT user name and password"], ["token", "Access token"]].map(function (o) { return h("option", { value: o[0], selected: c.auth === o[0] ? "selected" : null }, o[1]); }));
+      var user = inp(c.username, "e.g. ai-worker@yourcompany.com"); user.setAttribute("autocomplete", "off");
+      var pass = inp(c.password, "VIOT password", "password"); pass.setAttribute("autocomplete", "new-password");
+      var tok = inp(c.token, "Token", "password"); tok.setAttribute("autocomplete", "new-password");
+      var jobs = h("label", { class: "rowi" }, h("input", { type: "checkbox", checked: c.alarms_to_jobs !== false ? "checked" : null }), " Active VIOT alarms start jobs for the workers");
+      var loginBox = h("div", { class: "fgrid" }, field("User name", user, "A VIOT user that can see the devices"), field("Password", pass, c.password ? "Saved. Leave as is to keep it." : null));
+      var tokBox = h("div", { class: "fgrid" }, field("Access token", tok, c.token ? "Saved. Leave as is to keep it." : "Tokens expire; a user name and password keeps working"));
+      function shown() { loginBox.style.display = mode.value === "login" ? "" : "none"; tokBox.style.display = mode.value === "token" ? "" : "none"; }
+      mode.onchange = shown; shown();
+      var res = h("div", { class: "cs" });
+      function body() { return { url: url.value.trim(), auth: mode.value, username: user.value.trim(), password: pass.value, token: tok.value.trim(), alarms_to_jobs: jobs.querySelector("input").checked }; }
+      function check() {
+        res.className = "cs"; res.textContent = "Checking…";
+        return api("POST", "/api/integrations/viot/test", body()).then(function (r) {
+          if (!r.ok) { res.className = "cs errt"; res.textContent = "✗ " + r.error; return; }
+          res.className = "cs okt";
+          res.textContent = "✓ Connected" + (r.user ? " as " + r.user : "") + (r.devices != null ? " · " + r.devices + " devices" : "") + (r.assets != null ? " · " + r.assets + " assets" : "");
+        }).catch(function (e) { res.className = "cs errt"; res.textContent = "✗ " + e.message; });
+      }
+      var ov = overlay("VIOT asset telemetry", "Virtuoso NetSoft's asset telemetry, powered by VariPhi. Workers read live and past values, see device details, and handle alarms; workflows can read any value.", h("div", { class: "stack" },
+        h("ol", { class: "steps" },
+          h("li", null, "In VIOT, an admin adds a user for the workers (a tenant or customer user that can see the devices)."),
+          h("li", null, "Enter that user below, press Check, then Save. Leave the address empty for viot.virtuosonetsoft.com."),
+          h("li", null, "Workers can then read devices and assets, and each new active alarm starts the matching workflow (the alarm type becomes the alert).")),
+        h("div", { class: "fgrid" }, field("VIOT address", url), field("Sign in with", mode)),
+        loginBox, tokBox, jobs,
+        h("div", { class: "rowi" }, h("button", { class: "btn", type: "button", onclick: check }, "Check")), res,
+        h("div", { class: "factions" },
+          h("button", { class: "btn primary", type: "button", onclick: function () {
+            api("PUT", "/api/integrations/viot", body()).then(function (st) { VI = st; toast("VIOT is on · workers can read your devices now"); ov.remove(); onDone && onDone(); }).catch(function (e) { toast(e.message, true); });
+          } }, "Save"),
+          h("button", { class: "btn", type: "button", onclick: function () { ov.remove(); } }, "Cancel"))));
+      if (c.username || c.token) check();
+    });
+  }
 
   // VariPhi Vision VMS setup: address → sign in with a VMS user (or a token) → Check → Save.
   function vmsForm(onDone) {
@@ -328,8 +419,8 @@
     var box = h("div", { class: "stack" }, "Loading…");
     var cat = "All";
     function load() {
-      return Promise.all([api("GET", "/api/integrations"), api("GET", "/api/integrations/sumi").catch(function () { return null; }), api("GET", "/api/integrations/vision-vms").catch(function () { return null; })])
-        .then(function (r) { SU = r[1]; VS = r[2]; draw(r[0]); }).catch(function (e) { box.textContent = e.message; });
+      return Promise.all([api("GET", "/api/integrations"), api("GET", "/api/integrations/sumi").catch(function () { return null; }), api("GET", "/api/integrations/vision-vms").catch(function () { return null; }), api("GET", "/api/integrations/viot").catch(function () { return null; })])
+        .then(function (r) { SU = r[1]; VS = r[2]; VI = r[3]; draw(r[0]); }).catch(function (e) { box.textContent = e.message; });
     }
     load();
     function draw(I) {
@@ -338,14 +429,15 @@
       var vp = h("div", { class: "catalog vp" }, VARIPHI.map(function (v) {
         var on, st;
         if (v.id === "sumi") { on = SU && SU.ready; st = on ? "✓ Connected" + (SU.agent_name ? " · " + SU.agent_name : "") + (SU.last_24h ? " · " + SU.last_24h + " today" : "") : SU && SU.configured ? "Pick a call agent to finish" : "Set up"; }
+        else if (v.id === "viot") { on = VI && VI.ready; st = on ? "✓ Connected" + (VI.user ? " · " + VI.user : "") + (VI.alarms_24h ? " · " + VI.alarms_24h + (VI.alarms_24h === 1 ? " alarm" : " alarms") + " today" : "") : "Set up"; }
         else { on = VS && VS.ready; st = on ? "✓ Connected" + (VS.user ? " · " + VS.user : "") + (VS.alerts_24h ? " · " + VS.alerts_24h + (VS.alerts_24h === 1 ? " alert" : " alerts") + " today" : "") : VS && VS.configured ? "Finish sign-in" : "Set up"; }
-        return h("button", { class: "ccard", type: "button", onclick: function () { (v.id === "sumi" ? sumiForm : vmsForm)(function () { load(); }); } },
-          h("div", { class: "ctop" }, h("span", { class: "clogo" }, h("img", { src: v.logo, alt: "" })), h("span", { class: "vendor" }, "VariPhi"), h("span", { class: "badge " + (on ? "official" : "generic") }, on ? "on" : "built in")),
-          h("b", null, v.name), h("span", { class: "csum" }, v.summary),
+        return h("button", { class: "ccard", type: "button", onclick: function () { ({ sumi: sumiForm, viot: viotForm, vms: vmsForm })[v.id](function () { load(); }); } },
+          h("div", { class: "ctop" }, h("span", { class: "clogo" + (v.wide ? " wide" : "") }, h("img", { src: v.logo, alt: "" })), h("span", { class: "vendor" }, v.wide ? "" : (v.vendor || "VariPhi")), h("span", { class: "badge " + (on ? "official" : "generic") }, on ? "on" : "built in")),
+          h("b", null, v.name), v.vendor ? h("small", { class: "powered" }, v.vendor + " · powered by VariPhi") : null, h("span", { class: "csum" }, v.summary),
           h("span", { class: "ctype" + (on ? " okt" : "") }, st));
       }));
       box.append(h("div", { class: "panel" }, h("h2", null, "VariPhi"),
-        h("div", { class: "sub" }, "VariPhi's own products, built into the platform. Vision VMS gives workers your cameras and their AI; SUMI lets them talk to people by phone, WhatsApp and email."), vp));
+        h("div", { class: "sub" }, "Built into the platform. Vision VMS gives workers your cameras and their AI; SUMI lets them talk to people by phone, WhatsApp and email; VIOT gives them your devices' readings and alarms."), vp));
       var cats = ["All"].concat(I.catalog.map(function (c) { return c.category; }).filter(function (c, i, a) { return a.indexOf(c) === i; }));
       var grid = h("div", { class: "catalog" });
       function drawGrid() {

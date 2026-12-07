@@ -56,12 +56,24 @@ export function defaults() {
     },
     safety: { extra_blocked_devices: [], approvals: { tools: null, devices: null }, allow_stop: siteAllowStop(), policy: {} },
     runner: { auto_run: env.autoRun, after_action_review: env.reviewAfterClose },
+    // The desk: cases, waits on people, the work loop, shifts, handovers and stand-ups.
+    desk: {
+      enabled: true, timezone: "Asia/Kolkata", max_in_progress: 5, merge_minutes: 30, deadline_s: 3600,
+      ladder: [{ channel: "whatsapp", wait_s: 120 }, { channel: "call", wait_s: 180 }],
+      role_above: { shift_in_charge: "supervisor", supervisor: "ops_head" },
+      manager: "ops_head", managers: {}, tell_manager: true,
+      shifts: [{ name: "A", start: "06:00", end: "14:00" }, { name: "B", start: "14:00", end: "22:00" }, { name: "C", start: "22:00", end: "06:00" }],
+      handover_to: "shift_in_charge", standup_at: "21:30", standup_to: ["ops_head"], weekly_day: "Mon",
+      hours: {}, authority: { "*": { alone: [], tell: ["vms_device_command", "vms_alert_ack", "vms_alert_resolve"], ask: ["vms_ptz_goto", "vms_evidence"], never: [] } }
+    },
     live: { token: null },
     modules: {},
     connectors: [],
     oauth: {},
     // VariPhi Vision VMS (cameras, AI events, alerts, smart search, PTZ, devices).
     vision_vms: { enabled: true, url: env.visionVmsUrl ?? "", auth: "login", username: "", password: "", token: env.visionVmsToken ?? "", alerts_to_jobs: true },
+    // VIOT asset telemetry (Virtuoso NetSoft, powered by VariPhi).
+    viot: { enabled: true, url: env.viotUrl ?? "", auth: "login", username: env.viotUser ?? "", password: env.viotPassword ?? "", token: "", alarms_to_jobs: true },
     // SUMI (VariPhi voice and messaging agent, Convophi PartnerAPI).
     sumi: { enabled: true, base_url: "https://api.platform.convophi.com/api/external/v1", api_key: env.sumiApiKey ?? "", workspace_id: "", agent_id: "", agent_name: "", omni_agent_id: "", country_code: "91", webhook_id: "", webhook_url: "", secret: "" },
     inboxes: [],
@@ -109,7 +121,7 @@ export class Settings {
 
   /** Saves one section. Masked or empty secrets keep their stored value. */
   async save(section, value, by) {
-    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
+    if (!["model", "channels", "safety", "runner", "live", "modules", "connectors", "inboxes", "capabilities", "guardrails", "instructions", "skills", "steps", "oauth", "sumi", "vision_vms", "viot", "desk"].includes(section)) throw Object.assign(new Error(`unknown settings section ${section}`), { status: 400 });
     const cur = (await this.get())[section];
     const next = mergeSecrets(value, cur);
     if (section === "model") for (const pr of next.profiles ?? []) for (const k of Object.keys(pr)) if (k.startsWith("_")) delete pr[k]; // screen-only fields

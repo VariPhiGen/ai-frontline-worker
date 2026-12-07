@@ -113,19 +113,19 @@ export class Sumi {
   }
 
   /** Phones a person through the SUMI call agent. Returns the conversation id. */
-  async call({ phone, name, message, language, event_id, followup_id, worker, from }) {
+  async call({ phone, name, message, language, event_id, followup_id, worker, from, wait_id }) {
     const c = await this.cfg();
     const number = e164(phone, c.country_code || "91");
     if (!number) throw Object.assign(new Error(`SUMI needs a phone number for ${name ?? "this person"} (+91…)`), { status: 422 });
     const agent = c.agent_id;
     const variables = fillVariables(await this.variablesOf(agent), { name, message, language, event_id, from, phone: number });
     const conv = await this.api("/conversations", { method: "POST", body: { agent_id: agent, phone_number: number, ...(Object.keys(variables).length ? { variables } : {}) } });
-    await this.track(conv.id, { channel: "call", person: name ?? number, followup_id, event_id, worker, message });
+    await this.track(conv.id, { channel: "call", person: name ?? number, followup_id, event_id, worker, message, wait_id });
     return { id: conv.id, status: conv.status ?? "dispatched" };
   }
 
   /** WhatsApp or email through the SUMI omni agent (it picks the channel the case needs). */
-  async message({ channel, phone, email, name, message, language, event_id, followup_id, worker }) {
+  async message({ channel, phone, email, name, message, language, event_id, followup_id, worker, wait_id }) {
     const c = await this.cfg();
     if (!c.omni_agent_id) throw Object.assign(new Error(`SUMI ${channel} needs an omni agent: pick one in Settings → Integrations → SUMI`), { status: 422 });
     const customer = channel === "email" ? (email ? { email } : null) : (e164(phone, c.country_code || "91") ? { phone: e164(phone, c.country_code || "91") } : null);
@@ -133,14 +133,14 @@ export class Sumi {
     const r = await this.api(`/omni-agents/${encodeURIComponent(c.omni_agent_id)}/cases`, { method: "POST",
       body: { customer, variables: { name: name ?? "", message, language: language ?? "" }, payload: { channel, message, event_id, followup_id }, ...(followup_id ? { case_key: `${followup_id}-${Date.now()}` } : {}) } });
     const id = r.id ?? r.case_id;
-    await this.track(id, { channel, person: name ?? customer.phone ?? customer.email, followup_id, event_id, worker, message, omni: true });
+    await this.track(id, { channel, person: name ?? customer.phone ?? customer.email, followup_id, event_id, worker, message, omni: true, wait_id });
     return { id, status: r.status ?? "open" };
   }
 
   async track(id, x) {
     if (!id) return;
-    await this.ctx.db.query(`INSERT INTO sumi_conversations (id, channel, person, followup_id, event_id, worker_id, message, omni)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`, [id, x.channel, x.person, x.followup_id ?? null, x.event_id ?? null, x.worker ?? null, x.message ?? null, !!x.omni]);
+    await this.ctx.db.query(`INSERT INTO sumi_conversations (id, channel, person, followup_id, event_id, worker_id, message, omni, wait_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`, [id, x.channel, x.person, x.followup_id ?? null, x.event_id ?? null, x.worker ?? null, x.message ?? null, !!x.omni, x.wait_id ?? null]);
     await activity(this.ctx.db, x.worker ?? null, "sumi", `SUMI ${x.channel} to ${x.person}`, { conversation_id: id, followup_id: x.followup_id ?? null });
   }
 
@@ -163,6 +163,8 @@ export class Sumi {
     const said = info.summary ?? (info.extracted && typeof info.extracted === "object" ? JSON.stringify(info.extracted).slice(0, 400) : null) ?? info.transcript?.slice(-400) ?? null;
     await this.ctx.db.query(`UPDATE sumi_conversations SET result=$2 WHERE id=$1`, [id, JSON.stringify(info)]);
     const outcome = /fail|no[_-]?answer|busy|reject|error|cancel/i.test(`${info.status} ${info.outcome ?? ""}`) ? (info.outcome ?? info.status ?? "failed") : (info.outcome ?? "answered");
+    // A call that asked a worker's question: the answer settles that question (and carries its job on).
+    if (row.wait_id) { await this.ctx.desk?.fromSumi(row.wait_id, info, row); return { id, outcome, wait: row.wait_id }; }
     await this.ctx.runner.followupResult({ followup_id: row.followup_id, conversation_id: id, channel: row.channel, outcome, summary: said, person: row.person, event_id: row.event_id });
     return { id, outcome };
   }

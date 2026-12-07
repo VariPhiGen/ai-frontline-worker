@@ -1,0 +1,166 @@
+{
+  "workflow_id": "safety-alert",
+  "version": 2,
+  "name": "Safety alert",
+  "trigger": {
+    "module": "vms",
+    "alert": "person_in_zone"
+  },
+  "steps": [
+    {
+      "id": "alert",
+      "type": "trigger",
+      "module": "vms",
+      "name": "Alert"
+    },
+    {
+      "id": "verify",
+      "type": "ai_check",
+      "module": "vms",
+      "name": "AI check",
+      "min_confidence": 0.85
+    },
+    {
+      "id": "siren",
+      "type": "act",
+      "module": "home_assistant",
+      "name": "Siren",
+      "device": "siren.alarm",
+      "duration_s": 60
+    },
+    {
+      "id": "announce",
+      "type": "act",
+      "module": "vms",
+      "name": "PA announce",
+      "device": "pa.announce",
+      "text": "Please step out of the danger zone",
+      "language": "hi"
+    },
+    {
+      "id": "ack",
+      "type": "ask",
+      "module": "people",
+      "name": "Ask the shift in-charge",
+      "to": "shift_in_charge",
+      "kind": "answer",
+      "question": "Person in a danger zone. The siren is on. Is the area clear?",
+      "answers": [
+        "cleared",
+        "need_help"
+      ],
+      "ladder": [
+        {
+          "channel": "whatsapp",
+          "wait_s": 120
+        },
+        {
+          "channel": "call",
+          "wait_s": 180
+        },
+        {
+          "to": "supervisor",
+          "channel": "call",
+          "wait_s": 300
+        }
+      ],
+      "deadline_s": 1800,
+      "language": "hi"
+    },
+    {
+      "id": "escalate",
+      "type": "follow_up",
+      "module": "sumi",
+      "name": "Follow-up",
+      "to": "supervisor",
+      "channel": "call",
+      "channels": [
+        "whatsapp",
+        "call",
+        "email"
+      ],
+      "max_tries": 3,
+      "cadence_s": 600,
+      "until": "work_order_closed",
+      "tell_after_max": "ops_head"
+    },
+    {
+      "id": "assign",
+      "type": "assign",
+      "module": "people",
+      "name": "Assign job",
+      "to": "supervisor"
+    },
+    {
+      "id": "record",
+      "type": "record",
+      "module": "erp",
+      "name": "Work order",
+      "action": "work_order"
+    },
+    {
+      "id": "close",
+      "type": "close",
+      "module": "erp",
+      "name": "Close",
+      "proof": "snapshot"
+    }
+  ],
+  "edges": [
+    {
+      "from": "alert",
+      "to": "verify",
+      "on": "done"
+    },
+    {
+      "from": "verify",
+      "to": "siren",
+      "on": "pass"
+    },
+    {
+      "from": "verify",
+      "to": "close",
+      "on": "low_confidence"
+    },
+    {
+      "from": "siren",
+      "to": "announce",
+      "on": "done"
+    },
+    {
+      "from": "announce",
+      "to": "ack",
+      "on": "done"
+    },
+    {
+      "from": "ack",
+      "to": "record",
+      "on": "cleared"
+    },
+    {
+      "from": "ack",
+      "to": "escalate",
+      "on": "need_help"
+    },
+    {
+      "from": "ack",
+      "to": "escalate",
+      "on": "timeout"
+    },
+    {
+      "from": "escalate",
+      "to": "assign",
+      "on": "done"
+    },
+    {
+      "from": "assign",
+      "to": "record",
+      "on": "done"
+    },
+    {
+      "from": "record",
+      "to": "close",
+      "on": "done"
+    }
+  ]
+}

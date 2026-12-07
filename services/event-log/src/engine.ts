@@ -6,7 +6,7 @@
 export const STEP_TYPES = [
   "trigger", "ai_check", "decide", "act", "talk", "assign",
   "record", "wait_human", "learn", "close", "follow_up", "human_review",
-  "read", "code", "custom"
+  "read", "code", "custom", "ask"
 ] as const;
 export type StepType = (typeof STEP_TYPES)[number];
 
@@ -36,6 +36,8 @@ export function outcomesFor(step: Step): string[] {
   switch (step.type) {
     case "ai_check": return ["pass", "low_confidence", "failed"];
     case "wait_human": return ["acknowledged", "timeout"];
+    // Asks a person (or a colleague) and waits, as long as it takes; each answer is a path, plus timeout.
+    case "ask": return [...new Set([...((step.answers as string[] | undefined)?.length ? (step.answers as string[]) : ["approve", "decline"]), "timeout", "failed"])];
     case "human_review": return ["confirmed", "rejected", "timeout"];
     case "decide": return [...(step.options ?? ["yes", "no"]), "failed"];
     // A code step names its own paths (for example ["above", "below"]); "failed" is always one.
@@ -115,6 +117,7 @@ export function resolveOutcome(step: Step, report: { status: Status; outcome?: s
     return report.outcome;
   }
   if (step.type === "wait_human") return "acknowledged";
+  if (step.type === "ask") throw new Error(`ask step "${step.id}" needs an outcome (${outcomesFor(step).join(", ")})`);
   if (step.type === "decide") throw new Error(`decide step "${step.id}" needs an outcome (${outcomesFor(step).join(", ")})`);
   return "done";
 }
@@ -163,6 +166,9 @@ export function notTakenReason(spec: Spec, state: RunState, stepId: string): str
     if (from.type === "ai_check" && typeof fs.confidence === "number") {
       const pct = Math.round(fs.confidence * 100), min = Math.round((from.min_confidence ?? 0.85) * 100);
       return fs.edge_taken === "pass" ? `Not needed: ${pct} % ≥ ${min} %` : `Not taken: ${pct} % < ${min} %`;
+    }
+    if (from.type === "ask") {
+      return fs.edge_taken === "timeout" ? "Not taken: no answer in time" : `Not taken: answer was ${String(fs.edge_taken ?? "").replace(/_/g, " ")}`;
     }
     if (from.type === "wait_human") {
       return fs.edge_taken === "acknowledged" ? "Not needed: acknowledged" : `No answer in ${from.timeout_s ?? 30} s`;

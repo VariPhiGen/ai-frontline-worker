@@ -289,6 +289,10 @@ const pass = (method, path, { adminOnly = false, target = (req) => path.replace(
 pass("GET", "/brain/status");
 pass("GET", "/threads"); pass("GET", "/threads/:id"); pass("DELETE", "/threads/:id");
 pass("GET", "/approvals"); pass("POST", "/approvals/:id", { adminOnly: true });
+// The desk: cases, questions waiting on people, lessons, handover and stand-up notes.
+pass("GET", "/desk/board"); pass("GET", "/desk/cases"); pass("POST", "/desk/cases"); pass("GET", "/desk/cases/:id"); pass("POST", "/desk/cases/:id/:action");
+pass("GET", "/desk/waits"); pass("POST", "/desk/waits/:id/answer"); pass("GET", "/desk/lessons"); pass("POST", "/desk/lessons/:id", { adminOnly: true });
+pass("GET", "/desk/notes"); pass("POST", "/desk/report/:kind", { adminOnly: true });
 pass("GET", "/proposals"); pass("GET", "/proposals/:id"); pass("POST", "/proposals/:id", { adminOnly: true }); pass("PUT", "/proposals", { adminOnly: true });
 app.get("/api/proposal-card/:id", async (req, reply) => { try { return await proposalCard(req.params.id, req); } catch (e) { return reply.code(e.status ?? 502).send({ error: e.message }); } });
 pass("GET", "/routines"); pass("POST", "/routines"); pass("PATCH", "/routines/:id"); pass("DELETE", "/routines/:id"); pass("POST", "/routines/:id/run");
@@ -347,6 +351,7 @@ main{max-width:440px;padding:32px;text-align:center}h1{font-size:22px;margin:0 0
   }
 });
 pass("PUT", "/integrations/modules/:id", { adminOnly: true });
+pass("GET", "/integrations/viot", { adminOnly: true }); pass("PUT", "/integrations/viot", { adminOnly: true }); pass("POST", "/integrations/viot/test", { adminOnly: true });
 pass("GET", "/integrations/vision-vms", { adminOnly: true }); pass("PUT", "/integrations/vision-vms", { adminOnly: true }); pass("POST", "/integrations/vision-vms/test", { adminOnly: true });
 pass("GET", "/integrations/sumi", { adminOnly: true }); pass("PUT", "/integrations/sumi", { adminOnly: true }); pass("POST", "/integrations/sumi/test", { adminOnly: true }); pass("POST", "/integrations/sumi/webhook", { adminOnly: true }); pass("POST", "/integrations/sumi/call", { adminOnly: true });
 pass("PUT", "/integrations/inboxes/:id", { adminOnly: true }); pass("DELETE", "/integrations/inboxes/:id", { adminOnly: true }); pass("POST", "/integrations/inboxes/test", { adminOnly: true }); pass("POST", "/live/link", { adminOnly: true });

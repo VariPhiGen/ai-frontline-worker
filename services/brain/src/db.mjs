@@ -185,6 +185,98 @@ CREATE TABLE IF NOT EXISTS brain_users (
 UPDATE brain_threads t SET owner = u.username FROM brain_users u
  WHERE t.owner IS NULL AND t.channel = 'app' AND (t.created_by = u.username OR t.created_by = u.name);
 
+-- The desk: cases (one piece of work, first signal to close), their history, saved waits on people,
+-- workflow runs that survive restarts, lessons, and the notes sent at shift ends and stand-ups.
+CREATE TABLE IF NOT EXISTS desk_cases (
+  id text PRIMARY KEY,
+  title text NOT NULL,
+  worker_id text NOT NULL,
+  status text NOT NULL DEFAULT 'new',
+  priority int NOT NULL DEFAULT 2,
+  due_at timestamptz,
+  next_at timestamptz,
+  source text,
+  key text,
+  event_id text,
+  playbook boolean NOT NULL DEFAULT false,
+  summary text,
+  people jsonb NOT NULL DEFAULT '[]'::jsonb,
+  stuck int NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  closed_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS desk_cases_open ON desk_cases (worker_id, status, priority) WHERE status <> 'done';
+CREATE INDEX IF NOT EXISTS desk_cases_key ON desk_cases (key) WHERE status <> 'done';
+CREATE INDEX IF NOT EXISTS desk_cases_event ON desk_cases (event_id);
+CREATE TABLE IF NOT EXISTS desk_log (
+  id bigserial PRIMARY KEY,
+  case_id text NOT NULL,
+  at timestamptz NOT NULL DEFAULT now(),
+  by_who text,
+  kind text NOT NULL,
+  text text,
+  data jsonb
+);
+CREATE INDEX IF NOT EXISTS desk_log_case ON desk_log (case_id, id);
+CREATE TABLE IF NOT EXISTS desk_waits (
+  id text PRIMARY KEY,
+  code text NOT NULL,
+  case_id text,
+  event_id text,
+  step_id text,
+  worker_id text NOT NULL,
+  kind text NOT NULL DEFAULT 'answer',
+  question text NOT NULL,
+  answers jsonb NOT NULL,
+  target text,
+  zone text,
+  ladder jsonb NOT NULL DEFAULT '[]'::jsonb,
+  rung int NOT NULL DEFAULT 0,
+  rung_at timestamptz NOT NULL DEFAULT now(),
+  deadline timestamptz NOT NULL,
+  answer_by jsonb NOT NULL DEFAULT '["person"]'::jsonb,
+  asked jsonb NOT NULL DEFAULT '[]'::jsonb,
+  approval_id text,
+  colleague text,
+  colleague_case text,
+  language text,
+  status text NOT NULL DEFAULT 'open',
+  answer text,
+  answered_by text,
+  channel text,
+  said text,
+  answered_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS desk_waits_open ON desk_waits (status, created_at) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS desk_waits_code ON desk_waits (code);
+CREATE TABLE IF NOT EXISTS desk_runs (
+  event_id text PRIMARY KEY,
+  case_id text,
+  trigger jsonb,
+  memo jsonb,
+  queue jsonb NOT NULL DEFAULT '[]'::jsonb,
+  waiting_step text,
+  status text NOT NULL DEFAULT 'running',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS desk_lessons (
+  id text PRIMARY KEY,
+  worker_id text NOT NULL,
+  text text NOT NULL,
+  case_id text,
+  proposed_by text,
+  status text NOT NULL DEFAULT 'pending',
+  decided_by text,
+  decided_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS desk_reports (key text PRIMARY KEY, at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS desk_notes (id bigserial PRIMARY KEY, kind text NOT NULL, text text NOT NULL, sent_to text, at timestamptz NOT NULL DEFAULT now());
+-- VIOT alarms already turned into jobs (or noted), so none starts twice.
+CREATE TABLE IF NOT EXISTS viot_alarms_seen (id text PRIMARY KEY, fired boolean NOT NULL DEFAULT true, seen_at timestamptz NOT NULL DEFAULT now());
+
 -- VariPhi Vision VMS alerts already turned into jobs (or noted), so none starts twice.
 CREATE TABLE IF NOT EXISTS vms_alerts_seen (
   id text PRIMARY KEY,
@@ -208,6 +300,7 @@ CREATE TABLE IF NOT EXISTS sumi_conversations (
   done_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS sumi_open ON sumi_conversations (created_at) WHERE done_at IS NULL;
+ALTER TABLE sumi_conversations ADD COLUMN IF NOT EXISTS wait_id text;
 
 CREATE TABLE IF NOT EXISTS brain_proposals (
   id text PRIMARY KEY,

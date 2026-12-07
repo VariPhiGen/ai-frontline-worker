@@ -30,10 +30,11 @@ const RENAMED = { ["pl" + "ant"]: "enterprise", ["pl" + "ant_status"]: "enterpri
 export const CAPS = {
   web: "Web search and reading web pages (Claude + internet only)"
 };
-export const ALWAYS = ["enterprise", "memory", "team", "routines", "directory", "skills"];
+export const ALWAYS = ["enterprise", "memory", "team", "routines", "directory", "skills", "desk"];
 
 export const GROUPS = {
   enterprise: "Enterprise status, jobs and dashboards",
+  desk: "Desk: cases, asking people and colleagues, handovers",
   memory: "Remember and recall",
   team: "Ask another worker",
   workflows: "Workflows: list, start, propose changes",
@@ -303,6 +304,9 @@ function builtins(ctx) {
       run: async (i) => el(`/api/workers/${encodeURIComponent(i.worker_id)}`, "PATCH", i.changes)
     },
 
+    // Desk: the worker's own cases, asking people and colleagues, handovers
+    ...deskTools(ctx),
+
     // Follow-ups
     {
       name: "followup_list", group: "followups", title: "Follow-ups",
@@ -351,6 +355,8 @@ function builtins(ctx) {
 
     // VariPhi Vision VMS (built in; only when it is set up in Settings → Integrations)
     ...visionTools(ctx),
+    // VIOT asset telemetry (built in; only when it is set up)
+    ...viotTools(ctx),
     // SUMI (built in; only when it is set up in Settings → Integrations)
     {
       name: "sumi_call", group: "sumi", title: "SUMI call", write: true, sumi: true,
@@ -424,6 +430,85 @@ function builtins(ctx) {
         };
       }
     }
+  ];
+}
+
+// ── Desk tools ──
+function deskTools(ctx) {
+  const d = () => ctx.desk;
+  const caseOf = (i, call) => i.case_id ?? (String(call?.threadId ?? "").startsWith("case-") ? call.threadId.slice(5) : null);
+  const need = (id) => { if (!id) throw Object.assign(new Error("which case? give case_id"), { status: 422 }); return id; };
+  const T = (name, title, description, input_schema, run, extra = {}) => ({ name, group: "desk", title, description, input_schema, run, ...extra });
+  const brief = (c) => ({ case_id: c.id, title: c.title, status: c.status, priority: c.priority_name, worker: c.worker_id, due_at: c.due_at, waiting_on: c.waiting_on ?? null, updated_at: c.updated_at });
+  return [
+    T("case_list", "My cases", "Your cases (or a colleague's): status, priority, what each waits on.", S({ worker: str("worker id; default you"), status: str("e.g. waiting,blocked"), all: { type: "boolean", description: "include today's closed ones" } }),
+      async (i, call) => (await d().list({ worker: i.worker ?? call.worker?.id, status: i.status, open: !i.all, since: i.all ? new Date(Date.now() - 864e5) : undefined })).map(brief), { safe_for_outside: true }),
+    T("case_get", "Case file", "One case with its whole history and open questions.", S({ case_id: str("CS-0001 or a job id") }, ["case_id"]),
+      async (i) => { const c = await d().get(i.case_id); return { ...brief(c), summary: c.summary, log: c.log.slice(-40), waits: c.waits.map((w) => ({ code: w.code, question: w.question, status: w.status, answer: w.answer, by: w.answered_by, asked: w.asked })) }; }, { safe_for_outside: true }),
+    T("case_open", "Open case", "Opens a case for work that will take time (follow it up, ask people, come back to it). Use it when someone asks for something you cannot finish in this reply.", S({ title: str("what has to be done"), priority: { type: "string", enum: ["urgent", "high", "normal", "low"] }, due_in_min: { type: "integer" }, note: str("details"), worker: str("owner; default you") }, ["title"]),
+      async (i, call) => brief(await d().open({ title: i.title, worker: i.worker ?? call.worker?.id ?? "brain", priority: i.priority ?? "normal", due_at: i.due_in_min ? new Date(Date.now() + i.due_in_min * 60000) : null, text: i.note, source: call.channel ?? "chat", by: call.author ?? call.worker?.id })), { write: true, safe_for_outside: true }),
+    T("case_note", "Case note", "Adds a note to a case's history.", S({ case_id: str("case"), text: str("note") }, ["text"]),
+      async (i, call) => { await d().log(need(caseOf(i, call)), call.worker?.id, "note", i.text); return { ok: true }; }, { write: true, safe_for_outside: true }),
+    T("case_ask", "Ask and wait", "Asks a person (role or name from People) or a colleague worker, and waits as long as it takes; their answer brings the case back to you. Approvals must come from a person: kind approval never goes to a colleague. Default ladder: WhatsApp 2 min, then a SUMI call, then the person above.",
+      S({ case_id: str("case"), question: str("the question, short and clear"), to: str("role or name (people)"), colleague: str("worker id (facts only)"), answers: { type: "array", items: { type: "string" } }, kind: { type: "string", enum: ["answer", "approval", "ack"] }, deadline_min: { type: "integer" }, channels: { type: "array", items: { type: "string" }, description: "ladder order, e.g. [\"whatsapp\",\"call\"]" } }, ["question"]),
+      async (i, call) => {
+        if (i.colleague && i.kind === "approval") throw Object.assign(new Error("an approval must come from a person, not a colleague worker"), { status: 422 });
+        if (!i.to && !i.colleague) throw Object.assign(new Error("ask whom? give to (a person or role) or colleague (a worker)"), { status: 422 });
+        const w = await d().ask({ case_id: caseOf(i, call), worker: call.worker?.id ?? "brain", kind: i.kind ?? "answer", question: i.question, to: i.to, colleague: i.colleague, answers: i.answers,
+          ladder: i.channels?.length ? i.channels.map((c, n) => ({ channel: c, wait_s: n === 0 ? 120 : 180 })) : undefined, deadline_s: i.deadline_min ? i.deadline_min * 60 : undefined });
+        return { code: w.code, asked: w.asked, status: w.status, note: "Saved. You will get the case back when they answer (or at the deadline). End this session now." };
+      }, { write: true }),
+    T("case_snooze", "Look again later", "Puts the case aside until a time (e.g. to check again in 30 min).", S({ case_id: str("case"), minutes: { type: "integer" }, reason: str("why") }, ["minutes"]),
+      async (i, call) => { const c = await d().set(need(caseOf(i, call)), { status: "snoozed", next_at: new Date(Date.now() + Math.max(1, i.minutes) * 60000) }, call.worker?.id, `Look again in ${i.minutes} min${i.reason ? `: ${i.reason}` : ""}`); return brief(c); }, { write: true }),
+    T("case_done", "Close case", "Closes a case with a one-line summary. Add a lesson if you learned something for next time (a person approves it before it is used).", S({ case_id: str("case"), summary: str("what was done"), lesson: str("optional: what to do differently next time") }, ["summary"]),
+      async (i, call) => brief(await d().close(need(caseOf(i, call)), { summary: i.summary, lesson: i.lesson, by: call.worker?.id })), { write: true }),
+    T("case_handover", "Hand over case", "Gives the case to a colleague worker with a note; it keeps its history.", S({ case_id: str("case"), worker: str("colleague worker id"), note: str("what they need to know") }, ["worker", "note"]),
+      async (i, call) => brief(await d().handover(need(caseOf(i, call)), i.worker, i.note, call.worker?.id)), { write: true }),
+    T("case_escalate", "Needs a person", "Marks the case blocked and tells your manager: use when a person must decide or you are stuck.", S({ case_id: str("case"), reason: str("what a person must decide") }, ["reason"]),
+      async (i, call) => { const id = need(caseOf(i, call)); const c = await d().set(id, { status: "blocked" }, call.worker?.id, `Needs a person: ${i.reason}`); await d().tell(c.worker_id, `${id} needs you: ${i.reason}`, { case_id: id }); return brief(c); }, { write: true }),
+    T("wait_reply", "Answer a colleague", "Answers a question a colleague worker asked you (its code). Facts only: you cannot give approvals.", S({ code: str("the 4-letter code"), answer: str("one of its answers"), note: str("what you found") }, ["code", "answer"]),
+      async (i, call) => { const r = await d().answer(i.code, { answer: i.answer, said: i.note, actor: { type: "worker", name: call.worker?.id, channel: "worker" } }); return { ok: r.ok, note: r.note }; }, { write: true }),
+    T("wait_list", "Open questions", "Questions waiting for an answer (yours, or all).", S({ mine: { type: "boolean" } }),
+      async (i, call) => (await d().waits({ status: "open", worker: i.mine === false ? undefined : call.worker?.id })).map((w) => ({ code: w.code, case_id: w.case_id, question: w.question, answers: w.answers, asked: w.asked, kind: w.kind, since: w.created_at, deadline: w.deadline })), { safe_for_outside: true })
+  ];
+}
+
+// ── VIOT asset telemetry tools ──
+function viotTools(ctx) {
+  const v = () => ctx.viot;
+  const enc = encodeURIComponent;
+  const page = (r) => ({ total: r?.totalElements ?? (r?.data ?? []).length, items: r?.data ?? r ?? [] });
+  const T = (name, title, description, input_schema, run, extra = {}) => ({ name, group: "telemetry", title, description, input_schema, run, viot: true, ...extra });
+  const idOf = (x) => (typeof x?.id === "object" ? x.id?.id : x?.id);
+  return [
+    T("viot_devices", "VIOT devices", "Devices in VIOT (sensors, meters, controllers): name, type, profile, online.", S({ search: str("part of a name"), limit: { type: "number" } }),
+      async (i) => { const r = page(await v().api(`/api/tenant/deviceInfos?pageSize=${i.limit ?? 50}&page=0&sortProperty=name&sortOrder=ASC${i.search ? `&textSearch=${enc(i.search)}` : ""}`));
+        return { total: r.total, devices: r.items.map((d) => ({ id: idOf(d), name: d.name, label: d.label ?? null, type: d.type, profile: d.deviceProfileName ?? null, active: d.active ?? null })) }; }, { safe_for_outside: true }),
+    T("viot_assets", "VIOT assets", "Assets in VIOT (machines, plants, buildings, lines).", S({ search: str("part of a name"), limit: { type: "number" } }),
+      async (i) => { const r = page(await v().api(`/api/tenant/assetInfos?pageSize=${i.limit ?? 50}&page=0&sortProperty=name&sortOrder=ASC${i.search ? `&textSearch=${enc(i.search)}` : ""}`));
+        return { total: r.total, assets: r.items.map((a) => ({ id: idOf(a), name: a.name, label: a.label ?? null, type: a.type, profile: a.assetProfileName ?? null })) }; }, { safe_for_outside: true }),
+    T("viot_readings", "Live readings", "Latest readings of a device or asset (all keys, or the ones named), with their times.", S({ name: str("device or asset name"), keys: str("comma-separated keys, e.g. temperature,current; empty = all") }, ["name"]),
+      async (i) => v().latest(i.name, i.keys), { safe_for_outside: true }),
+    T("viot_keys", "Reading names", "Which readings (keys) and attributes a device or asset has.", S({ name: str("device or asset name") }, ["name"]),
+      async (i) => { const e = await v().entity(i.name); return { entity: e.name, readings: await v().api(`/api/plugins/telemetry/${e.type}/${e.id}/keys/timeseries`), attributes: await v().api(`/api/plugins/telemetry/${e.type}/${e.id}/keys/attributes`).catch(() => []) }; }, { safe_for_outside: true }),
+    T("viot_history", "Past readings", "Readings over a time range, raw or averaged (agg AVG/MIN/MAX/SUM/COUNT with interval_min). from/to are ISO times with a timezone; default the last 24 hours.", S({ name: str("device or asset name"), keys: str("comma-separated keys"), from: str("ISO time"), to: str("ISO time"), agg: { type: "string", enum: ["NONE", "AVG", "MIN", "MAX", "SUM", "COUNT"] }, interval_min: { type: "number" }, limit: { type: "number" } }, ["name", "keys"]),
+      async (i) => {
+        const e = await v().entity(i.name);
+        const end = i.to ? Date.parse(i.to) : Date.now(), start = i.from ? Date.parse(i.from) : end - 864e5;
+        const agg = i.agg ?? "NONE", q = new URLSearchParams({ keys: i.keys, startTs: String(start), endTs: String(end), limit: String(i.limit ?? 500), agg, orderBy: "ASC" });
+        if (agg !== "NONE") q.set("interval", String(Math.max(1, i.interval_min ?? 60) * 60000));
+        const r = await v().api(`/api/plugins/telemetry/${e.type}/${e.id}/values/timeseries?${q}`);
+        return { entity: e.name, from: new Date(start).toISOString(), to: new Date(end).toISOString(), agg, series: Object.fromEntries(Object.entries(r ?? {}).map(([k, arr]) => [k, arr.map((x) => [new Date(x.ts).toISOString(), isNaN(Number(x.value)) ? x.value : Number(x.value)])])) };
+      }, { safe_for_outside: true }),
+    T("viot_attributes", "Device details", "Attributes of a device or asset (settings, location, limits, firmware…).", S({ name: str("device or asset name") }, ["name"]),
+      async (i) => { const e = await v().entity(i.name); const r = await v().api(`/api/plugins/telemetry/${e.type}/${e.id}/values/attributes`); return { entity: e.name, attributes: Object.fromEntries((r ?? []).map((a) => [a.key, a.value])) }; }, { safe_for_outside: true }),
+    T("viot_alarms", "VIOT alarms", "Alarms from VIOT (newest first): type, device, severity, status.", S({ status: { type: "string", enum: ["ACTIVE", "CLEARED", "ACK", "UNACK"] }, limit: { type: "number" } }),
+      async (i) => { const r = page(await v().api(`/api/v2/alarms?pageSize=${i.limit ?? 25}&page=0&sortProperty=createdTime&sortOrder=DESC&statusList=${i.status ?? "ACTIVE"}`));
+        return { total: r.total, alarms: r.items.map((a) => ({ id: idOf(a), type: a.type, device: a.originatorName, severity: a.severity, status: a.status, acknowledged: a.acknowledged, cleared: a.cleared, at: a.createdTime ? new Date(a.createdTime).toISOString() : null })) }; }, { safe_for_outside: true }),
+    T("viot_alarm_ack", "Acknowledge VIOT alarm", "Acknowledges an alarm in VIOT.", S({ alarm_id: str("alarm id") }, ["alarm_id"]), async (i) => v().api(`/api/alarm/${enc(i.alarm_id)}/ack`, { method: "POST" }), { write: true }),
+    T("viot_alarm_clear", "Clear VIOT alarm", "Clears an alarm in VIOT once the cause is fixed.", S({ alarm_id: str("alarm id") }, ["alarm_id"]), async (i) => v().api(`/api/alarm/${enc(i.alarm_id)}/clear`, { method: "POST" }), { write: true }),
+    T("viot_overview", "VIOT overview", "How many devices, assets, dashboards and users VIOT has, and its dashboards.", S({}),
+      async () => ({ usage: await v().api("/api/usage").catch(() => null), dashboards: (page(await v().api("/api/tenant/dashboards?pageSize=50&page=0&sortProperty=title&sortOrder=ASC").catch(() => null)).items).map((d) => ({ id: idOf(d), title: d.title })) }), { safe_for_outside: true })
   ];
 }
 
@@ -605,7 +690,7 @@ export class Connectors {
             return fetch(u, { ...i, headers: h });
           } }
         : { requestInit: { headers: authHeaders(c) } };
-      // Older servers (ThingsBoard, Grafana in SSE mode…) speak SSE: a URL ending in /sse, or a fallback.
+      // Older servers (Grafana in SSE mode and others) speak SSE: a URL ending in /sse, or a fallback.
       const sse = async () => {
         const { SSEClientTransport } = await import("@modelcontextprotocol/sdk/client/sse.js");
         const cl = new Client({ name: "afw-worker-engine", version: "0.4.0" });
@@ -663,9 +748,11 @@ export class Tools {
     // SUMI built in replaces the SUMI module's tools; without it, its tools are left out.
     this.sumiReady = !!(await this.ctx.sumi?.ready().catch(() => false));
     this.vmsReady = !!(await this.ctx.vms?.ready().catch(() => false));
+    this.viotReady = !!(await this.ctx.viot?.ready().catch(() => false));
     this.all = [...builtins(this.ctx), ...moduleTools(this.ctx), ...this.connectors.tools]
       .filter((t) => (t.sumi ? this.sumiReady : !(this.sumiReady && t.group === "sumi")))
-      .filter((t) => (t.vvms ? this.vmsReady : !(this.vmsReady && t.group === "vms")));
+      .filter((t) => (t.vvms ? this.vmsReady : !(this.vmsReady && t.group === "vms")))
+      .filter((t) => (t.viot ? this.viotReady : true));
     return this.all.length;
   }
   get(name) { return this.all.find((t) => t.name === name); }
@@ -681,6 +768,7 @@ export class Tools {
     if (off.has("vms")) off.add("vision");
     if (this.sumiReady) off.delete("sumi");
     if (this.vmsReady) { off.delete("vms"); off.delete("vision"); }
+    if (this.viotReady) off.delete("telemetry");
     return this.all.filter((t) => (want.has(t.group) || want.has(t.name)) && !off.has(t.group));
   }
 

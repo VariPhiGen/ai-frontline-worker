@@ -5,6 +5,8 @@ import { runCode, fileResponse, health as sandboxHealth, sessionOf } from "./san
 import { isLocalUrl } from "./settings.mjs";
 import { Sumi } from "./sumi.mjs";
 import { VisionVms } from "./vision.mjs";
+import { Desk } from "./desk.mjs";
+import { Viot } from "./viot.mjs";
 import { isDmr, download as dmrDownload, status as dmrStatus } from "./dmr.mjs";
 import { localId } from "./llm.mjs";
 import { startSignIn, finishSignIn, takeState, signOut, status as signInStatus, redirectUrl as oauthRedirect, clientMetadataUrl } from "./oauth.mjs";
@@ -63,6 +65,8 @@ export async function buildApp(opts = {}) {
   ctx.channels = new Channels(ctx);
   ctx.sumi = new Sumi(ctx);
   ctx.vms = new VisionVms(ctx);
+  ctx.desk = new Desk(ctx);
+  ctx.viot = new Viot(ctx);
   ctx.runner = new Runner(ctx);
   ctx.live = new Live(ctx);
   ctx.models = new Models(ctx);
@@ -216,6 +220,38 @@ export async function buildApp(opts = {}) {
 
   // ── Approvals and proposals ─────────────────────────────
   app.get("/api/approvals", R, async (req) => ctx.approvals.list(req.query.status));
+
+  // ── The desk: cases, waits, lessons, notes ─────────────
+  const asUser = (req) => ({ type: "user", name: who(req).user, role: who(req).role, channel: "app" });
+  app.get("/api/desk/board", R, async () => ctx.desk.board());
+  app.get("/api/desk/cases", R, async (req) => ctx.desk.list({ worker: req.query.worker, status: req.query.status, open: req.query.open === "1", since: req.query.status ? undefined : new Date(Date.now() - 24 * 3600e3) }));
+  app.post("/api/desk/cases", W, async (req) => {
+    const b = req.body ?? {};
+    return ctx.desk.open({ title: b.title, worker: b.worker ?? "brain", priority: b.priority ?? "normal", due_at: b.due_at, text: b.text, source: "app", by: who(req).user });
+  });
+  app.get("/api/desk/cases/:id", R, async (req) => ctx.desk.get(req.params.id));
+  app.post("/api/desk/cases/:id/:action", W, async (req) => {
+    const b = req.body ?? {}, by = who(req).user, id = req.params.id;
+    switch (req.params.action) {
+      case "note": await ctx.desk.log(id, by, "instruction", b.text); if (b.lesson) await ctx.desk.proposeLesson({ worker: (await ctx.desk.get(id, { lite: true })).worker_id, text: b.text, case_id: id, by }); return ctx.desk.wake(id, by, null);
+      case "take": return ctx.desk.set(id, { status: "blocked" }, by, `${by} took this case over`);
+      case "handover": return ctx.desk.handover(id, b.worker, b.note, by);
+      case "priority": return ctx.desk.set(id, { priority: b.priority }, by, `Priority set to ${b.priority} by ${by}`);
+      case "wake": return ctx.desk.wake(id, by, `${by}: work on this now${b.text ? ` — ${b.text}` : ""}`);
+      case "close": return ctx.desk.close(id, { summary: b.summary ?? `Closed by ${by}`, by });
+      case "ask": {
+        const c = await ctx.desk.get(id, { lite: true });
+        return ctx.desk.ask({ case_id: c.id, worker: c.worker_id, kind: b.kind ?? "answer", question: b.question, to: b.to, colleague: b.colleague, answers: b.answers, deadline_s: b.deadline_min ? b.deadline_min * 60 : undefined, by });
+      }
+      default: throw Object.assign(new Error(`unknown action ${req.params.action}`), { status: 404 });
+    }
+  });
+  app.get("/api/desk/waits", R, async (req) => ctx.desk.waits({ status: req.query.status ?? "open", worker: req.query.worker }));
+  app.post("/api/desk/waits/:id/answer", W, async (req) => ctx.desk.answer(req.params.id, { answer: req.body?.answer, said: req.body?.note, actor: asUser(req) }));
+  app.get("/api/desk/lessons", R, async (req) => ctx.desk.lessons(req.query.status ?? "pending"));
+  app.post("/api/desk/lessons/:id", A, async (req) => ctx.desk.decideLesson(req.params.id, req.body?.decision, who(req).user));
+  app.get("/api/desk/notes", R, async () => ctx.desk.notes());
+  app.post("/api/desk/report/:kind", A, async (req) => req.params.kind === "handover" ? ctx.desk.handoverNote() : req.params.kind === "weekly" ? ctx.desk.weekly() : ctx.desk.standup());
   app.post("/api/approvals/:id", A, async (req) => ctx.approvals.decide(req.params.id, req.body?.decision === "approve" ? "approve" : "decline", who(req).user));
   app.get("/api/proposals", R, async (req) => ctx.proposals.list(req.query.status));
   app.get("/api/proposals/:id", R, async (req) => ctx.proposals.get(req.params.id));
@@ -552,6 +588,24 @@ export async function buildApp(opts = {}) {
     const keep = (v, old) => (!v || String(v).startsWith("••••") ? old : String(v));
     return { ...cur, ...b, url: String(b.url ?? cur.url ?? "").trim().replace(/\/+$/, ""), password: keep(b.password, cur.password), token: keep(b.token, cur.token) };
   };
+  // VIOT setup (Settings → Integrations → VIOT).
+  const viotBody = async (b) => {
+    const cur = (await ctx.settings.get()).viot ?? {};
+    const keep = (v, old) => (!v || String(v).startsWith("••••") ? old : String(v));
+    return { ...cur, ...b, url: String(b.url ?? cur.url ?? "").trim().replace(/\/+$/, ""), password: keep(b.password, cur.password), token: keep(b.token, cur.token) };
+  };
+  app.get("/api/integrations/viot", A, async () => ctx.viot.status());
+  app.post("/api/integrations/viot/test", A, async (req) => { ctx.viot.session = null; return ctx.viot.test(await viotBody(req.body ?? {})); });
+  app.put("/api/integrations/viot", A, async (req) => {
+    const allowed = ["enabled", "url", "auth", "username", "password", "token", "alarms_to_jobs"];
+    const next = await viotBody(Object.fromEntries(Object.entries(req.body ?? {}).filter(([k]) => allowed.includes(k))));
+    if (next.url && !/^https?:\/\//.test(next.url)) throw Object.assign(new Error("VIOT address must start with http:// or https://"), { status: 422 });
+    await ctx.settings.save("viot", next, who(req).user);
+    ctx.viot.session = null;
+    await ctx.tools.load();
+    await activity(db, null, "settings", `${who(req).user} saved VIOT`);
+    return ctx.viot.status();
+  });
   app.get("/api/integrations/vision-vms", A, async () => ctx.vms.status());
   app.post("/api/integrations/vision-vms/test", A, async (req) => ctx.vms.test(await vmsBody(req.body ?? {})));
   app.put("/api/integrations/vision-vms", A, async (req) => {
@@ -635,6 +689,15 @@ export async function buildApp(opts = {}) {
     const c = (await ctx.settings.get()).channels.telegram;
     if (!c.token) return reply.code(404).send({ error: "telegram not set up" });
     if (c.secret && req.headers["x-telegram-bot-api-secret-token"] !== c.secret) return reply.code(401).send({ error: "bad secret" });
+    const cb = req.body?.callback_query;
+    if (cb?.data && cb.message?.chat?.id) {
+      // A tap on an answer button.
+      const name = [cb.from?.first_name, cb.from?.last_name].filter(Boolean).join(" ") || cb.from?.username;
+      ctx.channels.telegram("answerCallbackQuery", { callback_query_id: cb.id }).catch(() => {});
+      ctx.channels.inbound({ channel: "telegram", externalId: cb.message.chat.id, name, text: cb.data.split(":").pop(), payload: cb.data,
+        reply: (t) => ctx.channels.send({ channel: "telegram", to: String(cb.message.chat.id), text: t }) }).catch((e) => app.log.warn(`telegram: ${e.message}`));
+      return { ok: true };
+    }
     const m = req.body?.message;
     if (m?.text && m.chat?.id) {
       const name = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ") || m.from?.username;
@@ -657,7 +720,7 @@ export async function buildApp(opts = {}) {
     for (const m of Channels.whatsappMessages(req.body)) {
       const replyFn = (t) => ctx.channels.send({ channel: "whatsapp", to: m.from, text: t });
       if (!m.text) { replyFn("Please send your message as text for now.").catch(() => {}); continue; }
-      ctx.channels.inbound({ channel: "whatsapp", externalId: m.from, name: m.name, text: m.text, reply: replyFn }).catch((e) => app.log.warn(`whatsapp: ${e.message}`));
+      ctx.channels.inbound({ channel: "whatsapp", externalId: m.from, name: m.name, text: m.text, payload: m.payload, reply: replyFn }).catch((e) => app.log.warn(`whatsapp: ${e.message}`));
     }
     return { ok: true };
   });
@@ -723,7 +786,14 @@ export async function buildApp(opts = {}) {
     const t2 = setInterval(() => ctx.routines.tick().catch((e) => app.log.warn(`routines: ${e.message}`)), env.schedulerEveryS * 1000);
     const t3 = setInterval(() => ctx.sumi.tick().catch((e) => app.log.warn(`sumi: ${e.message}`)), 20000);
     const t4 = setInterval(() => ctx.vms.tick().catch((e) => app.log.warn(`vision vms: ${e.message}`)), 15000);
-    app.addHook("onClose", async () => { clearInterval(t1); clearInterval(t2); clearInterval(t3); clearInterval(t4); });
+    // The desk: ladders and deadlines every 15 s, the work loop every 20 s, shift ends and stand-ups every minute.
+    const t8 = setInterval(() => ctx.viot.tick().catch((e) => app.log.warn(`viot: ${e.message}`)), 30000);
+    app.addHook("onClose", async () => clearInterval(t8));
+    const t5 = setInterval(() => ctx.desk.tickWaits().catch((e) => app.log.warn(`desk waits: ${e.message}`)), 15000);
+    const t6 = setInterval(() => ctx.desk.beat().catch((e) => app.log.warn(`desk: ${e.message}`)), 20000);
+    const t7 = setInterval(() => ctx.desk.tickClock().catch((e) => app.log.warn(`desk clock: ${e.message}`)), 60000);
+    setTimeout(() => ctx.runner.recover().catch((e) => app.log.warn(`recover: ${e.message}`)), 3000);
+    app.addHook("onClose", async () => { for (const t of [t1, t2, t3, t4, t5, t6, t7]) clearInterval(t); });
   }
   app.addHook("onClose", async () => { if (!opts.db) await db.end(); });
   return app;

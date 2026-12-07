@@ -32,7 +32,7 @@ export function buildMcp(svc: Service, workers?: import("./workers.js").WorkerSt
     description: "Record what happened to a step. status running/waiting while it is in progress; done or failed when finished. Returns next steps, blocked steps (a person must do them) and skipped branches.",
     inputSchema: {
       event_id: z.string(), step_id: z.string(), status: z.enum(["running", "waiting", "done", "failed"]),
-      outcome: z.string().optional().describe("wait_human: acknowledged|timeout. decide: one of its options."),
+      outcome: z.string().optional().describe("wait_human: acknowledged|timeout. ask: one of its answers or timeout. decide: one of its options."),
       confidence: z.number().min(0).max(1).optional().describe("ai_check only"),
       result: z.string().optional().describe("One short line shown under the step"),
       actor: z.string().optional().describe("ai:AFW-002 or person:ravi"),

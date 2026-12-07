@@ -52,7 +52,8 @@ Run it on a laptop with Docker, **on your own servers with local models and no i
 - Each action set to Automatic, Ask a person, or Never, enterprise-wide and per worker. Requests from WhatsApp or Telegram that change something always wait for a person.
 
 **Integrations**
-- Ready-made catalog of 31 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, ThingsBoard, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
+- **The desk:** workers work like people at a desk. Every piece of work is a case; workers ask people on WhatsApp/Telegram (answer buttons) or by SUMI call and wait as long as it takes, across restarts; questions move up a ladder when nobody answers; workers hand cases to colleagues, follow their authority list, send shift handovers and stand-ups, and propose lessons a person approves. See docs/GUIDE.md → The desk.
+- Built in: VariPhi Vision VMS, SUMI and VIOT asset telemetry. Ready-made catalog of 36 integrations with logos: Home Assistant, SAP, Oracle, Dynamics 365, Odoo, TallyPrime, OPC UA, Grafana, databases (PostgreSQL, MySQL, SQL Server…), Zoho CRM and Zoho apps, HubSpot, Salesforce, Samsara, Geotab, Shiprocket, DHL, UPS, FedEx, Jira/Confluence, ServiceNow, Slack, Microsoft Teams, Google Workspace, plus any MCP server, any OpenAPI file, and any VMS or camera AI through a webhook with field mapping.
 - Nothing is connected by default: each module and integration is added when you need it.
 - **SUMI built in**: workers phone people and talk to them in their own language, or message them on WhatsApp and email, and get back what they said. Settings → Integrations → SUMI: paste the API key, pick the call agent, Save.
 - **Sign in instead of pasting tokens**: press *Sign in* on a card and log in at the vendor (OAuth with PKCE). Zoho, Jira, Samsara, Geotab, Grafana Cloud, Notion, monday.com, Freshservice and Home Assistant need no app ID at all; Slack, Google, Microsoft, Salesforce, HubSpot and Asana need a one-time app, and the card lists the steps. UPS and FedEx connect with just an app ID and secret, with no one signing in. Access renews on its own and is stored encrypted.
@@ -111,7 +112,7 @@ To update later: `git pull && docker compose up -d --build`.
   - OPC UA for PLC/SCADA (community MCP servers, read-only)
   - CRM: Zoho CRM (built-in MCP servers), other Zoho apps (Zoho MCP), HubSpot, Salesforce hosted MCP
   - Logistics: Samsara and Geotab fleet (MCP, read-only), Shiprocket (MCP), DHL, UPS and FedEx (OpenAPI)
-  - IoT and monitoring: ThingsBoard (official MCP server, read-only), Grafana (official MCP server: dashboards, Prometheus/Loki queries, alerts)
+  - IoT and monitoring: VIOT asset telemetry (built in, see VariPhi above), Grafana (official MCP server: dashboards, Prometheus/Loki queries, alerts)
   - Databases: PostgreSQL, MySQL, SQL Server, Oracle and more through MCP Toolbox for Databases (read-only)
   - More ERP: Odoo, TallyPrime (community MCP servers)
   - Work management: Jira and Confluence (Atlassian's hosted MCP server), ServiceNow (MCP Server Console)
