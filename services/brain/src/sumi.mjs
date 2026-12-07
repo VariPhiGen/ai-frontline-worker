@@ -30,7 +30,7 @@ export function fillVariables(names, v) {
     if (/name|person|customer|employee|worker_name|recipient/.test(k)) out[n] = v.name ?? "";
     else if (/message|task|reason|purpose|context|brief|instruction|detail|text|topic|issue|alert|summary/.test(k)) out[n] = v.message ?? "";
     else if (/lang/.test(k)) out[n] = v.language ?? "";
-    else if (/event|job|incident|ticket|ref/.test(k)) out[n] = v.event_id ?? "";
+    else if (/event|job|incident|ticket|ref|order|case/.test(k)) out[n] = v.event_id ?? "";
     else if (/from|sender|company|org/.test(k)) out[n] = v.from ?? "";
     else if (/phone|mobile|number/.test(k)) out[n] = v.phone ?? "";
   }
@@ -76,8 +76,12 @@ export class Sumi {
     const me = await this.api("/me", { cfg: c });
     const agents = await this.api("/agents?page=1&page_size=100", { cfg: c }).catch(() => []);
     return { ok: true, organisation: me.organization?.name ?? me.organisation?.name ?? me.org?.name ?? me.organization_name ?? null,
-      workspace: me.workspace?.name ?? null, permissions: me.permissions ?? me.scopes ?? [],
-      agents: (Array.isArray(agents) ? agents : agents.items ?? []).map((a) => ({ id: a.id, name: a.name ?? a.id, kind: a.type ?? a.kind ?? a.channel ?? null, language: a.language ?? null })) };
+      workspace: me.workspace?.name ?? null, workspace_id: me.workspace_id ?? null, permissions: me.permissions ?? me.scopes ?? [],
+      agents: (Array.isArray(agents) ? agents : agents.items ?? [])
+        .filter((a) => !a.status || a.status === "active")
+        .map((a) => ({ id: a.id, name: a.display_name ?? a.name ?? a.persona_name ?? a.id, kind: a.type ?? a.kind ?? a.config?.channel?.source ?? null, language: a.language ?? null,
+          variables: (a.variables ?? []).map((v) => v.name ?? v).filter(Boolean) }))
+        .sort((x, y) => String(x.name).localeCompare(String(y.name))) };
   }
 
   /** Registers this platform's webhook at SUMI (needs a public https address). */
@@ -107,7 +111,7 @@ export class Sumi {
   async variablesOf(agentId) {
     if (this.agentVars.has(agentId)) return this.agentVars.get(agentId);
     const a = await this.api(`/agents/${encodeURIComponent(agentId)}`).catch(() => ({}));
-    const names = (a.variables ?? []).map((v) => v.name ?? v).filter(Boolean);
+    const names = (a.variables ?? a.config?.variables ?? []).map((v) => v.name ?? v).filter(Boolean);
     this.agentVars.set(agentId, names);
     return names;
   }
@@ -160,6 +164,13 @@ export class Sumi {
     if (!row) return null; // unknown, or already handled (webhooks can repeat)
     let info = { status: ev.status, outcome: ev.outcome };
     if (!row.omni) info = await this.conversation(id).catch(() => info);
+    // SUMI writes its notes (the fields it pulls out) shortly after a call ends. For an answered call, look
+    // again on the next check, for up to 10 minutes, so a person's answer is not missed.
+    const failedCall = /fail|no[_-]?answer|busy|reject|error|cancel/i.test(`${info.status} ${info.outcome ?? ""}`);
+    if (!row.omni && !failedCall && /pending|processing|running/i.test(String(info.extracted?.status ?? "")) && Date.now() - new Date(row.created_at).getTime() < 10 * 60000) {
+      await this.ctx.db.query(`UPDATE sumi_conversations SET status='notes pending', done_at=NULL WHERE id=$1`, [id]);
+      return { id, waiting: "notes" };
+    }
     const said = info.summary ?? (info.extracted && typeof info.extracted === "object" ? JSON.stringify(info.extracted).slice(0, 400) : null) ?? info.transcript?.slice(-400) ?? null;
     await this.ctx.db.query(`UPDATE sumi_conversations SET result=$2 WHERE id=$1`, [id, JSON.stringify(info)]);
     const outcome = /fail|no[_-]?answer|busy|reject|error|cancel/i.test(`${info.status} ${info.outcome ?? ""}`) ? (info.outcome ?? info.status ?? "failed") : (info.outcome ?? "answered");
