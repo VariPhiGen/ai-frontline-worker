@@ -400,7 +400,10 @@ export async function buildApp(opts = {}) {
   app.put("/api/integrations/connectors/:id", A, async (req) => {
     const s = await ctx.settings.get();
     const list = [...(s.connectors ?? [])];
-    const body = { ...(req.body ?? {}), id: req.params.id };
+    // Settings a card brings that its form does not show (an API description, sign-in extras) come with it.
+    const tpl = CATALOG.find((t) => t.id === req.body?.template);
+    const hidden = tpl ? Object.fromEntries(Object.entries(tpl.defaults ?? {}).filter(([k]) => ["spec", "extra_params", "base_url", "token_auth"].includes(k))) : {};
+    const body = { ...hidden, ...(req.body ?? {}), id: req.params.id };
     if (!/^[a-z0-9][a-z0-9_-]{0,30}$/i.test(body.id)) throw Object.assign(new Error("Short name: letters, digits, - and _ only"), { status: 422 });
     const i = list.findIndex((x) => x.id === body.id);
     body.token = keepSecret(body.token, i >= 0 ? list[i].token : "");

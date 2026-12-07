@@ -193,7 +193,9 @@ Notes: WhatsApp messages sent more than 24 hours after a person's last message n
 **People systems.**
 - *Attendance:* make a webhook key and point your HRMS or biometric bridge at `https://<domain>/hooks/attendance` (header `x-afw-key`, or `?key=`), with JSON or CSV. Or give a report link (JSON or CSV) and its token; it is read every 15 minutes. Column names are recognised in many forms: `employee_id` / `emp code` / `user id`, `name`, `time` + `type` (in/out), or `date` + `check in` + `check out`. Punches match People by employee ID (People → Edit person), then mobile, then name; unknown ones are kept and listed.
 - "Who is on shift" (by voice or chat) then says who actually came in. Turn on **no-show alerts** to raise `people / no_show` when people due on a shift have not punched in after the grace time.
-- *Calendars:* `name = iCal link`, one per line (Google: Secret address in iCal format; Outlook: Publish calendar). Workers read them with `calendar_events` (shutdowns, maintenance windows, audits, holidays). Daily and weekly repeats are understood.
+- *Calendars:* workers read them with `calendar_events` (shutdowns, maintenance windows, audits, holidays, leave), all sources together.
+  - **Google Calendar** and **Outlook Calendar (Microsoft 365)**: Settings → Integrations → the card → one-time app at Google Cloud or Microsoft Entra (steps on the card) → **Save & sign in**. Read-only; the sign-in renews on its own. *Calendars to read*: empty for the account's own calendar, or a list (Google: `primary, maintenance@company.com`; Outlook: `me, maintenance@company.com` for shared mailboxes and rooms). These need the internet: sites with internet use them; air-gapped sites leave them off.
+  - **iCal links** (Settings → Field and plant): `name = link`, one per line, from any calendar server, including one on site, so they also work without internet. Daily and weekly repeats are understood.
 
 ## Voice (Settings → Voice)
 

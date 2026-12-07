@@ -6,6 +6,26 @@
 
 const url = (key, label, placeholder, extra = {}) => ({ key, label, placeholder, ...extra });
 
+/** A small read-only OpenAPI description, so the cards connect and test like any REST integration. */
+function calendarSpec(kind) {
+  const q = (name, description, required = false) => ({ name, in: "query", required, description, schema: { type: "string" } });
+  const p = (name, description) => ({ name, in: "path", required: true, description, schema: { type: "string" } });
+  return kind === "google" ? {
+    openapi: "3.0.0", info: { title: "Google Calendar (read)", version: "3" }, servers: [{ url: "https://www.googleapis.com/calendar/v3" }],
+    paths: {
+      "/users/me/calendarList": { get: { operationId: "calendars", summary: "Calendars this account can see", responses: { 200: { description: "ok" } } } },
+      "/calendars/{calendarId}/events": { get: { operationId: "events", summary: "Events in a calendar between two times (RFC 3339)", parameters: [p("calendarId", "primary or a calendar ID"), q("timeMin", "start, e.g. 2026-12-08T00:00:00+05:30"), q("timeMax", "end"), q("q", "search text"), q("singleEvents", "true to expand repeats")], responses: { 200: { description: "ok" } } } }
+    }
+  } : {
+    openapi: "3.0.0", info: { title: "Outlook Calendar (read)", version: "1" }, servers: [{ url: "https://graph.microsoft.com/v1.0" }],
+    paths: {
+      "/me/calendars": { get: { operationId: "calendars", summary: "Calendars of the signed-in account", responses: { 200: { description: "ok" } } } },
+      "/me/calendarView": { get: { operationId: "my_events", summary: "Events between two times (ISO 8601), repeats expanded", parameters: [q("startDateTime", "start", true), q("endDateTime", "end", true)], responses: { 200: { description: "ok" } } } },
+      "/users/{mailbox}/calendarView": { get: { operationId: "mailbox_events", summary: "Events of a shared mailbox or room between two times", parameters: [p("mailbox", "email of the mailbox"), q("startDateTime", "start", true), q("endDateTime", "end", true)], responses: { 200: { description: "ok" } } } }
+    }
+  };
+}
+
 export const CATALOG = [
   {
     id: "home-assistant-mcp", logo: "/static/logo-homeassistant.svg", name: "Home Assistant", vendor: "Home Assistant", category: "Devices", status: "official", type: "mcp",
@@ -229,6 +249,26 @@ export const CATALOG = [
     app_steps: ["Microsoft Entra admin center → App registrations → New registration (this organization only). Under Redirect URI choose Web and paste the return address below.", "API permissions → Add → APIs my organization uses → Work IQ, add the delegated permissions you need, then Grant admin consent.", "Certificates & secrets → New client secret. Copy the secret and the Application (client) ID into the fields below.", "Save & sign in with a Microsoft 365 user."],
     notes: "Microsoft does not let apps register themselves, so an Entra app is needed once per tenant. Your Microsoft 365 admin has to allow Work IQ for the tenant.",
     docs: "https://learn.microsoft.com/microsoft-365/copilot/extensibility/"
+  },
+  {
+    id: "google-calendar", logo: "/static/logo-google.svg", name: "Google Calendar", vendor: "Google", category: "Office", status: "official", type: "openapi", internet: true,
+    summary: "Shutdowns, maintenance windows, audits, leave and holidays from Google calendars. Workers read them with calendar_events, together with any iCal links.",
+    fields: [url("calendars", "Calendars to read", "empty = primary; or e.g. primary, maintenance@company.com")],
+    defaults: { auth: "oauth", base_url: "https://www.googleapis.com/calendar/v3", authorize_url: "https://accounts.google.com/o/oauth2/v2/auth", token_url: "https://oauth2.googleapis.com/token",
+      scope: "https://www.googleapis.com/auth/calendar.readonly", extra_params: "access_type=offline&prompt=consent", read_only: true, spec: calendarSpec("google") }, connect: ["oauth"], app_id: "required",
+    app_steps: ["In a Google Cloud project turn on the Google Calendar API.", "Google Auth Platform → Data Access: add the scope https://www.googleapis.com/auth/calendar.readonly.", "Clients → Create client → Web application. Add the return address below as an authorized redirect URI, then copy the client ID and secret into the fields below.", "Save & sign in with the Google account that can see the calendars (a shared plant account is best)."],
+    notes: "Needs the internet: leave it off on air-gapped sites (use iCal links from an on-site calendar there). Read-only. The sign-in renews on its own.",
+    docs: "https://developers.google.com/workspace/calendar/api/v3/reference/events/list"
+  },
+  {
+    id: "outlook-calendar", logo: "/static/logo-microsoft.png", name: "Outlook Calendar (Microsoft 365)", vendor: "Microsoft", category: "Office", status: "official", type: "openapi", internet: true,
+    summary: "Shutdowns, maintenance windows, audits, leave and room bookings from Outlook calendars, including shared mailboxes. Workers read them with calendar_events.",
+    fields: [url("calendars", "Calendars to read", "empty = my calendar; or e.g. me, maintenance@company.com, crane-room@company.com")],
+    defaults: { auth: "oauth", base_url: "https://graph.microsoft.com/v1.0", authorize_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      scope: "offline_access Calendars.Read Calendars.Read.Shared", read_only: true, spec: calendarSpec("outlook") }, connect: ["oauth"], app_id: "required",
+    app_steps: ["In the Microsoft Entra admin centre → App registrations → New registration (Web). Add the return address below as a redirect URI.", "API permissions → Microsoft Graph → Delegated: Calendars.Read, Calendars.Read.Shared, offline_access. Grant admin consent if your tenant asks for it.", "Certificates & secrets → New client secret. Copy the Application (client) ID and the secret value into the fields below. For a single company, replace 'common' in both URLs with your tenant ID.", "Save & sign in with the account that can see the calendars. Shared mailboxes it can open are read by their email."],
+    notes: "Needs the internet: leave it off on air-gapped sites. Read-only. The sign-in renews on its own.",
+    docs: "https://learn.microsoft.com/graph/api/user-list-calendarview"
   },
   {
     id: "google-workspace", logo: "/static/logo-google.svg", name: "Google Workspace (Gmail, Drive, Calendar…)", vendor: "Google", category: "Office", status: "official", type: "mcp",

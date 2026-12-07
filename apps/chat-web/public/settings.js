@@ -664,7 +664,8 @@
     var oauthBox = h("div", { class: "stack" },
       tpl.type === "openapi"
         ? h("div", { class: "stack" },
-            h("small", { class: "muted" }, "Make an app at the vendor (their developer or API console), allow the return address below, and fill in its details."),
+            tpl.app_steps ? h("small", null, h("b", null, "One-time setup at " + (tpl.vendor || "the vendor") + ". "), "After this, anyone only presses Sign in.") : h("small", { class: "muted" }, "Make an app at the vendor (their developer or API console), allow the return address below, and fill in its details."),
+            steps(tpl.app_steps),
             h("div", { class: "fgrid" }, field("Sign-in page (authorize URL)", oauthIn.authorize_url), field("Token URL", oauthIn.token_url),
               field("App client ID", oauthIn.client_id), field("App client secret", oauthIn.client_secret), field("Scopes", oauthIn.scope)),
             returnRow())

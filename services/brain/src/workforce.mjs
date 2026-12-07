@@ -3,6 +3,7 @@
 // or pulled from a report link (JSON or CSV) on a schedule. Punches are matched to People by employee ID, then mobile, then name.
 import { timingSafeEqual } from "node:crypto";
 import { activity } from "./db.mjs";
+import { restSignIn } from "./oauth.mjs";
 
 const digits = (x) => String(x ?? "").replace(/\D/g, "");
 const pick = (o, keys) => { for (const k of keys) { const hit = Object.keys(o).find((x) => x.toLowerCase().replace(/[^a-z]/g, "") === k); if (hit && o[hit] !== "" && o[hit] != null) return o[hit]; } return undefined; };
@@ -214,13 +215,63 @@ export class Workforce {
     return String(c.calendars ?? "").split("\n").map((l) => l.split("=")).filter((x) => x.length >= 2 && x[0].trim())
       .map(([n, ...u]) => ({ name: n.trim(), url: u.join("=").trim().replace(/^webcal:/, "https:") })).filter((x) => /^https?:\/\//.test(x.url));
   }
+  /** Signed-in Google Calendar and Outlook Calendar integrations (Settings → Integrations). */
+  async accounts() {
+    const list = await this.ctx.tools?.connectors?.configured().catch(() => []) ?? [];
+    return list.filter((c) => ["google-calendar", "outlook-calendar"].includes(c.template));
+  }
+
+  /** Events from a Google or Outlook account between two times. */
+  async accountEvents(acc, start, end, q, offset) {
+    const token = await restSignIn.accessToken(this.ctx, acc);
+    const base = String(acc.base_url || (acc.template === "google-calendar" ? "https://www.googleapis.com/calendar/v3" : "https://graph.microsoft.com/v1.0")).replace(/\/$/, "");
+    const get = async (url, headers = {}) => {
+      const r = await fetch(url, { headers: { authorization: `Bearer ${token}`, accept: "application/json", ...headers }, signal: AbortSignal.timeout(15000) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error?.message ?? (typeof d.error === "string" ? d.error : `HTTP ${r.status}`));
+      return d;
+    };
+    const ids = String(acc.calendars ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    const out = [];
+    if (acc.template === "google-calendar") {
+      for (const id of ids.length ? ids : ["primary"]) {
+        const d = await get(`${base}/calendars/${encodeURIComponent(id)}/events?${new URLSearchParams({ timeMin: start.toISOString(), timeMax: end.toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "250", ...(q ? { q } : {}) })}`);
+        for (const e of d.items ?? []) {
+          if (e.status === "cancelled") continue;
+          const s0 = e.start?.dateTime ?? (e.start?.date ? `${e.start.date}T00:00:00${offset}` : null), e0 = e.end?.dateTime ?? (e.end?.date ? `${e.end.date}T00:00:00${offset}` : null);
+          if (!s0) continue;
+          out.push({ calendar: ids.length > 1 || id !== "primary" ? `${acc.name ?? "Google"} · ${d.summary ?? id}` : acc.name ?? "Google Calendar", title: e.summary ?? "(no title)", start: new Date(s0), end: new Date(e0 ?? s0), all_day: !!e.start?.date, location: e.location, notes: e.description?.slice(0, 300) });
+        }
+      }
+    } else {
+      const utc = (x) => (x ? new Date(`${String(x).replace(/(\.\d{3})\d*$/, "$1")}Z`) : null);
+      for (const box of (ids.length ? ids : ["me"]).map((x) => (/^me$/i.test(x) ? null : x))) {
+        const d = await get(`${base}/${box ? `users/${encodeURIComponent(box)}` : "me"}/calendarView?${new URLSearchParams({ startDateTime: start.toISOString(), endDateTime: end.toISOString(), $top: "200", $orderby: "start/dateTime", $select: "subject,start,end,location,isAllDay,bodyPreview,isCancelled" })}`, { prefer: 'outlook.timezone="UTC"' });
+        for (const e of d.value ?? []) {
+          if (e.isCancelled) continue;
+          const title = e.subject ?? "(no title)";
+          if (q && !`${title} ${e.location?.displayName ?? ""} ${e.bodyPreview ?? ""}`.toLowerCase().includes(String(q).toLowerCase())) continue;
+          out.push({ calendar: box ? `${acc.name ?? "Outlook"} · ${box}` : acc.name ?? "Outlook Calendar", title, start: utc(e.start?.dateTime), end: utc(e.end?.dateTime), all_day: !!e.isAllDay, location: e.location?.displayName || undefined, notes: e.bodyPreview?.slice(0, 300) || undefined });
+        }
+      }
+    }
+    return out;
+  }
+
   async events({ calendar, from, to, q } = {}) {
     const c = await this.cfg();
     const { offset } = await this.offset();
-    const cals = this.calendars(c).filter((x) => !calendar || x.name.toLowerCase().includes(String(calendar).toLowerCase()));
-    if (!cals.length) throw Object.assign(new Error(this.calendars(c).length ? `No calendar called ${calendar}. Calendars: ${this.calendars(c).map((x) => x.name).join(", ")}` : "No calendars connected. Add iCal links in Settings → Field and plant."), { status: 404 });
+    const want = (name) => !calendar || name.toLowerCase().includes(String(calendar).toLowerCase());
+    const cals = this.calendars(c).filter((x) => want(x.name));
+    const accs = (await this.accounts()).filter((a) => want(a.name ?? a.id) || want(a.template));
+    const all = [...this.calendars(c).map((x) => x.name), ...(await this.accounts()).map((a) => a.name ?? a.id)];
+    if (!cals.length && !accs.length) throw Object.assign(new Error(all.length ? `No calendar called ${calendar}. Calendars: ${all.join(", ")}` : "No calendars connected. Sign in to Google Calendar or Outlook Calendar in Settings → Integrations, or add iCal links in Settings → Field and plant."), { status: 404 });
     const start = from ? new Date(from) : new Date(Date.now() - 3600000), end = to ? new Date(to) : new Date(start.getTime() + 7 * 86400000);
     const out = [], errors = [];
+    for (const a of accs) {
+      try { for (const e of await this.accountEvents(a, start, end, q, offset)) out.push({ ...e, start: e.start.toISOString(), end: e.end.toISOString() }); }
+      catch (e) { errors.push(`${a.name ?? a.id}: ${e.message}`); }
+    }
     for (const cal of cals) {
       try {
         let hit = this.ics.get(cal.url);
@@ -241,7 +292,7 @@ export class Workforce {
     const c = await this.cfg();
     const last = (await this.ctx.db.query(`SELECT max(at) AS last, count(*) FILTER (WHERE at > now() - interval '1 day')::int AS day FROM attendance`)).rows[0];
     return { attendance: { webhook: (c.attendance?.secret ?? "").length >= 12, report: !!c.attendance?.feed_url, last_punch: last.last, punches_24h: last.day, no_show_alerts: !!c.attendance?.no_show_alerts },
-      calendars: this.calendars(c).map((x) => x.name) };
+      calendars: [...(await this.accounts()).map((a) => a.name ?? a.id), ...this.calendars(c).map((x) => x.name)] };
   }
 
   async tick() {

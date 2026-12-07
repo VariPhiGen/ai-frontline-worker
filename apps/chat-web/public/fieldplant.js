@@ -208,7 +208,7 @@
       h("div", { class: "sub" }, "Attendance from any HRMS or biometric system: it posts punches to the webhook (Keka, Darwinbox, Zoho People, greytHR through their webhooks or Zoho Flow / Power Automate; eSSL or ZKTeco through their push bridge), or the platform reads a report link. Punches match People by employee ID, then mobile, then name. JSON or CSV with columns like employee_id, name, time, type (in/out), or date, check_in, check_out."),
       h("div", { class: "fgrid" }, field("Webhook key", key, "POST to " + hook + " with header x-afw-key"), field("Report link", feed), field("Report token", ftok), field("Read the report every (minutes)", fEvery), field("No-show grace (minutes)", grace)),
       noShow.el,
-      field("Calendars", cals, "name = iCal link, one per line. Google: calendar settings → Secret address in iCal format. Outlook: Publish calendar → ICS link."),
+      field("iCal links", cals, "name = iCal link, one per line: any calendar server, also one on site. For Google and Outlook accounts, sign in instead: Settings → Integrations → Google Calendar or Outlook Calendar (needs the internet)."),
       today,
       h("div", { class: "btns" },
         h("button", { class: "btn primary", onclick: function () {

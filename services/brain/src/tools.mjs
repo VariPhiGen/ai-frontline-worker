@@ -458,7 +458,7 @@ function builtins(ctx) {
     },
     {
       name: "calendar_events", group: "workforce", title: "Calendar",
-      description: "Events from the site's shared calendars (shutdowns, maintenance windows, audits, holidays, leave): next 7 days by default, or a range, or a search.",
+      description: "Events from the site's calendars (signed-in Google Calendar and Outlook accounts, and iCal links): shutdowns, maintenance windows, audits, holidays, leave. Next 7 days by default, or a range, or a search.",
       input_schema: S({ calendar: str("calendar name"), from: str("start date"), to: str("end date"), q: str("search text") }), run: async (i) => ctx.workforce.events(i)
     },
 
