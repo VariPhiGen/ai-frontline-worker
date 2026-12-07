@@ -27,7 +27,21 @@ function modelTrouble(model, err) {
       : `${modelName(id)} is being downloaded to this computer${pct}, about 5 GB, once. Ask again in a few minutes; Settings → Model shows the progress.`;
   }
   const help = local ? localHelp({ baseUrl: model.baseUrl, model: localId(model.baseUrl, model.model) }, err, []) : "";
-  return help ? `I can't answer yet: ${help}` : `I could not reach my model (${err.message}). Check Settings → Model.`;
+  return help ? `I can't answer yet: ${help}` : `I can't answer right now: ${plainReason(err)}. An admin can check Settings → Model.`;
+}
+
+/** Why the model call failed, in plain words and without model or vendor names (safe to show anyone). */
+export function plainReason(err) {
+  const m = String(err?.message ?? err ?? ""), st = err?.status ?? Number((m.match(/\b([45]\d\d)\b/) ?? [])[1]);
+  if (/credit balance|insufficient.?(credit|funds|quota)|billing|payment required|exceeded your current quota/i.test(m) || st === 402) return "the AI account has no credit left (add credit, or switch the key in Settings → Model)";
+  if (/invalid.?(x-)?api.?key|authentication|unauthori[sz]ed|incorrect api key|permission/i.test(m) || st === 401 || st === 403) return "the AI key was not accepted (it may be disabled or mistyped)";
+  if (/not.?found|does not exist|unknown model|model_not_found/i.test(m) || st === 404) return "the chosen model is not available with this key";
+  if (/rate.?limit|too many requests/i.test(m) || st === 429) return "the AI service is limiting requests; try again in a minute";
+  if (/overloaded|unavailable|bad gateway/i.test(m) || st === 529 || st === 503 || st === 502) return "the AI service is busy right now; try again in a minute";
+  if (/timeout|timed out|aborted/i.test(m)) return "the AI service took too long to answer";
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|network|socket/i.test(m)) return "the AI service could not be reached from this server (network or address)";
+  if (/context|too long|maximum.*tokens|prompt is too long/i.test(m)) return "the conversation is too long for the model; start a new chat";
+  return "the AI service returned an error";
 }
 
 export class Agent {
@@ -224,7 +238,9 @@ export class Agent {
           step--; continue;
         }
         let msg = modelTrouble(model, err);
-        if ((settingsNow?.guardrails ?? {}).hide_model_names !== false && hideModels(msg).hit) msg = `${worker.name} can't answer right now: the AI service did not respond. An admin can check Settings → Model.`;
+        if ((settingsNow?.guardrails ?? {}).hide_model_names !== false && hideModels(msg).hit) msg = `${worker.name} can't answer right now: ${plainReason(err)}. An admin can check Settings → Model.`;
+        // The full error, for admins (Activity), so the cause is never hidden from the people who fix it.
+        activity(ctx.db, worker.id, "model", `Model call failed for ${worker.name}: ${String(err.message).slice(0, 400)}`, { thread_id: threadId, status: err.status ?? null, profile: model.profile, model: model.model }).catch(() => {});
         emit({ type: "error", message: msg });
         await this.save(threadId, "assistant", [{ type: "text", text: msg }], worker.id);
         return { thread_id: threadId, text: msg, cards, approvals, error: true };
